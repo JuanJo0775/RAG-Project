@@ -1,5 +1,5 @@
 # La misma imagen para Render, Oracle y el PC, en x86 y Arm (ADR-008).
-FROM python:3.14-slim
+FROM python:3.15-slim
 COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
 
 WORKDIR /app

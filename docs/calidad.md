@@ -10,7 +10,7 @@ Aplica ADR-016, AC-17 y C11. Ningún cambio entra a `dev` ni a `main` sin cumpli
 | `dev` | Integración; rama por defecto | PR desde una rama de trabajo, con squash |
 | `tipo/descripcion` | Trabajo (`feat/`, `fix/`, `docs/`, `ci/`, `chore/`) | Nace de `dev` |
 
-Las dos ramas fijas están protegidas: solo por PR, con la comprobación `calidad` en verde, sin
+Las dos ramas fijas están protegidas: solo por PR, con las comprobaciones `calidad` e `imagen` en verde, sin
 reescritura de historia ni borrado.
 
 ## Niveles
@@ -29,7 +29,8 @@ reescritura de historia ni borrado.
 | Deuda técnica ≤ 5 % | RNF-37 | Sonar way (calificación A de mantenibilidad) |
 | Sin vulnerabilidades nuevas en el código propio | RNF-35 | Sonar way (calificación A de seguridad) |
 | Puntos sensibles de seguridad revisados al 100 % | C11 | Sonar way |
-| Cobertura ≥ 80 % | RNF-40 | Sonar way (código nuevo) y pytest (todo) |
+| Cobertura ≥ 80 % | RNF-40 | Sonar way (código nuevo) y CI (todo); en local solo se informa |
+| Núcleo en 512 MB | RNF-12 | Comprobación `imagen`: arranque real con ese límite |
 | Duplicación ≤ 3 % | RNF-39 | Sonar way (código nuevo) |
 | Complejidad por función ≤ 15 | RNF-38 | `ruff` bloquea la ciclomática; la cognitiva solo se señala (ver límites) |
 | Dependencias hacia adentro | RNF-41 | `tests/unit/test_arquitectura.py` |

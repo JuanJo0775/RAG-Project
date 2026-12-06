@@ -12,10 +12,19 @@ permissions:
 jobs:
   calidad:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     permissions:
       contents: read
       id-token: write # análisis de SonarQube Cloud sin token guardado (OIDC)
     env:
+      RAG_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
       # El plan gratuito de SonarQube Cloud analiza su rama principal (dev) y los PR hacia ella.
       # Los PR desde forks no reciben identidad OIDC.
       ANALIZAR: >-
@@ -41,6 +50,7 @@ jobs:
       - run: uv run --no-sync python -m ruff format --check .
       - run: uv run --no-sync python -m mypy
       - run: uv run --no-sync python -m pytest
+      - run: uv run --no-sync python -m coverage report --fail-under=80
       # Compuerta de calidad (ADR-016): si no se cumple, el job falla.
       - id: sonar
         if: env.ANALIZAR == 'true'
@@ -53,3 +63,30 @@ jobs:
           SONAR_TOKEN: ${{ steps.sonar.outputs.sonar-token }}
         with:
           args: -Dsonar.qualitygate.wait=true
+
+  imagen:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --tag rag:ci .
+      - name: Arranca en 512 MB y responde (RNF-12)
+        run: |
+          docker run --detach --name rag --network host --memory 512m --memory-swap 512m             --env RAG_DATABASE_URL=postgresql://postgres@localhost:5432/postgres             --env RAG_MIGRAR_AL_ARRANCAR=1 rag:ci
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/salud
+          curl --fail --silent http://127.0.0.1:8000/salud/base
+          docker stats --no-stream --format 'memoria usada: {{.MemUsage}}' rag
+      - if: failure()
+        run: docker logs rag
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Se construye también para Arm
+        run: |
+          docker buildx create --use
+          docker buildx build --platform linux/arm64 .

@@ -40,9 +40,6 @@ source = ["rag"]
 branch = true
 relative_files = true
 
-[tool.coverage.report]
-fail_under = 80
-
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]

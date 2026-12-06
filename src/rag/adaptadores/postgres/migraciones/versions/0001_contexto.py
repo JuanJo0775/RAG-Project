@@ -5,8 +5,6 @@ from alembic import op
 revision = "0001"
 down_revision = None
 
-AISLADAS = {"espacio": "id", "membresia": "espacio_id", "evento": "espacio_id"}
-
 SUBIR = (
     """
     DO $$ BEGIN
@@ -85,19 +83,27 @@ SUBIR = (
     "GRANT SELECT, INSERT, UPDATE ON espacio, usuario TO rag_app",
     "GRANT SELECT, INSERT, UPDATE, DELETE ON membresia TO rag_app",
     "GRANT SELECT, INSERT ON evento TO rag_app",
+    "ALTER TABLE espacio ENABLE ROW LEVEL SECURITY",
+    """
+    CREATE POLICY espacio_del_espacio ON espacio
+    USING (id = rag_espacio_actual()) WITH CHECK (id = rag_espacio_actual())
+    """,
+    "ALTER TABLE membresia ENABLE ROW LEVEL SECURITY",
+    """
+    CREATE POLICY membresia_del_espacio ON membresia
+    USING (espacio_id = rag_espacio_actual()) WITH CHECK (espacio_id = rag_espacio_actual())
+    """,
+    "ALTER TABLE evento ENABLE ROW LEVEL SECURITY",
+    """
+    CREATE POLICY evento_del_espacio ON evento
+    USING (espacio_id = rag_espacio_actual()) WITH CHECK (espacio_id = rag_espacio_actual())
+    """,
 )
 
 
 def upgrade() -> None:
     for sentencia in SUBIR:
         op.execute(sentencia)
-    for tabla, columna in AISLADAS.items():
-        op.execute(f"ALTER TABLE {tabla} ENABLE ROW LEVEL SECURITY")
-        op.execute(
-            f"CREATE POLICY {tabla}_del_espacio ON {tabla} "
-            f"USING ({columna} = rag_espacio_actual()) "
-            f"WITH CHECK ({columna} = rag_espacio_actual())"
-        )
 
 
 def downgrade() -> None:

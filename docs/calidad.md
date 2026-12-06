@@ -43,4 +43,5 @@ reescritura de historia ni borrado.
 - Sonar no evalúa cobertura ni duplicación en cambios muy pequeños; la cobertura total la exige
   `pytest`.
 - Las métricas de recuperación, organización y generación (C03, C05, C06) se medirán con el corpus.
-- Las vulnerabilidades de dependencias (RNF-35) todavía no se vigilan de forma automática.
+- Las vulnerabilidades de dependencias (RNF-35) las vigila Dependabot: abre alertas y PR hacia
+  `dev`; no bloquea por sí mismo los demás PR.

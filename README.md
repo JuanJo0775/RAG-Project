@@ -49,10 +49,11 @@ docs/
 | [Requisitos](docs/SGI-SRS-001_requisitos.md) | Funcionales y no funcionales |
 | [Decisiones de arquitectura](docs/SGI-ADR_registro-decisiones.md) | ADR-001 en adelante |
 
-## Calidad
+## Calidad y ramas
 
-GitHub Actions corre formato, análisis, tipos y pruebas. El análisis de SonarQube Cloud se activa
-al crear el proyecto allí (con el análisis automático apagado) y el secreto `SONAR_TOKEN`.
+`dev` es la rama por defecto y `main` es producción. El trabajo entra a `dev` por PR, solo si
+pasan formato, análisis, tipos, pruebas y la compuerta de SonarQube Cloud. Detalle en
+[Niveles de calidad](docs/calidad.md).
 
 ## Licencia
 

@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -11,22 +12,44 @@ permissions:
 jobs:
   calidad:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # análisis de SonarQube Cloud sin token guardado (OIDC)
     env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      # El plan gratuito de SonarQube Cloud analiza su rama principal (dev) y los PR hacia ella.
+      # Los PR desde forks no reciben identidad OIDC.
+      ANALIZAR: >-
+        ${{ (github.event_name == 'push' && github.ref_name == 'dev') ||
+            (github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+             github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
+      - name: A main solo se llega desde dev
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          (github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository)
+        run: |
+          echo "::error::A main solo se fusiona desde dev."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
-      - run: uv sync --locked
-      - run: uv run python -m ruff check .
-      - run: uv run python -m ruff format --check .
-      - run: uv run python -m mypy
-      - run: uv run python -m pytest
-      # Compuerta de calidad (ADR-016). Se activa al crear el secreto SONAR_TOKEN.
-      - if: env.SONAR_TOKEN != ''
+      - run: uv sync --locked --no-build --no-install-project
+      - run: uv run --no-sync python -m ruff check .
+      - run: uv run --no-sync python -m ruff format --check .
+      - run: uv run --no-sync python -m mypy
+      - run: uv run --no-sync python -m pytest
+      # Compuerta de calidad (ADR-016): si no se cumple, el job falla.
+      - id: sonar
+        if: env.ANALIZAR == 'true'
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+        with:
+          export-env: false
+      - if: env.ANALIZAR == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ steps.sonar.outputs.sonar-token }}
         with:
           args: -Dsonar.qualitygate.wait=true

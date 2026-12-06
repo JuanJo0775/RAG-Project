@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 from collections.abc import Sequence
+from typing import cast
 
 import uvicorn
 
@@ -49,8 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     configurar_registro(ajustes.nivel_log)
     try:
         if orden == "migrar":
-            assert ajustes.database_url  # noqa: S101 - comprobado arriba; ayuda a mypy
-            migrar(ajustes.database_url)
+            migrar(cast(str, ajustes.database_url))  # comprobado arriba
         else:
             _servir(ajustes)
     except Exception:

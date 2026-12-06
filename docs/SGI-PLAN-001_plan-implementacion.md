@@ -37,7 +37,7 @@ I0 → I1 → I2 → I3 → I4 → I5 → I6 → I7. Los formatos de I5 pueden a
 | I1 | Bot con BotFather; id y clave de aplicación en my.telegram.org |
 | I1 | Cuentas dedicadas MEGA, Google Drive, Box (OneDrive opcional) |
 | I1 | Clave maestra con copia en gestor de contraseñas y papel |
-| I1 | Alojamiento: Oracle con tarjeta débito con saldo, o Render + Neon |
+| I1 | Alojamiento: cuentas de Render y Neon (AC-22); Oracle más adelante si hace falta |
 | I2 | Clave de Gemini; cuenta de DeepSeek o Qwen con límite de gasto |
 | I2 | Propósito del primer espacio |
 | I3 | Material ficticio para el corpus |

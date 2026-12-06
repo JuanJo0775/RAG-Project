@@ -1,0 +1,59 @@
+# RAG-Project
+
+Sistema genérico de gestión y aprovechamiento de información (SGI). Recibe por un canal de
+mensajería fotos, documentos, notas y audios, conserva los originales, los organiza en dimensiones
+que surgen de la propia información, responde citando las fuentes y genera Word, PDF, Excel y ZIP.
+
+**Estado:** proyecto naciente. La planeación está aprobada y el repositorio tiene solo la base; el
+sistema todavía no hace nada de lo anterior.
+
+## Requisitos
+
+- Python 3.12 o posterior
+- [uv](https://docs.astral.sh/uv/)
+- PostgreSQL con pgvector, cuando existan las pruebas de integración
+
+## Instalar, probar y ejecutar
+
+```sh
+uv sync
+uv run python -m pytest          # pruebas y cobertura
+uv run python -m ruff check .    # análisis
+uv run python -m ruff format .   # formato
+uv run python -m mypy            # tipos
+```
+
+Se usa `python -m` porque el Control de aplicaciones de Windows puede bloquear los lanzadores
+`.exe` del entorno virtual. Todavía no hay nada que ejecutar.
+
+## Organización
+
+```text
+src/rag/
+  dominio/        reglas puras, sin dependencias
+  aplicacion/     casos de uso
+  puertos/        interfaces que el núcleo exige
+  adaptadores/    Telegram, PostgreSQL, almacenamiento, IA, documentos
+  trabajadores/   tareas en cola
+  config/         configuración por variables de entorno
+tests/
+docs/
+```
+
+## Documentación
+
+| Documento | Contenido |
+| --- | --- |
+| [Visión y requisitos](docs/SGI-BASE-001_vision-requisitos.md) y [capítulos](docs/capitulos/) | Qué se construye y por qué |
+| [Diseño detallado](docs/SGI-SDD-001_diseno-detallado.md) | Cómo |
+| [Requisitos](docs/SGI-SRS-001_requisitos.md) | Funcionales y no funcionales |
+| [Decisiones de arquitectura](docs/SGI-ADR_registro-decisiones.md) | ADR-001 en adelante |
+
+## Calidad
+
+GitHub Actions corre formato, análisis, tipos y pruebas. El análisis de SonarQube Cloud se activa
+al crear el proyecto allí (con el análisis automático apagado) y el secreto `SONAR_TOKEN`.
+
+## Licencia
+
+[Apache-2.0](LICENSE).

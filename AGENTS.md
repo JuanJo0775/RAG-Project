@@ -1,0 +1,47 @@
+<!-- harness:start -->
+## Engineering harness
+
+- Start every task with the `harness-start` skill: it loads `.harness/profile.json` and sets the
+  change level.
+- Guides for context, ADRs, QA, review, docs and design decisions (grill): `.harness/guides/index.md`; open only what you need.
+- Test, lint, format, typecheck and build commands come from the profile. Do not invent one the
+  profile marks as unknown; ask.
+- A task is not done until `node .harness/bin/harness.mjs verify` passes (skill `harness-verify`).
+- Never read, print or commit secrets: `.env*` (except `.env.example`), keys, certificates and
+  `secrets/` folders. Use the example file or run the command that needs them without showing them.
+- Propose changes to this file and to agent configuration; do not make them on your own.
+<!-- harness:end -->
+
+## Reglas del proyecto
+
+### Comandos
+
+- Usa `uv run python -m <herramienta>` (`pytest`, `ruff check .`, `ruff format .`, `mypy`). Los
+  lanzadores `.exe` del entorno virtual pueden estar bloqueados por Windows.
+- Dependencias solo con `uv add`, y preguntando antes.
+
+### Organización
+
+- Código en `src/rag/`: `dominio`, `aplicacion`, `puertos`, `adaptadores`, `trabajadores`, `config`.
+  Las dependencias apuntan hacia adentro (RNF-41); `tests/unit/test_arquitectura.py` lo comprueba.
+- Un solo repositorio, un proceso y una imagen (ADR-008, ADR-009).
+- Nombres del dominio en español, según `docs/context/glossary.md`.
+- Cada prueba de un requisito nombra su identificador, RQF-xx o RNF-xx (PA-01).
+- Las decisiones nuevas se agregan a `docs/SGI-ADR_registro-decisiones.md` (ADR-017 en adelante).
+
+### PostgreSQL
+
+- Se usa el PostgreSQL local del equipo, encendido solo mientras se necesita: `pg encender` antes,
+  `pg apagar` al terminar, también si algo falla. Comandos en `Utilidades\bases-de-datos`.
+- No instalar otro PostgreSQL ni Docker para esto sin preguntar.
+- La conexión sale de `RAG_DATABASE_URL`; las credenciales nunca van al repositorio.
+- La búsqueda semántica necesita `pgvector`, que el PostgreSQL local aún no tiene: pedir permiso
+  antes de instalarlo.
+
+### Datos
+
+- El repositorio es público: sin datos reales ni personales. El corpus de prueba es ficticio (PA-04).
+
+### Procesos
+
+- Al terminar, no dejar procesos ni servicios encendidos.

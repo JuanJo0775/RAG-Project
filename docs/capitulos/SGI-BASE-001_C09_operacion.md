@@ -53,6 +53,8 @@ Lo que se pierde frente a Oracle o el PC: no cabe el servidor propio del canal (
 
 ## 3. Recomendación
 
+**Cambio (06-dic-2026, AC-22 y ADR-018):** se empieza por la opción 2, la nube distribuida, y se pasa a Oracle si hace falta. La tabla conserva la comparación original.
+
 | Orden | Opción | Requisito | Lo mejor | Lo peor |
 | --- | --- | --- | --- | --- |
 | 1 | Oracle Cloud Always Free | Que acepte la tarjeta débito | Siempre encendida, recursos de sobra, servidor propio del canal | Tarjeta; el cupo puede cambiar |

@@ -283,7 +283,7 @@ Metas: fugas 0; secretos expuestos 0; sin cifrar 0; sensibles a IA no permitida 
 
 Fuente: C09.
 
-Orden: Oracle Always Free (P-01 pendiente) → Render + Neon → PC (Toshiba i3-2350M, 8 GB, SSD, Linux) → servidor de pago.
+Orden (AC-22): Render + Neon → Oracle Always Free (P-01 pendiente) → PC (Toshiba i3-2350M, 8 GB, SSD, Linux) → servidor de pago.
 
 Contenedores: en Oracle o PC, núcleo, postgres con pgvector, telegram-bot-api y proxy o túnel; en Render, núcleo y base en Neon. Imagen multiarquitectura; configuración por variables de entorno.
 

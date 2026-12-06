@@ -6,11 +6,22 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "JuanJo0775" }]
-requires-python = ">=3.12"
-dependencies = []
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "psycopg[binary]>=3.3.9",
+    "starlette>=1.10.0",
+    "uvicorn>=0.55.0",
+]
 
 [dependency-groups]
-dev = ["mypy", "pytest", "pytest-cov", "ruff"]
+dev = [
+    "httpx>=0.29.0",
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,15 +32,13 @@ packages = ["src/rag"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "--strict-markers --cov --cov-report=term-missing --cov-report=xml"
 
 [tool.coverage.run]
 source = ["rag"]
 branch = true
 relative_files = true
-
-[tool.coverage.report]
-fail_under = 80
 
 [tool.ruff]
 line-length = 100
@@ -46,4 +55,5 @@ max-complexity = 15
 
 [tool.mypy]
 strict = true
+mypy_path = "src"
 files = ["src", "tests"]

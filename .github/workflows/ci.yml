@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, main]
   pull_request:
+    branches: [dev, main]
 
 permissions:
   contents: read
@@ -11,22 +12,81 @@ permissions:
 jobs:
   calidad:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    permissions:
+      contents: read
+      id-token: write # análisis de SonarQube Cloud sin token guardado (OIDC)
     env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      RAG_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
+      # El plan gratuito de SonarQube Cloud analiza su rama principal (dev) y los PR hacia ella.
+      # Los PR desde forks no reciben identidad OIDC.
+      ANALIZAR: >-
+        ${{ (github.event_name == 'push' && github.ref_name == 'dev') ||
+            (github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+             github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
+      - name: A main solo se llega desde dev
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          (github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository)
+        run: |
+          echo "::error::A main solo se fusiona desde dev."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-      - run: uv sync --locked
-      - run: uv run python -m ruff check .
-      - run: uv run python -m ruff format --check .
-      - run: uv run python -m mypy
-      - run: uv run python -m pytest
-      # Compuerta de calidad (ADR-016). Se activa al crear el secreto SONAR_TOKEN.
-      - if: env.SONAR_TOKEN != ''
+          python-version: "3.14"
+      - run: uv sync --locked --no-build --no-install-project
+      - run: uv run --no-sync python -m ruff check .
+      - run: uv run --no-sync python -m ruff format --check .
+      - run: uv run --no-sync python -m mypy
+      - run: uv run --no-sync python -m pytest
+      - run: uv run --no-sync python -m coverage report --fail-under=80
+      # Compuerta de calidad (ADR-016): si no se cumple, el job falla.
+      - id: sonar
+        if: env.ANALIZAR == 'true'
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2
+        with:
+          export-env: false
+      - if: env.ANALIZAR == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ steps.sonar.outputs.sonar-token }}
         with:
           args: -Dsonar.qualitygate.wait=true
+
+  imagen:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --tag rag:ci .
+      - name: Arranca en 512 MB y responde (RNF-12)
+        run: |
+          docker run --detach --name rag --network host --memory 512m --memory-swap 512m             --env RAG_DATABASE_URL=postgresql://postgres@localhost:5432/postgres             --env RAG_MIGRAR_AL_ARRANCAR=1 rag:ci
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/salud
+          curl --fail --silent http://127.0.0.1:8000/salud/base
+          docker stats --no-stream --format 'memoria usada: {{.MemUsage}}' rag
+      - if: failure()
+        run: docker logs rag
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - name: Se construye también para Arm
+        run: |
+          docker buildx create --use
+          docker buildx build --platform linux/arm64 .

@@ -11,6 +11,10 @@ updates:
         dependency-type: development
   - package-ecosystem: docker
     directory: /
+    ignore:
+      # La versión de Python se cambia a mano, junto con pyproject y el CI.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
     schedule:
       interval: weekly
     cooldown:

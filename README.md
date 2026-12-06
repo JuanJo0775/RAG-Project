@@ -24,9 +24,11 @@ uv run python -m mypy            # tipos
 ```
 
 Las pruebas de integración se saltan si no existe `RAG_DATABASE_URL` y corren siempre en GitHub.
-Para ejecutar, copia `.env.example` como `.env`, complétalo y:
+En Windows, `scripts/crear-base-local.ps1` crea la base local y escribe `.env`; en otro caso, copia
+`.env.example` como `.env` y complétalo. Después, con PostgreSQL encendido:
 
 ```sh
+uv run --env-file .env python -m pytest       # incluye las de integración
 uv run --env-file .env python -m rag migrar
 uv run --env-file .env python -m rag          # http://127.0.0.1:8000/salud
 ```

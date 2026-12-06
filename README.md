@@ -9,7 +9,7 @@ sistema todavía no hace nada de lo anterior.
 
 ## Requisitos
 
-- Python 3.12 o posterior
+- Python 3.14 o posterior
 - [uv](https://docs.astral.sh/uv/)
 - PostgreSQL con pgvector, cuando existan las pruebas de integración
 

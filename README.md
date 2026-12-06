@@ -4,14 +4,14 @@ Sistema genérico de gestión y aprovechamiento de información (SGI). Recibe po
 mensajería fotos, documentos, notas y audios, conserva los originales, los organiza en dimensiones
 que surgen de la propia información, responde citando las fuentes y genera Word, PDF, Excel y ZIP.
 
-**Estado:** proyecto naciente. La planeación está aprobada y el repositorio tiene solo la base; el
-sistema todavía no hace nada de lo anterior.
+**Estado:** proyecto naciente. Están los cimientos (iteración I0 del plan): configuración, base con
+aislamiento por espacio, registro e imagen. El sistema todavía no hace nada de lo anterior.
 
 ## Requisitos
 
-- Python 3.12 o posterior
+- Python 3.14 o posterior
 - [uv](https://docs.astral.sh/uv/)
-- PostgreSQL con pgvector, cuando existan las pruebas de integración
+- PostgreSQL 16 o posterior (pgvector desde la iteración I4)
 
 ## Instalar, probar y ejecutar
 
@@ -23,8 +23,18 @@ uv run python -m ruff format .   # formato
 uv run python -m mypy            # tipos
 ```
 
+Las pruebas de integración se saltan si no existe `RAG_DATABASE_URL` y corren siempre en GitHub.
+Para ejecutar, copia `.env.example` como `.env`, complétalo y:
+
+```sh
+uv run --env-file .env python -m rag migrar
+uv run --env-file .env python -m rag          # http://127.0.0.1:8000/salud
+```
+
+La misma imagen sirve para cualquier alojamiento: `docker build -t rag .`
+
 Se usa `python -m` porque el Control de aplicaciones de Windows puede bloquear los lanzadores
-`.exe` del entorno virtual. Todavía no hay nada que ejecutar.
+`.exe` del entorno virtual.
 
 ## Organización
 

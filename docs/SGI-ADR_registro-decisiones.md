@@ -26,6 +26,8 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 | ADR-014 | El espacio como frontera de seguridad con doble barrera | Aceptado |
 | ADR-015 | La IA no ejecuta acciones | Aceptado |
 | ADR-016 | Calidad con SonarQube alineado a ISO/IEC 25010 | Aceptado |
+| ADR-017 | SQL a mano con psycopg y aislamiento por rol sin privilegios | Aceptado |
+| ADR-018 | Primero Render + Neon, Oracle si hace falta | Aceptado |
 
 ## Modelo y datos
 
@@ -146,3 +148,19 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 - **Descartadas:** solo pruebas sin análisis estático; metas aspiracionales.
 - **Consecuencias:** ningún cambio entra sin cumplir metas; falta decidir dónde corre SonarQube.
 - **Origen:** AC-17, AC-18, PA-05.
+
+## Implementación
+
+### ADR-017 · SQL a mano con psycopg y aislamiento por rol sin privilegios
+- **Contexto:** 512 MB; seguridad por filas y búsqueda híbrida piden control del SQL; en Neon el usuario dueño se salta la seguridad por filas.
+- **Decisión:** psycopg con consultas parametrizadas y Alembic solo para migrar. Cada unidad de trabajo adopta el rol `rag_app` y fija el espacio en la transacción.
+- **Descartadas:** ORM de SQLAlchemy; asyncpg con migrador propio; solo filtro en el código.
+- **Consecuencias:** una sola cadena de conexión; el aislamiento depende de pasar siempre por la unidad de trabajo, y una inyección de SQL podría abandonar el rol, por eso nunca se arma SQL con datos.
+- **Origen:** ADR-004, ADR-014, diseño de I0.
+
+### ADR-018 · Primero Render + Neon, Oracle si hace falta
+- **Contexto:** Render y Neon no piden tarjeta y permiten empezar ya; Oracle depende de que el registro la acepte (P-01).
+- **Decisión:** se despliega primero en Render + Neon y se pasa a Oracle si no alcanza. Reemplaza el orden de ADR-008; la imagen única y las tres opciones se mantienen.
+- **Descartadas:** esperar a Oracle para empezar; el PC como primera opción.
+- **Consecuencias:** en Render no hay servidor propio de Bot API (descargas de hasta 20 MB); hay que vigilar 1 GB y 100 horas de cómputo de Neon.
+- **Origen:** AC-22, DO-02.

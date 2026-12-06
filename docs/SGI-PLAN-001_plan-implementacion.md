@@ -14,7 +14,7 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001, SGI-ADR y SGI-SRS-001.
 
 | It. | Nombre | Qué se construye | Requisitos | Criterio de salida |
 | --- | --- | --- | --- | --- |
-| I0 | Cimientos | Repositorio, módulos (puertos y adaptadores), integración continua, SonarQube, Docker multiarquitectura (construida y probada en GitHub Actions), configuración y secretos, esquema con migraciones y seguridad por filas, reloj y registro estructurado | RNF-28, RNF-36 a RNF-41 | Compuerta en verde con un caso por nivel; imagen corre en GitHub Actions con 512 MB y en Render |
+| I0 | Cimientos | Repositorio, módulos (puertos y adaptadores), integración continua, SonarQube, Docker multiarquitectura (construida y probada en GitHub Actions), configuración y secretos, esquema con migraciones y seguridad por filas, reloj y registro estructurado | RNF-28, RNF-36 a RNF-41 | Compuerta en verde con un caso por nivel; imagen corre en GitHub Actions con 512 MB (Render se configura aparte, antes de I1: AC-22) |
 | I1 | Recibir y conservar | Telegram por webhook, usuarios e invitaciones, espacios, E1–E4, almacén con cifrado de sobre y doble copia, "recibido" | RQF-01 a RQF-04, RQF-14 (recibido), RQF-15, RQF-38 a RQF-40, RQF-49, RNF-11, RNF-22, RNF-27, RNF-29 | Foto, PDF y audio cifrados en dos cuentas; reenvíos sin duplicar; desconocidos ignorados; dos espacios sin fuga |
 | I2 | Extraer e interpretar | Colas y reintentos, E5–E6, OCR local, transcripción verificada, enrutador de IA, costo y tope | RQF-07 a RQF-13, RNF-30, RNF-31, RNF-43, RNF-44 | Corpus procesado; tareas sobreviven reinicios; nada sensible a nivel gratuito |
 | I3 | Organizar | E7, versiones, contradicciones, preguntas y avisos, aclaraciones, contextos, "organizado" | RQF-05, RQF-06, RQF-14, RQF-16 a RQF-23, RQF-41, RQF-42, RNF-05 a RNF-07, RNF-18 | Primera medición de metas de C05 |
@@ -37,7 +37,7 @@ I0 → I1 → I2 → I3 → I4 → I5 → I6 → I7. Los formatos de I5 pueden a
 | I1 | Bot con BotFather; id y clave de aplicación en my.telegram.org |
 | I1 | Cuentas dedicadas MEGA, Google Drive, Box (OneDrive opcional) |
 | I1 | Clave maestra con copia en gestor de contraseñas y papel |
-| I1 | Alojamiento: Oracle con tarjeta débito con saldo, o Render + Neon |
+| I1 | Alojamiento: cuentas de Render y Neon (AC-22); Oracle más adelante si hace falta |
 | I2 | Clave de Gemini; cuenta de DeepSeek o Qwen con límite de gasto |
 | I2 | Propósito del primer espacio |
 | I3 | Material ficticio para el corpus |

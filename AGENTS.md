@@ -29,6 +29,14 @@
 - Cada prueba de un requisito nombra su identificador, RQF-xx o RNF-xx (PA-01).
 - Las decisiones nuevas se agregan a `docs/SGI-ADR_registro-decisiones.md` (ADR-017 en adelante).
 
+### Ramas
+
+- `dev` es la rama por defecto; `main` es producción. Nunca se hace commit directo en ellas.
+- Cada trabajo sale de `dev` en una rama `tipo/descripcion` y vuelve por PR a `dev` (squash) solo
+  con las comprobaciones en verde. A `main` se llega con un PR desde `dev` (merge commit), cuando
+  la persona lo pida.
+- Niveles y metas de calidad: `docs/calidad.md`.
+
 ### PostgreSQL
 
 - Se usa el PostgreSQL local del equipo, encendido solo mientras se necesita: `pg encender` antes,

@@ -21,6 +21,7 @@ packages = ["src/rag"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "--strict-markers --cov --cov-report=term-missing --cov-report=xml"
 
 [tool.coverage.run]
@@ -46,4 +47,5 @@ max-complexity = 15
 
 [tool.mypy]
 strict = true
+mypy_path = "src"
 files = ["src", "tests"]

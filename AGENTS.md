@@ -43,8 +43,6 @@
   `pg apagar` al terminar, también si algo falla. Comandos en `Utilidades\bases-de-datos`.
 - No instalar otro PostgreSQL ni Docker para esto sin preguntar.
 - La conexión sale de `RAG_DATABASE_URL`; las credenciales nunca van al repositorio.
-- Los datos de un espacio se tocan solo dentro de `en_espacio` (ADR-017); nunca se arma SQL con datos.
-- Sin `RAG_DATABASE_URL` las pruebas de integración se saltan en local; en CI son obligatorias.
 - La búsqueda semántica necesita `pgvector`, que el PostgreSQL local aún no tiene: pedir permiso
   antes de instalarlo.
 

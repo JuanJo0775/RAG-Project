@@ -47,11 +47,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"rag: {error}", file=sys.stderr)
         return 2
     configurar_registro(ajustes.nivel_log)
-    if orden == "migrar":
-        assert ajustes.database_url  # noqa: S101 - comprobado arriba; ayuda a mypy
-        migrar(ajustes.database_url)
-    else:
-        _servir(ajustes)
+    try:
+        if orden == "migrar":
+            assert ajustes.database_url  # noqa: S101 - comprobado arriba; ayuda a mypy
+            migrar(ajustes.database_url)
+        else:
+            _servir(ajustes)
+    except Exception:
+        # La traza por defecto de Python escribiría el texto del error, que puede citar
+        # la cadena de conexión (RNF-28, RNF-32).
+        registro.exception("migracion_fallida" if orden == "migrar" else "arranque_fallido")
+        return 1
     return 0
 
 

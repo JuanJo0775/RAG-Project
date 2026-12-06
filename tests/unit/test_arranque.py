@@ -78,3 +78,23 @@ def test_puede_migrar_al_arrancar(
     assert arranque.main(["servir"]) == 0
     assert migraciones == ["postgresql://u@h/d"]
     assert servidor["port"] == 8000
+
+
+@pytest.mark.parametrize("orden", ["migrar", "servir"])
+def test_rnf28_un_fallo_al_migrar_no_filtra_su_texto(
+    orden: str,
+    monkeypatch: pytest.MonkeyPatch,
+    servidor: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def falla(_: str) -> None:
+        raise ValueError('invalid percent-encoded token: "clave-secreta"')
+
+    monkeypatch.setattr(arranque, "migrar", falla)
+    monkeypatch.setenv("RAG_DATABASE_URL", "postgresql://u:x@h/d")
+    monkeypatch.setenv("RAG_MIGRAR_AL_ARRANCAR", "1")
+    assert arranque.main([orden]) == 1
+    salida = capsys.readouterr()
+    assert "clave-secreta" not in salida.out + salida.err
+    assert "ValueError" in salida.out
+    assert servidor == {}

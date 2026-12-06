@@ -42,7 +42,7 @@ reescritura de historia ni borrado.
 - La complejidad cognitiva > 15 aparece en Sonar como problema, pero no baja la calificación A, así
   que no bloquea sola.
 - Sonar no evalúa cobertura ni duplicación en cambios muy pequeños; la cobertura total la exige
-  `pytest`.
+  el CI.
 - Las métricas de recuperación, organización y generación (C03, C05, C06) se medirán con el corpus.
 - Las vulnerabilidades de dependencias (RNF-35) las vigila Dependabot: abre alertas y PR hacia
   `dev`; no bloquea por sí mismo los demás PR.

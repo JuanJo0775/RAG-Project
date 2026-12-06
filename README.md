@@ -33,7 +33,8 @@ uv run --env-file .env python -m rag migrar
 uv run --env-file .env python -m rag          # http://127.0.0.1:8000/salud
 ```
 
-La misma imagen sirve para cualquier alojamiento: `docker build -t rag .`
+La misma imagen sirve para cualquier alojamiento: `docker build -t rag .`. Cómo está publicado:
+[docs/despliegue.md](docs/despliegue.md).
 
 Se usa `python -m` porque el Control de aplicaciones de Windows puede bloquear los lanzadores
 `.exe` del entorno virtual.

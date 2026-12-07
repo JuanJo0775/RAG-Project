@@ -71,11 +71,13 @@ class Almacen:
         self, espacio_id: UUID, archivo: Archivo, origen: Path, proveedores: set[str]
     ) -> None:
         contexto = _contexto(espacio_id, archivo.huella)
-        objeto = self._cifrador.nombre_de_objeto(contexto)
         with tempfile.TemporaryDirectory() as temporal:
             cifrado = Path(temporal) / "cifrado"
             await asyncio.to_thread(self._cifrador.cifrar, origen, cifrado, archivo.clave, contexto)
-            copia = Copia("", objeto, await _huella(cifrado), cifrado.stat().st_size)
+            huella = await _huella(cifrado)
+            # Un objeto por cada cifrado: dos envíos a la vez no se pisan ni se borran.
+            objeto = f"{self._cifrador.nombre_de_objeto(contexto)}-{huella[:16]}"
+            copia = Copia("", objeto, huella, cifrado.stat().st_size)
             for cuenta in await self._candidatas(copia.tamano):
                 if len(proveedores) >= COPIAS:
                     break

@@ -1,5 +1,6 @@
 """Cuentas y repositorio en memoria para probar el almacén sin red ni base."""
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid7
@@ -27,6 +28,7 @@ class CuentaFalsa:
         self._comprobar()
         self.subidas += 1
         self.objetos[objeto] = origen.read_bytes()
+        await asyncio.sleep(0)  # deja que otra operación se cruce, como en una red real
 
     async def bajar(self, objeto: str, destino: Path) -> None:
         self._comprobar()

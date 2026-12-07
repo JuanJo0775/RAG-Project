@@ -1,6 +1,7 @@
 """RQF-02, RQF-03, RNF-22, RNF-25: dos copias verificadas en proveedores distintos."""
 
 import asyncio
+import hashlib
 from pathlib import Path
 from uuid import UUID, uuid7
 
@@ -128,3 +129,21 @@ def test_sin_copias_sanas_o_desde_otro_espacio_no_se_recupera(tmp_path: Path) ->
     with pytest.raises(NoRecuperable):
         asyncio.run(almacen.recuperar(ESPACIO, archivo, tmp_path / "vuelta"))
     assert not (tmp_path / "vuelta").exists()
+
+
+def test_rnf22_dos_envios_a_la_vez_no_se_borran_las_copias(tmp_path: Path) -> None:
+    cuentas = tres()
+    almacen, repositorio = montar(*cuentas)
+    (tmp_path / "origen").write_bytes(CONTENIDO)
+
+    async def a_la_vez() -> UUID:
+        envios = [almacen.conservar(ESPACIO, tmp_path / "origen", "u") for _ in range(2)]
+        return (await asyncio.gather(*envios, return_exceptions=False))[0].id
+
+    archivo = asyncio.run(a_la_vez())
+    por_nombre = {c.nombre: c for c in cuentas}
+    copias = asyncio.run(repositorio.copias(ESPACIO, archivo))
+    assert len({por_nombre[c.cuenta].proveedor for c in copias}) >= 2
+    for copia in copias:
+        datos = por_nombre[copia.cuenta].objetos[copia.objeto]
+        assert hashlib.sha256(datos).hexdigest() == copia.huella_cifrada

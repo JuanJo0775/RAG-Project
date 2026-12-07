@@ -30,7 +30,7 @@ Con dos copias en proveedores distintos: unos 15 GB útiles hoy y 22 con Gmail v
   copia. Solo con dos copias verificadas el archivo queda conservado. Repetirlo no duplica.
 - Tablas `archivo` y `copia`, con seguridad por filas.
 - El nombre del objeto es un HMAC de la huella, para que el proveedor no pueda reconocer un archivo
-  conocido por su nombre.
+  conocido por su nombre, más un sufijo de cada cifrado, para que dos envíos a la vez no se pisen.
 - **Duplicados solo dentro de un espacio** (cambia C01, caso 14): compartirlos entre espacios exige
   una tabla sin aislamiento y deja adivinar qué tiene otro. Cuesta repetir el archivo.
 - Credenciales: en local, `secrets/rclone.conf`. En Render, cifradas en la base, porque Box entrega

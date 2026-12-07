@@ -56,14 +56,16 @@ personas.</p>
 <h2>Dónde se guarda</h2>
 <ul>
   <li>Los archivos originales se cifran antes de salir y se guardan en dos proveedores distintos
-      entre Google Drive, MEGA y Box, en cuentas dedicadas al proyecto. Esos proveedores solo reciben
+      entre Google Drive, MEGA y Box, en cuentas dedicadas al proyecto. Esos proveedores solo
+      reciben
       datos cifrados.</li>
   <li>El servicio y su base de datos funcionan en Render y Neon, en Estados Unidos.</li>
 </ul>
 
 <h2>Acceso a Google Drive</h2>
 <p>La aplicación pide solo el permiso <code>drive.file</code>: puede crear, leer y borrar los
-archivos que ella misma crea, y no ve el resto de la unidad. Usa ese acceso únicamente para guardar y
+archivos que ella misma crea, y no ve el resto de la unidad. Usa ese acceso únicamente para
+guardar y
 recuperar sus propias copias cifradas, conforme a la
 <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de datos de
 usuario de los servicios de las API de Google</a>, incluidos los requisitos de Uso Limitado. El
@@ -74,7 +76,8 @@ permiso se puede retirar en cualquier momento desde
 <p>El sistema todavía no envía contenido a ningún proveedor. Cuando incorpore la interpretación
 automática, enviará a proveedores externos de inteligencia artificial las partes necesarias para
 entender y buscar la información. Algunos niveles gratuitos permiten que personas del proveedor
-revisen lo enviado. Lo que se marque como sensible solo irá a proveedores que no lo permitan: marcarlo
+revisen lo enviado. Lo que se marque como sensible solo irá a proveedores que no lo permitan:
+marcarlo
 es responsabilidad de quien lo envía.</p>
 
 <h2>Conservación y derechos</h2>

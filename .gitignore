@@ -18,3 +18,6 @@ secrets/
 *.pem
 *.key
 .claude/settings.local.json
+
+# Herramientas descargadas solo para este proyecto
+.herramientas/

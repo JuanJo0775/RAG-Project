@@ -1,0 +1,141 @@
+"""Conservar y recuperar originales: cifrados y en dos proveedores (C02, ADR-006, ADR-007)."""
+
+import asyncio
+import hashlib
+import logging
+import tempfile
+from collections.abc import Sequence
+from contextlib import suppress
+from dataclasses import replace
+from pathlib import Path
+from uuid import UUID
+
+from rag.dominio.archivo import COPIAS, Archivo, Copia
+from rag.puertos.archivos import RepositorioDeArchivos
+from rag.puertos.cifrador import Cifrador, ErrorDeCifrado
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
+
+registro = logging.getLogger(__name__)
+
+
+class SinDosCopias(Exception):
+    """No se lograron dos copias verificadas; el archivo queda pendiente y se puede repetir."""
+
+
+class NoRecuperable(Exception):
+    """No hay ninguna copia sana, o el archivo no es de este espacio."""
+
+
+def _huella_de(ruta: Path) -> str:
+    with ruta.open("rb") as archivo:
+        return hashlib.file_digest(archivo, "sha256").hexdigest()
+
+
+async def _huella(ruta: Path) -> str:
+    return await asyncio.to_thread(_huella_de, ruta)
+
+
+def _contexto(espacio_id: UUID, huella: str) -> bytes:
+    return espacio_id.bytes + bytes.fromhex(huella)
+
+
+class Almacen:
+    def __init__(
+        self,
+        cuentas: Sequence[CuentaDeAlmacen],
+        cifrador: Cifrador,
+        repositorio: RepositorioDeArchivos,
+    ) -> None:
+        self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
+        self._cifrador = cifrador
+        self._repositorio = repositorio
+
+    async def conservar(self, espacio_id: UUID, origen: Path, actor: str) -> Archivo:
+        huella = await _huella(origen)
+        contexto = _contexto(espacio_id, huella)
+        archivo = await self._repositorio.registrar(
+            espacio_id, huella, origen.stat().st_size, self._cifrador.nueva_clave(contexto)
+        )
+        if archivo.conservado:
+            return archivo
+        copias = await self._repositorio.copias(espacio_id, archivo.id)
+        proveedores = {
+            self._cuentas[c.cuenta].proveedor for c in copias if c.cuenta in self._cuentas
+        }
+        if len(proveedores) < COPIAS:
+            await self._copiar(espacio_id, archivo, origen, proveedores)
+        await self._repositorio.marcar_conservado(espacio_id, archivo.id, actor)
+        return replace(archivo, conservado=True)
+
+    async def _copiar(
+        self, espacio_id: UUID, archivo: Archivo, origen: Path, proveedores: set[str]
+    ) -> None:
+        contexto = _contexto(espacio_id, archivo.huella)
+        with tempfile.TemporaryDirectory() as temporal:
+            cifrado = Path(temporal) / "cifrado"
+            await asyncio.to_thread(self._cifrador.cifrar, origen, cifrado, archivo.clave, contexto)
+            huella = await _huella(cifrado)
+            # Un objeto por cada cifrado: dos envíos a la vez no se pisan ni se borran.
+            objeto = f"{self._cifrador.nombre_de_objeto(contexto)}-{huella[:16]}"
+            copia = Copia("", objeto, huella, cifrado.stat().st_size)
+            for cuenta in await self._candidatas(copia.tamano):
+                if len(proveedores) >= COPIAS:
+                    break
+                if cuenta.proveedor in proveedores:
+                    continue
+                if await self._subir_y_verificar(cuenta, cifrado, copia):
+                    await self._repositorio.anotar_copia(
+                        espacio_id, archivo.id, replace(copia, cuenta=cuenta.nombre)
+                    )
+                    proveedores.add(cuenta.proveedor)
+        if len(proveedores) < COPIAS:
+            raise SinDosCopias(f"{len(proveedores)} de {COPIAS} copias")
+
+    async def _candidatas(self, tamano: int) -> list[CuentaDeAlmacen]:
+        """Cuentas donde cabe, de la que tiene más espacio libre a la que menos."""
+        usado = await self._repositorio.usado()
+        libres = [
+            (cuenta.capacidad - usado.get(cuenta.nombre, 0), cuenta)
+            for cuenta in self._cuentas.values()
+        ]
+        libres.sort(key=lambda par: par[0], reverse=True)
+        return [c for libre, c in libres if tamano <= libre and tamano <= c.maximo_objeto]
+
+    async def _subir_y_verificar(
+        self, cuenta: CuentaDeAlmacen, cifrado: Path, copia: Copia
+    ) -> bool:
+        vuelta = cifrado.with_name("vuelta")
+        try:
+            await cuenta.subir(cifrado, copia.objeto)
+            await cuenta.bajar(copia.objeto, vuelta)
+            if await _huella(vuelta) == copia.huella_cifrada:
+                return True
+            registro.warning("copia_distinta")
+            with suppress(ErrorDeCuenta):
+                await cuenta.borrar(copia.objeto)
+        except ErrorDeCuenta:
+            registro.warning("copia_fallida", exc_info=True)
+        finally:
+            vuelta.unlink(missing_ok=True)
+        return False
+
+    async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
+        archivo = await self._repositorio.buscar(espacio_id, archivo_id)
+        if archivo is None:
+            raise NoRecuperable("el archivo no está en este espacio")
+        contexto = _contexto(espacio_id, archivo.huella)
+        for copia in await self._repositorio.copias(espacio_id, archivo_id):
+            cuenta = self._cuentas.get(copia.cuenta)
+            if cuenta is None:
+                continue
+            with tempfile.TemporaryDirectory() as temporal:
+                cifrado = Path(temporal) / "cifrado"
+                try:
+                    await cuenta.bajar(copia.objeto, cifrado)
+                    await asyncio.to_thread(
+                        self._cifrador.descifrar, cifrado, destino, archivo.clave, contexto
+                    )
+                    return
+                except ErrorDeCuenta, ErrorDeCifrado:
+                    registro.warning("copia_no_sirve", exc_info=True)
+        raise NoRecuperable("ninguna copia está sana")

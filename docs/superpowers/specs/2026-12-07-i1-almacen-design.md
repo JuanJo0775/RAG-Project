@@ -36,7 +36,7 @@ Con dos copias en proveedores distintos: unos 15 GB útiles hoy y 22 con Gmail v
 - Credenciales: en local, `secrets/rclone.conf`. En Render, cifradas en la base, porque Box entrega
   un permiso nuevo en cada renovación y el disco se borra al reiniciar.
 - Antes de guardar nada real: identificador propio de Google (creado el 07-dic-2026, proyecto `rag-almacen`;
-  en modo de prueba vence a los 7 días: publicarlo exige página principal y política de privacidad) y clave
+  publicado en producción ese día) y clave
   maestra con sus dos copias. Con `drive.file`, un identificador no ve lo que subió otro.
 - Imagen: rclone 1.76.0 con huella fijada, para x86 y Arm.
 - Pruebas: cuentas falsas en memoria y rclone real contra carpetas locales; las cuentas reales solo

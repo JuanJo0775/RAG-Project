@@ -1,0 +1,77 @@
+"""Cuentas y repositorio en memoria para probar el almacén sin red ni base."""
+
+from dataclasses import replace
+from pathlib import Path
+from uuid import UUID, uuid7
+
+from rag.dominio.archivo import Archivo, Copia
+from rag.puertos.cuenta import ErrorDeCuenta
+
+
+class CuentaFalsa:
+    def __init__(
+        self, nombre: str, proveedor: str, capacidad: int = 1000, maximo: int = 1000
+    ) -> None:
+        self.nombre, self.proveedor = nombre, proveedor
+        self.capacidad, self.maximo_objeto = capacidad, maximo
+        self.objetos: dict[str, bytes] = {}
+        self.caida = False
+        self.corrompe = False
+        self.subidas = 0
+
+    def _comprobar(self) -> None:
+        if self.caida:
+            raise ErrorDeCuenta(self.nombre)
+
+    async def subir(self, origen: Path, objeto: str) -> None:
+        self._comprobar()
+        self.subidas += 1
+        self.objetos[objeto] = origen.read_bytes()
+
+    async def bajar(self, objeto: str, destino: Path) -> None:
+        self._comprobar()
+        if objeto not in self.objetos:
+            raise ErrorDeCuenta(self.nombre)
+        datos = self.objetos[objeto]
+        destino.write_bytes(datos + b"!" if self.corrompe else datos)
+
+    async def borrar(self, objeto: str) -> None:
+        self._comprobar()
+        self.objetos.pop(objeto, None)
+
+
+class RepositorioFalso:
+    def __init__(self) -> None:
+        self.archivos: dict[tuple[UUID, str], Archivo] = {}
+        self._copias: dict[UUID, list[Copia]] = {}
+        self.conservados: list[tuple[UUID, str]] = []
+
+    async def registrar(self, espacio_id: UUID, huella: str, tamano: int, clave: bytes) -> Archivo:
+        return self.archivos.setdefault(
+            (espacio_id, huella), Archivo(uuid7(), huella, tamano, clave, False)
+        )
+
+    async def buscar(self, espacio_id: UUID, archivo_id: UUID) -> Archivo | None:
+        for (espacio, _), archivo in self.archivos.items():
+            if espacio == espacio_id and archivo.id == archivo_id:
+                return archivo
+        return None
+
+    async def copias(self, espacio_id: UUID, archivo_id: UUID) -> list[Copia]:
+        return list(self._copias.get(archivo_id, []))
+
+    async def usado(self) -> dict[str, int]:
+        total: dict[str, int] = {}
+        for copias in self._copias.values():
+            for copia in copias:
+                total[copia.cuenta] = total.get(copia.cuenta, 0) + copia.tamano
+        return total
+
+    async def anotar_copia(self, espacio_id: UUID, archivo_id: UUID, copia: Copia) -> None:
+        self._copias.setdefault(archivo_id, []).append(copia)
+
+    async def marcar_conservado(self, espacio_id: UUID, archivo_id: UUID, actor: str) -> None:
+        for clave, archivo in self.archivos.items():
+            if archivo.id == archivo_id and not archivo.conservado:
+                self.archivos[clave] = replace(archivo, conservado=True)
+                self.conservados.append((archivo_id, actor))

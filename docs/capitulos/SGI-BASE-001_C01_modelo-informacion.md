@@ -356,7 +356,7 @@ Revisión del capítulo contra el documento maestro: catorce situaciones que se 
 | --- | --- | --- |
 | 12. La fecha sale de varias partes (metadatos de la foto, texto del usuario, contenido del documento, fecha de recepción) | Se guarda de dónde salió la fecha. Si las fuentes difieren, se aplica la autoridad de la sección 8: lo que dice el usuario prevalece sobre los metadatos de la cámara. | Dato `origen_fecha` |
 | 13. Información que no debe salir del equipo (14.6) | Cada elemento puede marcarse con una restricción de procesamiento: solo procesadores locales. Se hereda a sus extracciones. | Dato `restriccion_procesamiento` |
-| 14. El mismo archivo en dos espacios | Los bytes se guardan una vez, pero la deduplicación es interna: un espacio nunca puede deducir que otro tiene el mismo archivo (10.5). | Requisito sobre RF-01 y RF-06 |
+| 14. El mismo archivo en dos espacios | Los bytes se guardan una vez, pero la deduplicación es interna: un espacio nunca puede deducir que otro tiene el mismo archivo (10.5). | Requisito sobre RF-01 y RF-06. **Cambio (07-dic-2026, AC-23, ADR-019):** se guarda una vez por espacio, no una vez en total. |
 
 ### Audio: el original es su transcripción (AC-12)
 

@@ -1,7 +1,7 @@
 # I1 (primera parte) · Almacén de originales: diseño
 
-Estado: **propuesto** (07-dic-2026). Requisitos: RQF-15, RNF-22, RNF-27, RNF-28, RNF-29. Base: C02,
-ADR-006, ADR-007.
+Estado: aprobado (07-dic-2026). Requisitos: RQF-02, RQF-03, RNF-22, RNF-25, RNF-27, RNF-29. Base: C02,
+ADR-006, ADR-007, ADR-019.
 
 ## Intención
 

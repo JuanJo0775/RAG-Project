@@ -64,6 +64,7 @@ Las tecnologías incluidas en este documento no deben interpretarse como decisio
 | 1.0 | Se aprueban SGI-ADR (16 decisiones) y SGI-SRS-001 (50 funcionales, 44 no funcionales). Termina la planeación; sigue el plan de implementación. |
 | 1.1 | Se registra AC-21 (datos personales en niveles gratuitos de IA) y se ajusta DS-10 en C08. |
 | 1.2 | Se registra AC-22 (primero Render + Neon) y los ADR-017 y ADR-018. |
+| 1.3 | Se registra AC-23 (archivos repetidos por espacio) y ADR-019. |
 
 ## 0.3. Decisiones acordadas (03-dic-2026)
 
@@ -91,6 +92,7 @@ Las tecnologías incluidas en este documento no deben interpretarse como decisio
 | AC-20 | Modelos de IA escalonados: modelos pequeños y baratos para tareas simples y modelos de mejor razonamiento para tareas complejas. Propuesta del usuario: Gemini para organizar y leer fotos y documentos (preferiblemente en nivel gratuito) y, para informes, el modelo que el usuario elija (posiblemente Claude); selección final en C10. El sistema es genérico: las fotos son de actividades, no retratos. Por defecto todo puede ir a niveles gratuitos; lo que el usuario marque como sensible solo va a niveles de pago cuyos términos excluyan revisar o usar los datos. No se usan varias cuentas o proyectos para sumar cupos gratuitos de un mismo proveedor; sí se puede alternar entre proveedores distintos. | Acordado (04-dic-2026) | 5.2, 7.2, 14.6 |
 | AC-21 | Datos personales en niveles gratuitos de IA: lo ideal es que no se envíe ninguno; para el piloto se aprueba lo definido en AC-20 y, de ahí en adelante, marcar lo sensible es responsabilidad del usuario. Ajusta DS-10 (C08). | Acordado (06-dic-2026) | 14.6 |
 | AC-22 | Alojamiento: primero Render + Neon; se pasa a Oracle si hace falta. Ajusta el orden de DO-02 (C09). Su configuración se hace aparte. | Acordado (06-dic-2026) | 18.12 |
+| AC-23 | Un archivo repetido se reconoce solo dentro de su espacio; entre espacios se guarda aparte. Ajusta el caso 14 de C01. | Acordado (07-dic-2026) | 10.5 |
 
 ## 0.4. Estructura documental
 

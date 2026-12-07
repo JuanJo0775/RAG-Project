@@ -29,10 +29,16 @@ function New-Remoto([string]$Nombre, [string]$Tipo, [string[]]$Valores) {
 }
 
 if ($Cuenta -in 'todas', 'gmail') {
-    # drive.file: rclone solo ve los archivos que él mismo crea.
-    $opciones = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"scope":"drive.file"}'))
+    # Credencial propia (Google Cloud > Google Auth Platform > Clientes): la compartida de rclone
+    # se queda sin cuota. drive.file: rclone solo ve los archivos que él mismo crea.
+    $id = (Read-Host "`nID de cliente de Google").Trim()
+    $secreto = [Net.NetworkCredential]::new('', (Read-Host 'Secreto del cliente (no se muestra)' -AsSecureString)).Password.Trim()
+    if (-not $id -or -not $secreto) { throw 'Faltan el ID o el secreto del cliente de Google' }
+    $json = @{ scope = 'drive.file'; client_id = $id; client_secret = $secreto } | ConvertTo-Json -Compress
+    $opciones = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
     $token = Get-Permiso drive @($opciones.TrimEnd('=').Replace('+', '-').Replace('/', '_'))
-    New-Remoto rag-gmail drive @('scope=drive.file', "token=$token", 'config_refresh_token=false')
+    New-Remoto rag-gmail drive @('scope=drive.file', "client_id=$id", "client_secret=$secreto",
+        "token=$token", 'config_refresh_token=false')
 }
 if ($Cuenta -in 'todas', 'box') {
     $token = Get-Permiso box @()

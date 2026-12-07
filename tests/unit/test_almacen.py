@@ -92,7 +92,9 @@ def test_sin_dos_proveedores_queda_pendiente_y_se_completa_al_repetir(tmp_path: 
 def test_rqf03_repetir_no_vuelve_a_subir(tmp_path: Path) -> None:
     cuentas = tres()
     almacen, _ = montar(*cuentas)
-    assert guardar(almacen, tmp_path) == guardar(almacen, tmp_path)
+    primero = guardar(almacen, tmp_path)
+    repetido = guardar(almacen, tmp_path)
+    assert repetido == primero
     assert sum(c.subidas for c in cuentas) == 2
 
 

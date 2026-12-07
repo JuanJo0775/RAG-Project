@@ -1,4 +1,4 @@
-"""Servidor web mínimo: señales de vida (C09)."""
+"""Servidor web mínimo: señales de vida (C09) y páginas públicas."""
 
 import asyncio
 import time
@@ -6,8 +6,10 @@ from collections.abc import Awaitable, Callable
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
+
+from rag.adaptadores.paginas import INICIO, PRIVACIDAD
 
 
 def crear_app(
@@ -35,4 +37,17 @@ def crear_app(
             return JSONResponse({"estado": "ok"})
         return JSONResponse({"estado": "sin_base"}, status_code=503)
 
-    return Starlette(routes=[Route("/salud", salud), Route("/salud/base", salud_base)])
+    async def inicio(_: Request) -> HTMLResponse:
+        return HTMLResponse(INICIO)
+
+    async def privacidad(_: Request) -> HTMLResponse:
+        return HTMLResponse(PRIVACIDAD)
+
+    return Starlette(
+        routes=[
+            Route("/", inicio),
+            Route("/privacidad", privacidad),
+            Route("/salud", salud),
+            Route("/salud/base", salud_base),
+        ]
+    )

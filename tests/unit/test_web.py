@@ -1,3 +1,4 @@
+import pytest
 from starlette.testclient import TestClient
 
 from rag.adaptadores.web import crear_app
@@ -44,3 +45,19 @@ def test_la_base_se_consulta_como_mucho_una_vez_por_periodo() -> None:
     ahora[0] += 2
     web.get("/salud/base")
     assert len(llamadas) == 2
+
+
+@pytest.mark.parametrize(
+    ("ruta", "debe_decir"),
+    [
+        ("/", ['href="/privacidad"', "en construcción"]),
+        ("/privacidad", ["drive.file", "Uso Limitado", "inteligencia artificial", "cifrad"]),
+    ],
+)
+def test_paginas_publicas_sin_tocar_la_base(ruta: str, debe_decir: list[str]) -> None:
+    llamadas: list[int] = []
+    respuesta = cliente(True, llamadas).get(ruta)
+    assert respuesta.status_code == 200
+    assert respuesta.headers["content-type"].startswith("text/html")
+    assert all(texto in respuesta.text for texto in debe_decir)
+    assert llamadas == []

@@ -75,8 +75,8 @@ class CifradorAesGcm:
 class Boveda:
     """Cifra textos cortos guardados en la base, con una subclave de la maestra (RNF-27)."""
 
-    def __init__(self, clave_maestra: bytes) -> None:
-        self._sobre = AESGCM(hmac.digest(clave_maestra, b"rag/credenciales", "sha256"))
+    def __init__(self, clave_maestra: bytes, uso: bytes = b"rag/credenciales") -> None:
+        self._sobre = AESGCM(hmac.digest(clave_maestra, uso, "sha256"))
 
     def sellar(self, datos: bytes) -> bytes:
         nonce = os.urandom(NONCE)

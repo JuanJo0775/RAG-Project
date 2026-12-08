@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -22,7 +22,7 @@ from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.recepcion import Recepcion
-from rag.config.ajustes import Ajustes
+from rag.config.ajustes import Ajustes, AjustesAlmacen
 from rag.puertos.canal import ErrorDeCanal
 from rag.trabajadores.conservacion import Trabajador
 
@@ -31,6 +31,44 @@ registro = logging.getLogger(__name__)
 
 class ArranqueFallido(Exception):
     """Sin texto del error original: uvicorn escribe la traza completa del arranque."""
+
+
+def cuentas_rclone(
+    almacen: AjustesAlmacen,
+    config: Path,
+    al_terminar: Callable[[], Awaitable[None]] | None = None,
+) -> list[CuentaRclone]:
+    return [
+        CuentaRclone(
+            c.nombre,
+            c.proveedor,
+            c.nombre,
+            c.capacidad,
+            c.maximo_objeto,
+            almacen.rclone,
+            config,
+            al_terminar=al_terminar,
+        )
+        for c in almacen.cuentas
+    ]
+
+
+@asynccontextmanager
+async def cuentas_para_respaldo(
+    database_url: str, almacen: AjustesAlmacen
+) -> AsyncIterator[list[CuentaRclone]]:
+    """Con la configuración que usa el servicio; si nunca se activó, con la del equipo."""
+    with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
+        configuracion = ConfiguracionDeCuentas(
+            database_url,
+            Boveda(almacen.clave_maestra),
+            almacen.rclone_config,
+            Path(carpeta) / "rclone.conf",
+        )
+        if await configuracion.abrir_vigente():
+            yield cuentas_rclone(almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+        else:
+            yield cuentas_rclone(almacen, almacen.rclone_config)
 
 
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
@@ -45,25 +83,18 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
 
     carpeta = tempfile.TemporaryDirectory(prefix="rag-")
     configuracion = ConfiguracionDeCuentas(
-        url, Boveda(datos.clave_maestra), datos.rclone_config, Path(carpeta.name) / "rclone.conf"
+        url,
+        Boveda(datos.almacen.clave_maestra),
+        datos.almacen.rclone_config,
+        Path(carpeta.name) / "rclone.conf",
     )
-    cuentas = [
-        CuentaRclone(
-            c.nombre,
-            c.proveedor,
-            c.nombre,
-            c.capacidad,
-            c.maximo_objeto,
-            datos.rclone,
-            configuracion.ruta,
-            al_terminar=configuracion.guardar_si_cambio,
-        )
-        for c in datos.cuentas
-    ]
+    cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
     bandeja = BandejaPostgres(url)
-    almacen = Almacen(cuentas, CifradorAesGcm(datos.clave_maestra), RepositorioPostgres(url))
+    almacen = Almacen(
+        cuentas, CifradorAesGcm(datos.almacen.clave_maestra), RepositorioPostgres(url)
+    )
     recepcion = Recepcion(DirectorioPostgres(url), bandeja, canal, reloj, datos.admin)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)
     secreto = secreto_de_webhook(datos.token)

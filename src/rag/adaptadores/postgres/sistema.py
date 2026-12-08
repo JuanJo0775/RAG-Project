@@ -13,6 +13,11 @@ import psycopg
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
 
 
+async def _todas(url: str, consulta: LiteralString) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        return await (await c.execute(consulta)).fetchall()
+
+
 async def _una(
     url: str, consulta: LiteralString, datos: tuple[object, ...]
 ) -> tuple[Any, ...] | None:
@@ -102,4 +107,22 @@ async def guardar_credencial(url: str, nombre: str, contenido: bytes, semilla: s
         " ON CONFLICT (nombre) DO UPDATE SET contenido = EXCLUDED.contenido,"
         " semilla = EXCLUDED.semilla, actualizada_en = now()",
         (nombre, contenido, semilla),
+    )
+
+
+async def copias_a_respaldar(url: str) -> list[tuple[Any, ...]]:
+    """Solo para el respaldo que corre la persona dueña: todas las copias, de todo espacio."""
+    return await _todas(
+        url,
+        "SELECT archivo_id, cuenta, objeto, huella_cifrada FROM copia"
+        " ORDER BY archivo_id, verificada_en",
+    )
+
+
+async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
+    """Solo para restaurar: cada original con el nombre con que llegó."""
+    return await _todas(
+        url,
+        "SELECT a.espacio_id, a.id, (SELECT t.adjunto ->> 'nombre' FROM tarea t"
+        " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado ORDER BY a.id",
     )

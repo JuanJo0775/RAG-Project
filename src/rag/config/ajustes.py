@@ -24,13 +24,18 @@ class CuentaConfigurada:
 
 
 @dataclass(frozen=True)
-class AjustesRecepcion:
-    token: str = field(repr=False)
-    admin: str
+class AjustesAlmacen:
     clave_maestra: bytes = field(repr=False)
     rclone: Path
     rclone_config: Path  # semilla; la copia viva va cifrada en la base
     cuentas: tuple[CuentaConfigurada, ...]
+
+
+@dataclass(frozen=True)
+class AjustesRecepcion:
+    token: str = field(repr=False)
+    admin: str
+    almacen: AjustesAlmacen
     url_publica: str | None
 
 
@@ -76,28 +81,44 @@ def _cuenta(texto: str) -> CuentaConfigurada:
     return CuentaConfigurada(partes[0], partes[1], capacidad, maximo)
 
 
+def _exigir(entorno: Mapping[str, str], *nombres: str) -> None:
+    for nombre in nombres:
+        if not entorno.get(nombre):
+            raise ErrorDeConfiguracion(f"falta {nombre}")
+
+
+def clave_maestra(entorno: Mapping[str, str]) -> bytes:
+    _exigir(entorno, "RAG_CLAVE_MAESTRA")
+    return _clave_maestra(entorno["RAG_CLAVE_MAESTRA"].strip())
+
+
+def cargar_almacen(entorno: Mapping[str, str]) -> AjustesAlmacen:
+    clave = clave_maestra(entorno)
+    _exigir(entorno, "RAG_RCLONE_CONFIG")
+    cuentas = tuple(_cuenta(c) for c in (entorno.get("RAG_CUENTAS") or CUENTAS).split(","))
+    if len({c.proveedor for c in cuentas}) < 2:
+        raise ErrorDeConfiguracion("RAG_CUENTAS necesita al menos dos proveedores distintos")
+    return AjustesAlmacen(
+        clave_maestra=clave,
+        rclone=Path(entorno.get("RAG_RCLONE") or "rclone"),
+        rclone_config=Path(entorno["RAG_RCLONE_CONFIG"]),
+        cuentas=cuentas,
+    )
+
+
 def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
     token = entorno.get("RAG_TELEGRAM_TOKEN")
     if not token:
         return None
-    obligatorias = ("RAG_DATABASE_URL", "RAG_ADMIN_TELEGRAM_ID", "RAG_CLAVE_MAESTRA")
-    for nombre in (*obligatorias, "RAG_RCLONE_CONFIG"):
-        if not entorno.get(nombre):
-            raise ErrorDeConfiguracion(f"con RAG_TELEGRAM_TOKEN hace falta {nombre}")
+    _exigir(entorno, "RAG_DATABASE_URL", "RAG_ADMIN_TELEGRAM_ID")
     admin = entorno["RAG_ADMIN_TELEGRAM_ID"].strip()
     if not admin.isdecimal():
         raise ErrorDeConfiguracion("RAG_ADMIN_TELEGRAM_ID es el número que identifica la cuenta")
-    cuentas = tuple(_cuenta(c) for c in (entorno.get("RAG_CUENTAS") or CUENTAS).split(","))
-    if len({c.proveedor for c in cuentas}) < 2:
-        raise ErrorDeConfiguracion("RAG_CUENTAS necesita al menos dos proveedores distintos")
     url = entorno.get("RAG_URL_PUBLICA") or entorno.get("RENDER_EXTERNAL_URL")
     return AjustesRecepcion(
         token=token.strip(),
         admin=admin,
-        clave_maestra=_clave_maestra(entorno["RAG_CLAVE_MAESTRA"].strip()),
-        rclone=Path(entorno.get("RAG_RCLONE") or "rclone"),
-        rclone_config=Path(entorno["RAG_RCLONE_CONFIG"]),
-        cuentas=cuentas,
+        almacen=cargar_almacen(entorno),
         url_publica=url.rstrip("/") if url else None,
     )
 

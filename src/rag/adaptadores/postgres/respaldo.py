@@ -1,0 +1,64 @@
+"""Toda la base en un paquete: datos con COPY; el esquema lo ponen las migraciones."""
+
+import io
+import json
+import zipfile
+
+import psycopg
+from psycopg import sql
+
+# En el orden en que se pueden volver a cargar.
+TABLAS = (
+    "espacio",
+    "usuario",
+    "membresia",
+    "evento",
+    "archivo",
+    "copia",
+    "uso_de_cuenta",
+    "recepcion",
+    "tarea",
+    "invitacion",
+    "intento",
+    "credencial",
+)
+
+
+def _lista(columnas: list[str]) -> sql.Composed:
+    return sql.SQL(", ").join(sql.Identifier(c) for c in columnas)
+
+
+def exportar(database_url: str) -> bytes:
+    paquete = io.BytesIO()
+    with psycopg.connect(database_url) as conexion, zipfile.ZipFile(paquete, "w") as z:
+        conexion.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ  # una sola foto
+        columnas: dict[str, list[str]] = {}
+        for tabla in TABLAS:
+            nombre = sql.Identifier(tabla)
+            vacia = conexion.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(nombre))
+            columnas[tabla] = [d.name for d in vacia.description or []]
+            orden = sql.SQL("COPY {} ({}) TO STDOUT").format(nombre, _lista(columnas[tabla]))
+            with conexion.cursor().copy(orden) as copia:
+                z.writestr(tabla, b"".join(copia))
+        z.writestr("columnas.json", json.dumps(columnas))
+    return paquete.getvalue()
+
+
+def vacia(database_url: str) -> bool:
+    with psycopg.connect(database_url) as conexion:
+        fila = conexion.execute("SELECT to_regclass('public.espacio')").fetchone()
+    return fila is None or fila[0] is None
+
+
+def importar(database_url: str, paquete: bytes) -> None:
+    """Sobre un esquema recién migrado; todo o nada."""
+    with psycopg.connect(database_url) as conexion, zipfile.ZipFile(io.BytesIO(paquete)) as z:
+        columnas: dict[str, list[str]] = json.loads(z.read("columnas.json"))
+        for tabla in TABLAS:
+            if tabla not in columnas:
+                continue  # un respaldo anterior a esa tabla
+            orden = sql.SQL("COPY {} ({}) FROM STDIN").format(
+                sql.Identifier(tabla), _lista(columnas[tabla])
+            )
+            with conexion.cursor().copy(orden) as copia:
+                copia.write(z.read(tabla))

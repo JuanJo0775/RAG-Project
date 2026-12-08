@@ -13,6 +13,7 @@ COPY src ./src
 RUN groupadd --gid 1000 secretos && useradd --system --no-create-home --groups secretos rag
 USER rag
 
-ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src PYTHONUNBUFFERED=1 RAG_HOST=0.0.0.0 \n    RCLONE_CACHE_DIR=/tmp/rclone
+ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src PYTHONUNBUFFERED=1 RAG_HOST=0.0.0.0 \
+    RCLONE_CACHE_DIR=/tmp/rclone
 EXPOSE 8000
 ENTRYPOINT ["python", "-m", "rag"]

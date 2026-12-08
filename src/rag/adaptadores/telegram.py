@@ -3,6 +3,7 @@
 El token va en la URL de cada llamada: ningún error ni registro debe citar la URL (RNF-28).
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -38,19 +39,19 @@ def secreto_de_webhook(token: str) -> str:
     return hmac.new(token.encode(), b"rag-webhook", hashlib.sha256).hexdigest()
 
 
-def _adjuntos(mensaje: dict[str, Any]) -> tuple[Adjunto, ...]:
+def _adjuntos(mensaje: dict[str, Any]) -> list[Adjunto]:
     numero = mensaje["message_id"]
     if fotos := mensaje.get("photo"):
         mayor = fotos[-1]
         nombre = f"foto_{numero}.jpg"
-        return (Adjunto("foto", mayor["file_id"], nombre, mayor.get("file_size", 0), True),)
+        return [Adjunto("foto", mayor["file_id"], nombre, mayor.get("file_size", 0), True)]
     for campo, (tipo, por_defecto) in ARCHIVOS.items():
         if dato := mensaje.get(campo):
             if str(dato.get("mime_type", "")).startswith("video/"):
                 tipo = "video"
             nombre = dato.get("file_name") or por_defecto.format(numero)
-            return (Adjunto(tipo, dato["file_id"], nombre, dato.get("file_size", 0)),)
-    return ()
+            return [Adjunto(tipo, dato["file_id"], nombre, dato.get("file_size", 0))]
+    return []
 
 
 def traducir(actualizacion: object) -> Mensaje | None:
@@ -68,7 +69,7 @@ def traducir(actualizacion: object) -> Mensaje | None:
             privado=mensaje["chat"]["type"] == "private",
             texto=mensaje.get("text") or mensaje.get("caption") or "",
             fecha=datetime.fromtimestamp(mensaje["date"], UTC),
-            adjuntos=_adjuntos(mensaje),
+            adjuntos=tuple(_adjuntos(mensaje)),
         )
     except KeyError, TypeError, ValueError, IndexError, AttributeError:
         return None
@@ -97,11 +98,9 @@ class CanalTelegram:
         resultado = await self._llamar("getFile", {"file_id": adjunto.referencia})
         try:
             url = f"{API}/file/bot{self._token}/{resultado['file_path']}"
-            async with self._cliente.stream("GET", url) as respuesta:
-                respuesta.raise_for_status()
-                with destino.open("wb") as archivo:
-                    async for trozo in respuesta.aiter_bytes():
-                        archivo.write(trozo)
+            respuesta = await self._cliente.get(url)  # el canal no entrega más de 20 MB
+            respuesta.raise_for_status()
+            await asyncio.to_thread(destino.write_bytes, respuesta.content)
         except (httpx.HTTPError, KeyError, TypeError) as error:
             raise ErrorDeCanal(f"descarga: {type(error).__name__}") from None
 

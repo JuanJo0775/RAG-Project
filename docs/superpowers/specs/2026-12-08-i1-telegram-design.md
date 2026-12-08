@@ -1,6 +1,6 @@
 # I1 (segunda parte) · Recibir por Telegram: diseño
 
-Estado: **propuesto** (08-dic-2026). Requisitos: RQF-01 a RQF-04, RQF-09, RQF-14 ("recibido"), RQF-15,
+Estado: aprobado (08-dic-2026). Requisitos: RQF-01 a RQF-04, RQF-09, RQF-14 ("recibido"), RQF-15,
 RQF-38 a RQF-40, RQF-43, RQF-49, RNF-11, RNF-27. Base: C07, SDD §7 y §10, DK-01 a DK-06.
 
 ## Intención
@@ -34,7 +34,7 @@ simulado; el bot real solo hace falta para la prueba final.
   24 h. Solo chats privados.
 - **Límites:** hasta 20 MB (API pública, ADR-018); videos y archivos mayores se rechazan con aviso;
   se anota si la foto llegó recomprimida.
-- **Acceso entre espacios (ADR-020, por escribir):** saber a qué espacio pertenece quien escribe y
+- **Acceso entre espacios (ADR-020):** saber a qué espacio pertenece quien escribe y
   tomar la siguiente tarea ocurre antes de conocer el espacio. Habrá un único módulo de sistema para
   esas dos consultas; todo lo demás sigue dentro de `en_espacio`.
 - **En Render:** la clave maestra en `RAG_CLAVE_MAESTRA` y `rclone.conf` como archivo secreto (los

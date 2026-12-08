@@ -25,7 +25,7 @@ class BandejaPostgres:
             nueva = await c.execute(
                 "INSERT INTO recepcion (id, espacio_id, usuario_id, canal, conversacion,"
                 " mensaje, texto, fecha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
-                " ON CONFLICT (canal, conversacion, mensaje) DO NOTHING",
+                " ON CONFLICT (canal, conversacion, mensaje, fecha) DO NOTHING",
                 (
                     recepcion_id,
                     persona.espacio_id,

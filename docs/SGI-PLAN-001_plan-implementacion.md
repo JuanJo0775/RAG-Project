@@ -15,8 +15,8 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001, SGI-ADR y SGI-SRS-001.
 | It. | Nombre | Qué se construye | Requisitos | Criterio de salida |
 | --- | --- | --- | --- | --- |
 | I0 | Cimientos | Repositorio, módulos (puertos y adaptadores), integración continua, SonarQube, Docker multiarquitectura (construida y probada en GitHub Actions), configuración y secretos, esquema con migraciones y seguridad por filas, reloj y registro estructurado | RNF-28, RNF-36 a RNF-41 | Compuerta en verde con un caso por nivel; imagen corre en GitHub Actions con 512 MB y en Render |
-| I1 | Recibir y conservar | Telegram por webhook, usuarios e invitaciones, espacios, E1–E4, almacén con cifrado de sobre y doble copia, "recibido" | RQF-01 a RQF-04, RQF-14 (recibido), RQF-15, RQF-38 a RQF-40, RQF-49, RNF-11, RNF-22, RNF-27, RNF-29 | Foto, PDF y audio cifrados en dos cuentas; reenvíos sin duplicar; desconocidos ignorados; dos espacios sin fuga |
-| I2 | Extraer e interpretar | Colas y reintentos, E5–E6, OCR local, transcripción verificada, enrutador de IA, costo y tope | RQF-07 a RQF-13, RNF-30, RNF-31, RNF-43, RNF-44 | Corpus procesado; tareas sobreviven reinicios; nada sensible a nivel gratuito |
+| I1 | Recibir y conservar | Telegram por webhook, usuarios e invitaciones, espacios, E1–E2 (E3 y E4 pasan a I2), almacén con cifrado de sobre y doble copia, "recibido" | RQF-01 a RQF-04, RQF-14 (recibido), RQF-15, RQF-38 a RQF-40, RQF-49, RNF-11, RNF-22, RNF-27, RNF-29 | Foto, PDF y audio cifrados en dos cuentas; reenvíos sin duplicar; desconocidos ignorados; dos espacios sin fuga |
+| I2 | Extraer e interpretar | Colas y reintentos, E3–E6, OCR local, transcripción verificada, enrutador de IA, costo y tope | RQF-07 a RQF-13, RNF-30, RNF-31, RNF-43, RNF-44 | Corpus procesado; tareas sobreviven reinicios; nada sensible a nivel gratuito |
 | I3 | Organizar | E7, versiones, contradicciones, preguntas y avisos, aclaraciones, contextos, "organizado" | RQF-05, RQF-06, RQF-14, RQF-16 a RQF-23, RQF-41, RQF-42, RNF-05 a RNF-07, RNF-18 | Primera medición de metas de C05 |
 | I4 | Buscar y entregar | E8, índices, consulta estructurada, búsqueda híbrida, vigencia, entregas, enlaces firmados, túnel HTTPS | RQF-24 a RQF-30, RQF-48, RNF-01 a RNF-04, RNF-33 | Metas de C03; reconstrucción de índices |
 | I5 | Generar y conectar Claude | Word, PDF, Excel, ZIP, skills, verificación, paquetes, servidor MCP | RQF-31 a RQF-37, RNF-08 a RNF-10 | Informe con citas por ambos caminos; MCP sin escritura ni fuga |
@@ -34,7 +34,7 @@ I0 → I1 → I2 → I3 → I4 → I5 → I6 → I7. Los formatos de I5 pueden a
 | Antes de | Preparativo |
 | --- | --- |
 | I0 | Hecho (06-dic-2026): repositorio público con SonarQube Cloud |
-| I1 | Bot con BotFather; id y clave de aplicación en my.telegram.org |
+| I1 | Bot con BotFather (la clave de my.telegram.org solo hará falta con servidor propio del canal) |
 | I1 | Cuentas dedicadas MEGA, Google Drive, Box (OneDrive opcional) |
 | I1 | Clave maestra con copia en gestor de contraseñas y papel |
 | I1 | Hecho (06-dic-2026): Render y Neon, ver [despliegue](despliegue.md) (AC-22); Oracle más adelante si hace falta |

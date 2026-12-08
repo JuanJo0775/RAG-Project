@@ -1,5 +1,6 @@
 """RQF-01, RQF-39, RQF-40, RNF-22: personas, invitaciones y tareas sobre PostgreSQL."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
@@ -133,5 +134,16 @@ def test_rnf22_otro_espacio_no_ve_lo_recibido(base: str) -> None:
                 "SELECT count(*) FROM invitacion",
             ):
                 assert await (await c.execute(consulta)).fetchone() == (0,)
+
+    ejecutar(caso())
+
+
+def test_rqf01_otro_bot_que_repite_numeros_no_se_confunde_con_un_reenvio(base: str) -> None:
+    async def caso() -> None:
+        persona = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        bandeja = BandejaPostgres(base)
+        assert await bandeja.registrar(persona, mensaje("1"), (FOTO,)) is True
+        despues = replace(mensaje("1"), fecha=AHORA + timedelta(days=1))
+        assert await bandeja.registrar(persona, despues, (FOTO,)) is True
 
     ejecutar(caso())

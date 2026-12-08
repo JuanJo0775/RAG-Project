@@ -17,7 +17,8 @@ SUBIR = (
       texto text NOT NULL,
       fecha timestamptz NOT NULL,
       registrado_en timestamptz NOT NULL DEFAULT now(),
-      UNIQUE (canal, conversacion, mensaje),
+      -- Con la fecha: otro bot vuelve a numerar sus mensajes desde el principio.
+      UNIQUE (canal, conversacion, mensaje, fecha),
       UNIQUE (espacio_id, id)
     )
     """,

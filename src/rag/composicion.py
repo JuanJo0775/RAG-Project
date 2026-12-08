@@ -29,6 +29,10 @@ from rag.trabajadores.conservacion import Trabajador
 registro = logging.getLogger(__name__)
 
 
+class ArranqueFallido(Exception):
+    """Sin texto del error original: uvicorn escribe la traza completa del arranque."""
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -71,7 +75,11 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
 
     @asynccontextmanager
     async def ciclo_de_vida(_: Starlette) -> AsyncIterator[None]:
-        await configuracion.preparar()
+        try:
+            await configuracion.preparar()
+        except Exception:
+            registro.exception("credenciales_fallidas")
+            raise ArranqueFallido("no se pudo preparar el almacén") from None
         tarea = asyncio.create_task(trabajador.ejecutar())
         if datos.url_publica:
             try:

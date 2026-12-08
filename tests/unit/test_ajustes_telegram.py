@@ -1,0 +1,67 @@
+"""RNF-28, RNF-45: la recepción se activa con el token y entonces exige todo lo demás."""
+
+import base64
+from pathlib import Path
+
+import pytest
+
+from rag.config.ajustes import CuentaConfigurada, ErrorDeConfiguracion, cargar
+
+CLAVE = base64.b64encode(bytes(range(32))).decode()
+ENTORNO = {
+    "RAG_DATABASE_URL": "postgresql://x",
+    "RAG_TELEGRAM_TOKEN": "123:inventado",
+    "RAG_ADMIN_TELEGRAM_ID": "100",
+    "RAG_CLAVE_MAESTRA": CLAVE,
+    "RAG_RCLONE_CONFIG": "secrets/rclone.conf",
+}
+
+
+def test_sin_token_no_hay_recepcion() -> None:
+    assert cargar({}).recepcion is None
+
+
+def test_con_token_carga_la_recepcion_sin_mostrar_secretos() -> None:
+    ajustes = cargar({**ENTORNO, "RENDER_EXTERNAL_URL": "https://ejemplo.test/"})
+    recepcion = ajustes.recepcion
+    assert recepcion is not None
+    assert recepcion.clave_maestra == bytes(range(32))
+    assert recepcion.admin == "100"
+    assert recepcion.rclone_config == Path("secrets/rclone.conf")
+    assert recepcion.url_publica == "https://ejemplo.test"
+    assert recepcion.cuentas[2] == CuentaConfigurada("rag-box", "box", 10 * 10**9, 250 * 10**6)
+    for secreto in ("123:inventado", CLAVE, str(bytes(range(32)))):
+        assert secreto not in repr(ajustes)
+
+
+def test_las_cuentas_se_pueden_cambiar() -> None:
+    recepcion = cargar({**ENTORNO, "RAG_CUENTAS": "a:uno:15, b:dos:1:5"}).recepcion
+    assert recepcion is not None
+    assert recepcion.cuentas == (
+        CuentaConfigurada("a", "uno", 15 * 10**9, 15 * 10**9),
+        CuentaConfigurada("b", "dos", 10**9, 5 * 10**6),
+    )
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"RAG_DATABASE_URL": ""},
+        {"RAG_ADMIN_TELEGRAM_ID": ""},
+        {"RAG_ADMIN_TELEGRAM_ID": "@ana"},
+        {"RAG_CLAVE_MAESTRA": ""},
+        {"RAG_CLAVE_MAESTRA": "corta"},
+        {"RAG_CLAVE_MAESTRA": base64.b64encode(bytes(16)).decode()},
+        {"RAG_RCLONE_CONFIG": ""},
+        {"RAG_CUENTAS": "a:uno:15"},
+        {"RAG_CUENTAS": "a:uno:15,b:uno:15"},
+        {"RAG_CUENTAS": "a:uno:mucho,b:dos:1"},
+    ],
+)
+def test_una_configuracion_incompleta_se_dice_sin_repetir_valores(
+    cambio: dict[str, str],
+) -> None:
+    with pytest.raises(ErrorDeConfiguracion) as error:
+        cargar({**ENTORNO, **cambio})
+    for valor in cambio.values():
+        assert not valor or valor not in str(error.value)

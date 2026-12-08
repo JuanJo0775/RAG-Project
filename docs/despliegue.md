@@ -11,6 +11,22 @@ Configurado el 06-dic-2026: Render + Neon (AC-22, ADR-018), ambos en plan gratui
 | Variables | `RAG_DATABASE_URL` (secreta, solo en Render), `RAG_MIGRAR_AL_ARRANCAR=1` |
 | Base | Neon, proyecto `rag-project`, rama `production`, PostgreSQL 18, conexión directa |
 
+## Activar la recepción por Telegram
+
+Todo esto lo hace la persona en Render; ningún valor pasa por el repositorio ni por un chat.
+
+1. **Archivo secreto** `rclone.conf`: en *Environment → Secret Files*, con el contenido de
+   `secrets/rclone.conf`.
+2. **Variables:** `RAG_TELEGRAM_TOKEN` (de BotFather), `RAG_ADMIN_TELEGRAM_ID`
+   (`pwsh scripts/mi-id-telegram.ps1`, antes de activar el bot), `RAG_CLAVE_MAESTRA` (guardada
+   también en el gestor de contraseñas y en papel) y `RAG_RCLONE_CONFIG=/etc/secrets/rclone.conf`.
+3. Guardar y desplegar. Al arrancar, el servicio le indica a Telegram dónde entregar.
+4. Enviar `/start` al bot y luego una foto: debe responder "Recibido".
+
+La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
+conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
+`RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250`.
+
 **Páginas públicas:** `/` y `/privacidad` (`src/rag/adaptadores/paginas.py`). Si cambia lo que el
 sistema hace con los datos, se actualizan antes de publicar el cambio.
 

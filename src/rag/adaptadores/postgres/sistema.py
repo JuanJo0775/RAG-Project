@@ -89,3 +89,17 @@ async def proxima_tarea(url: str) -> datetime | None:
         (),
     )
     return fila[0] if fila else None
+
+
+async def leer_credencial(url: str, nombre: str) -> tuple[Any, ...] | None:
+    return await _una(url, "SELECT contenido, semilla FROM credencial WHERE nombre = %s", (nombre,))
+
+
+async def guardar_credencial(url: str, nombre: str, contenido: bytes, semilla: str) -> None:
+    await _una(
+        url,
+        "INSERT INTO credencial (nombre, contenido, semilla) VALUES (%s, %s, %s)"
+        " ON CONFLICT (nombre) DO UPDATE SET contenido = EXCLUDED.contenido,"
+        " semilla = EXCLUDED.semilla, actualizada_en = now()",
+        (nombre, contenido, semilla),
+    )

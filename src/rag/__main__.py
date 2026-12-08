@@ -9,25 +9,20 @@ from typing import cast
 
 import uvicorn
 
-from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.migrar import migrar
 from rag.adaptadores.registro import configurar_registro
-from rag.adaptadores.web import crear_app
+from rag.composicion import crear_aplicacion
 from rag.config.ajustes import Ajustes, ErrorDeConfiguracion, cargar
 
 registro = logging.getLogger("rag")
 
 
 def _servir(ajustes: Ajustes) -> None:
-    async def comprobar_base() -> bool:
-        url = ajustes.database_url
-        return url is not None and await base_disponible(url)
-
     if ajustes.migrar_al_arrancar and ajustes.database_url:
         migrar(ajustes.database_url)
     registro.info("arranque")
     uvicorn.run(
-        crear_app(comprobar_base),
+        crear_aplicacion(ajustes),
         host=ajustes.host,
         port=ajustes.puerto,
         log_config=None,

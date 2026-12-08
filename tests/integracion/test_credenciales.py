@@ -38,3 +38,24 @@ def test_el_permiso_renovado_sobrevive_y_una_semilla_nueva_lo_reemplaza(
     with psycopg.connect(base) as c:
         filas = c.execute("SELECT contenido FROM credencial").fetchall()
     assert len(filas) == 1 and b"token" not in filas[0][0]
+
+
+def test_el_respaldo_usa_la_configuracion_vigente_sin_pisarla(base: str, tmp_path: Path) -> None:
+    async def caso() -> None:
+        assert await abrir(base, tmp_path, "a", "local").abrir_vigente() is False
+
+        servicio = abrir(base, tmp_path, "b", "token = del-servicio")
+        await servicio.preparar()
+
+        # En el PC la semilla puede ser otra (o estar vieja): no debe reemplazar la vigente.
+        portatil = abrir(base, tmp_path, "c", "token = viejo-del-portatil")
+        assert await portatil.abrir_vigente() is True
+        assert portatil.ruta.read_text() == "token = del-servicio"
+        portatil.ruta.write_text("token = renovado")
+        await portatil.guardar_si_cambio()
+
+        reiniciado = abrir(base, tmp_path, "d", "token = del-servicio")
+        await reiniciado.preparar()
+        assert reiniciado.ruta.read_text() == "token = renovado"
+
+    ejecutar(caso())

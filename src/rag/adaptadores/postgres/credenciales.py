@@ -34,6 +34,19 @@ class ConfiguracionDeCuentas:
             self._guardado = self._boveda.abrir(fila[0])
         else:
             await self._guardar(inicial)
+        self._escribir()
+
+    async def abrir_vigente(self) -> bool:
+        """Abre la que está en uso, sin compararla con la semilla; False si no hay ninguna."""
+        fila = await sistema.leer_credencial(self._url, NOMBRE)
+        if fila is None:
+            return False
+        self._huella = fila[1]
+        self._guardado = self._boveda.abrir(fila[0])
+        self._escribir()
+        return True
+
+    def _escribir(self) -> None:
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         self.ruta.touch(mode=0o600)
         self.ruta.write_bytes(self._guardado)

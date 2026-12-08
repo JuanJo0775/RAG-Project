@@ -25,11 +25,13 @@ def test_con_token_carga_la_recepcion_sin_mostrar_secretos() -> None:
     ajustes = cargar({**ENTORNO, "RENDER_EXTERNAL_URL": "https://ejemplo.test/"})
     recepcion = ajustes.recepcion
     assert recepcion is not None
-    assert recepcion.clave_maestra == bytes(range(32))
+    assert recepcion.almacen.clave_maestra == bytes(range(32))
     assert recepcion.admin == "100"
-    assert recepcion.rclone_config == Path("secrets/rclone.conf")
+    assert recepcion.almacen.rclone_config == Path("secrets/rclone.conf")
     assert recepcion.url_publica == "https://ejemplo.test"
-    assert recepcion.cuentas[2] == CuentaConfigurada("rag-box", "box", 10 * 10**9, 250 * 10**6)
+    assert recepcion.almacen.cuentas[2] == CuentaConfigurada(
+        "rag-box", "box", 10 * 10**9, 250 * 10**6
+    )
     for secreto in ("123:inventado", CLAVE, str(bytes(range(32)))):
         assert secreto not in repr(ajustes)
 
@@ -37,7 +39,7 @@ def test_con_token_carga_la_recepcion_sin_mostrar_secretos() -> None:
 def test_las_cuentas_se_pueden_cambiar() -> None:
     recepcion = cargar({**ENTORNO, "RAG_CUENTAS": "a:uno:15, b:dos:1:5"}).recepcion
     assert recepcion is not None
-    assert recepcion.cuentas == (
+    assert recepcion.almacen.cuentas == (
         CuentaConfigurada("a", "uno", 15 * 10**9, 15 * 10**9),
         CuentaConfigurada("b", "dos", 10**9, 5 * 10**6),
     )

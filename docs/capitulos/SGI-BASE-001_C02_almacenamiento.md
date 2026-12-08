@@ -214,3 +214,5 @@ Consultadas el 04-dic-2026:
 - Foro de rclone, uniones que fallan al llenarse una cuenta: https://forum.rclone.org/t/union-storage-how-to-fill-upstream-sequentially/25193
 - Guía sobre múltiples cuentas de Google: https://ray-oh.github.io/HomeMediaStream/r-clone.html
 - FileRev, almacenamiento gratuito en Google Drive: https://filerev.com/blog/ways-storage-google-free/
+
+> **Nota (08-dic-2026, ADR-021):** además de las dos copias en la nube hay un respaldo **opcional** y manual en un disco físico. Ver [respaldo](../respaldo.md).

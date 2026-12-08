@@ -1,12 +1,37 @@
 """Configuración por variables de entorno (C09: configuración separada del código)."""
 
+import base64
+import binascii
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
+
+# nombre:proveedor:GB[:máximo por objeto en MB]. El nombre es el de la sección en rclone.conf.
+CUENTAS = "rag-gmail:google:5,rag-mega:mega:20,rag-box:box:10:250"
 
 
 class ErrorDeConfiguracion(ValueError):
     """Una variable de entorno tiene un valor que no sirve."""
+
+
+@dataclass(frozen=True)
+class CuentaConfigurada:
+    nombre: str
+    proveedor: str
+    capacidad: int
+    maximo_objeto: int
+
+
+@dataclass(frozen=True)
+class AjustesRecepcion:
+    token: str = field(repr=False)
+    admin: str
+    clave_maestra: bytes = field(repr=False)
+    rclone: Path
+    rclone_config: Path  # semilla; la copia viva va cifrada en la base
+    cuentas: tuple[CuentaConfigurada, ...]
+    url_publica: str | None
 
 
 @dataclass(frozen=True)
@@ -16,6 +41,7 @@ class Ajustes:
     puerto: int
     nivel_log: str
     migrar_al_arrancar: bool
+    recepcion: AjustesRecepcion | None = None  # solo si hay token de Telegram
 
 
 def _puerto(texto: str) -> int:
@@ -31,6 +57,51 @@ def _nivel(texto: str) -> str:
     return nivel
 
 
+def _clave_maestra(texto: str) -> bytes:
+    try:
+        clave = base64.b64decode(texto, validate=True)
+    except binascii.Error:
+        clave = b""
+    if len(clave) != 32:
+        raise ErrorDeConfiguracion("RAG_CLAVE_MAESTRA debe ser de 32 bytes en base64")
+    return clave
+
+
+def _cuenta(texto: str) -> CuentaConfigurada:
+    partes = texto.strip().split(":")
+    if len(partes) not in (3, 4) or not all(partes) or not all(p.isdecimal() for p in partes[2:]):
+        raise ErrorDeConfiguracion("RAG_CUENTAS: nombre:proveedor:GB[:MB], separadas por comas")
+    capacidad = int(partes[2]) * 10**9
+    maximo = int(partes[3]) * 10**6 if len(partes) == 4 else capacidad
+    return CuentaConfigurada(partes[0], partes[1], capacidad, maximo)
+
+
+def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
+    token = entorno.get("RAG_TELEGRAM_TOKEN")
+    if not token:
+        return None
+    obligatorias = ("RAG_DATABASE_URL", "RAG_ADMIN_TELEGRAM_ID", "RAG_CLAVE_MAESTRA")
+    for nombre in (*obligatorias, "RAG_RCLONE_CONFIG"):
+        if not entorno.get(nombre):
+            raise ErrorDeConfiguracion(f"con RAG_TELEGRAM_TOKEN hace falta {nombre}")
+    admin = entorno["RAG_ADMIN_TELEGRAM_ID"].strip()
+    if not admin.isdecimal():
+        raise ErrorDeConfiguracion("RAG_ADMIN_TELEGRAM_ID es el número que identifica la cuenta")
+    cuentas = tuple(_cuenta(c) for c in (entorno.get("RAG_CUENTAS") or CUENTAS).split(","))
+    if len({c.proveedor for c in cuentas}) < 2:
+        raise ErrorDeConfiguracion("RAG_CUENTAS necesita al menos dos proveedores distintos")
+    url = entorno.get("RAG_URL_PUBLICA") or entorno.get("RENDER_EXTERNAL_URL")
+    return AjustesRecepcion(
+        token=token.strip(),
+        admin=admin,
+        clave_maestra=_clave_maestra(entorno["RAG_CLAVE_MAESTRA"].strip()),
+        rclone=Path(entorno.get("RAG_RCLONE") or "rclone"),
+        rclone_config=Path(entorno["RAG_RCLONE_CONFIG"]),
+        cuentas=cuentas,
+        url_publica=url.rstrip("/") if url else None,
+    )
+
+
 def cargar(entorno: Mapping[str, str]) -> Ajustes:
     return Ajustes(
         database_url=entorno.get("RAG_DATABASE_URL") or None,
@@ -38,4 +109,5 @@ def cargar(entorno: Mapping[str, str]) -> Ajustes:
         puerto=_puerto(entorno.get("PORT") or "8000"),
         nivel_log=_nivel(entorno.get("RAG_NIVEL_LOG") or "INFO"),
         migrar_al_arrancar=entorno.get("RAG_MIGRAR_AL_ARRANCAR") == "1",
+        recepcion=_recepcion(entorno),
     )

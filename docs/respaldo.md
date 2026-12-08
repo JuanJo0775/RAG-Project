@@ -1,30 +1,65 @@
 # Respaldo en un disco (opcional)
 
-No hace falta para que el sistema funcione. Sirve para el caso de perder las nubes o la base: es una
-tercera copia que está desconectada.
+No hace falta para que el sistema funcione y no queda nada instalado ni programado: es un comando
+que se ejecuta a mano, en el PC que se quiera, cuando se quiera. Sirve para el caso de perder las
+nubes o la base.
+
+## Preparar un PC (una sola vez, solo si se va a usar)
+
+Se necesita **PowerShell 7** (`pwsh`), **git** y **uv** (https://docs.astral.sh/uv/).
+
+```powershell
+git clone https://github.com/JuanJo0775/RAG-Project.git
+cd RAG-Project
+uv sync                              # Python y dependencias, dentro de la carpeta del proyecto
+pwsh scripts/instalar-rclone.ps1     # solo para respaldar; queda en .herramientas/
+```
+
+- **Para respaldar:** si el bot ya está activo, las cuentas se leen de la base y no hay que hacer
+  nada más. Si nunca se activó, conéctalas antes con `pwsh scripts/conectar-almacen.ps1`.
+- **Para recuperar:** no se necesita rclone ni las cuentas, pero sí PostgreSQL (probado con la 18).
+
+Ten a mano, desde tu gestor de contraseñas, la **clave maestra** y la cadena de conexión de Neon
+(en el panel de Neon, *Connect*, conexión directa).
 
 ## Respaldar
 
-Conecta el disco y ejecuta, cambiando la letra:
+Conecta el disco y, desde la carpeta del proyecto, ejecuta cambiando la letra:
 
 ```powershell
 pwsh scripts/respaldar-a-disco.ps1 -Disco E:\respaldo-rag
 ```
 
-Pide la cadena de conexión de Neon y la clave maestra. Ninguna se guarda. Solo baja los originales
-que faltan, así que las siguientes veces tarda poco. Si termina diciendo que algo falló, vuelve a
-ejecutarlo.
+Pide la conexión de Neon y la clave maestra; no se muestran ni se guardan. Solo baja los originales
+que faltan. Debe terminar con `0 fallidos`; si no, vuelve a ejecutarlo.
 
 ## Recuperar
 
-Necesitas el disco, la clave maestra y una base PostgreSQL **vacía** (en este PC, con `pg encender`):
+1. Enciende PostgreSQL (en el PC principal: `pg encender`).
+2. Crea una base **vacía** (pide la contraseña del usuario `postgres`):
 
-```powershell
-pwsh scripts/respaldar-a-disco.ps1 -Disco E:\respaldo-rag -Restaurar C:\recuperado
-```
+   ```powershell
+   & "C:\Program Files\PostgreSQL\18\bin\createdb.exe" -h localhost -U postgres rag_recuperada
+   ```
 
-Carga los datos del último respaldo y deja los originales descifrados en la carpeta indicada. No usa
-las nubes.
+3. Recupera:
+
+   ```powershell
+   pwsh scripts/respaldar-a-disco.ps1 -Disco E:\respaldo-rag -Restaurar C:\recuperado
+   ```
+
+   Cuando pida la conexión:
+   `postgresql://postgres:TU_CONTRASEÑA@localhost:5432/rag_recuperada`
+   (si la contraseña tiene `@ : / ? # %`, esos caracteres van codificados, por ejemplo `@` es `%40`).
+4. Apaga PostgreSQL (`pg apagar`).
+
+Los datos del último respaldo quedan en `rag_recuperada` y los originales, descifrados, en
+`C:\recuperado`. Si se perdió Neon, usa en el paso 3 la conexión de una base nueva y vacía de Neon.
+
+## Quitar
+
+Borra la carpeta del proyecto. Si ya no se quiere la base recuperada:
+`& "C:\Program Files\PostgreSQL\18\bin\dropdb.exe" -h localhost -U postgres rag_recuperada`.
 
 ## Cuidados
 

@@ -9,6 +9,7 @@ from typing import Any, LiteralString
 from uuid import UUID, uuid7
 
 import psycopg
+from psycopg import sql
 
 from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
 from rag.dominio.espacios import (
@@ -359,6 +360,7 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
         return await cursor.fetchall()
 
 
+BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
 CONTENIDO = ("ajuste_copia", "tarea", "tanda", "recepcion", "copia", "archivo")
 RESTO = ("evento", "invitacion", "membresia")
 
@@ -390,7 +392,7 @@ async def borrar_filas_del_espacio(
         if guardando is not None or not actuales <= objetos:
             return False
         for tabla in CONTENIDO:
-            await c.execute(f"DELETE FROM {tabla} WHERE espacio_id = %s", (espacio_id,))  # noqa: S608 - tabla de una lista fija
+            await c.execute(BORRAR.format(sql.Identifier(tabla)), (espacio_id,))
         if not entero:
             await c.execute(
                 "UPDATE espacio SET vaciar_pendiente = false WHERE id = %s", (espacio_id,)
@@ -399,7 +401,7 @@ async def borrar_filas_del_espacio(
         # Los eventos son de solo inserción salvo en la depuración de un espacio entero (AC-15).
         await c.execute("SET LOCAL rag.depuracion = 'on'")
         for tabla in RESTO:
-            await c.execute(f"DELETE FROM {tabla} WHERE espacio_id = %s", (espacio_id,))  # noqa: S608 - tabla de una lista fija
+            await c.execute(BORRAR.format(sql.Identifier(tabla)), (espacio_id,))
         await c.execute(
             "UPDATE sesion SET espacio_activo = NULL WHERE espacio_activo = %s", (espacio_id,)
         )

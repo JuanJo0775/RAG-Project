@@ -109,6 +109,21 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001 y SGI-ADR.
 | RQF-61 | Cambiar entre 1 y 2 copias por espacio, cuota en espacio físico, advertir y registrar el riesgo, reponer o retirar segundas copias por la cola | P1 | I, R | ADR-022, ADR-023 |
 
 
+### 2.8 Espacios de trabajo y autenticación (SGI-AMP-002, 11-dic-2026)
+
+RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
+
+| Id | Requisito | Prio. | Verif. | Origen |
+| --- | --- | --- | --- | --- |
+| RQF-62 | Registrar usuarios por invitación de la administración y, si está activa, por solicitud aprobada | P1 | E, S | ADR-024 |
+| RQF-63 | Estados de usuario pendiente, activo, suspendido y revocado | P1 | I, S | ADR-024 |
+| RQF-64 | Asignación de nube y límites por usuario fijados por la administración | P1 | E | ADR-024 |
+| RQF-65 | Crear, redimensionar y borrar espacios dentro de la asignación y del máximo | P1 | I, E | ADR-024 |
+| RQF-66 | Invitar usuarios activos a un compartido dentro del máximo y quitarlos con corte inmediato | P1 | I, S | ADR-024 |
+| RQF-67 | Control con código TOTP, sesión de 15 min, borrado del mensaje, bloqueo tras 5 fallos y códigos de respaldo | P1 | S | ADR-025 |
+| RQF-68 | PIN o TOTP opcionales para usuarios, con bloqueo tras 5 fallos | P2 | S | ADR-025 |
+| RQF-69 | Asignado frente a nube real por usuario y en total | P1 | E | ADR-024 |
+
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 
 | Id | Característica | Requisito | Meta | Verif. | Origen |
@@ -160,6 +175,9 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001 y SGI-ADR.
 | RNF-45 | Seguridad | Contenido de un privado visible para otro usuario, incluido el administrador | 0 | S | ADR-023 |
 | RNF-46 | Fiabilidad | Archivos conservados por encima de la cuota | 0 | I | ADR-023 |
 | RNF-47 | Seguridad | Invitados a un compartido con acceso a otro espacio | 0 | S | ADR-023 |
+| RNF-48 | Seguridad | Miembros quitados que conservan algún acceso | 0 | S | ADR-024 |
+| RNF-49 | Seguridad | Secretos de segundo paso en claro o en el chat sin borrar | 0 | S | ADR-025 |
+| RNF-50 | Seguridad | Entradas a Control sin código válido | 0 | S | ADR-025 |
 
 ## 4. Restricciones y trazabilidad
 
@@ -167,8 +185,8 @@ Las tecnologías de ADR-004 a ADR-013 son restricciones; cambiarlas exige un ADR
 
 | Grupo | Cantidad | P1 | P2 | P3 |
 | --- | --- | --- | --- | --- |
-| Funcionales | 61 | 51 | 10 | 0 |
-| No funcionales | 47 | 47 | 0 | 0 |
+| Funcionales | 69 (3 reemplazados) | 58 | 11 | 0 |
+| No funcionales | 50 | 50 | 0 | 0 |
 
 Trazabilidad: SGI-BASE-001 y C01–C11 (origen) → SGI-SDD-001 (diseño) → SGI-ADR (restricciones) → plan de pruebas (cada caso nombra sus requisitos). Un requisito P1 sin prueba bloquea la aceptación del piloto.
 

@@ -1,84 +1,76 @@
-# Espacios con política en el bot (primera entrega)
+# Espacios de trabajo en el bot (implementación de AMP-002)
 
-Estado: **propuesto** (11-dic-2026). Base: SGI-AMP-001, ADR-023. Cambios pedidos por la persona el 11-dic
-sobre AMP: ver «Qué cambia respecto a AMP».
+Estado: **propuesto** (11-dic-2026). **Manda SGI-AMP-002** (ADR-024, ADR-025); este documento solo dice cómo
+se construye y en qué orden. Reemplaza mi borrador anterior de la misma fecha (cuota por espacio fijada por la
+administración, privado que pasa a compartido al invitar, Control sin segundo paso).
 
 ## Intención
 
-Dos personas usan el sistema: la administración (JuanJo) y Alba. Cada una con su espacio, aislado, con
-cuota y política que fija la administración. Alba empieza en privado y puede abrirlo a otra persona.
+Quien administra da a cada persona una nube; cada persona la reparte en espacios aislados. Hoy: JuanJo
+(administración, con su espacio de pruebas) y Alba (usuaria). La administración nunca ve contenido ajeno y
+entra a Control solo con un código de app autenticadora.
 
-## Qué cambia respecto a AMP (se registra como ADR-024)
+## Entregas
 
-1. **Privado → compartido por invitación.** El dueño de un privado puede invitar; el espacio pasa a
-   compartido al entrar la segunda persona (hasta el máximo de miembros). AMP lo permitía solo en los
-   compartidos creados por la administración. El invitado ve **todo** el espacio, también lo anterior, y
-   se le dice al dueño antes de invitar.
-2. **La administración invita a una persona nueva y eso crea su privado** (la invitación es la
-   aprobación; `/pedir_privado` queda para cuando haya compartidos).
-3. **Dos modos para la administración:** control y «mi espacio». Es la misma persona y la misma cuenta.
+AMP-002 es grande y su seguridad va unida: Control no puede salir sin su segundo paso (RNF-50). Se divide así.
 
-## Dos modos de la administración
+### Entrega 1: espacios, cuota y Control con segundo paso
 
-| | 👤 Mi espacio | 🛠 Control |
-| --- | --- | --- |
-| Para qué | Usar el bot como cualquiera: enviar y ver sus archivos | Gobernar el sistema |
-| Menú | El de dueño de espacio + `🛠 Control` | `🏠 Espacios` `➕ Persona` `☁️ Nubes` `👤 Mi espacio` |
-| Archivos enviados | Se guardan en su espacio | No se guardan: se le dice que cambie a «Mi espacio» |
+1. **Datos (migración 0006):** usuario (estado, asignación, límites), espacio (dueño, tipo, tamaño, tipos y
+   tamaño máximo propios), membresía (rol dueño o miembro, alta, baja), invitación con tipo (persona nueva o a
+   un espacio), sesión del canal (espacio activo, modo, `control_hasta`), segundo factor (TOTP de la
+   administración y códigos de respaldo), configuración del sistema (límites por defecto), reserva de cuota y
+   uso por espacio.
+2. **Cuota:** al recibir se comprueba tipo declarado, tamaño y cabida (tamaño × copias) y se **reserva** de forma
+   atómica; al terminar de descargar se verifica el tipo real y el tamaño real; al conservar la reserva pasa a
+   uso. Un fallo la libera. Avisos únicos al 80 % y 95 %. Tipo real: primeros bytes; Word, Excel y PowerPoint
+   por el índice interno del ZIP (`zipfile` de la biblioteca estándar, sin dependencia nueva).
+3. **Espacios del usuario:** crear, redimensionar y `/espacio` para cambiar de activo; cada aviso dice en qué
+   espacio quedó. El primer privado nace con toda la asignación. Dos espacios y tres personas por compartido
+   por defecto. Compartir solo con **confirmación tras aviso** (el invitado verá todo lo anterior; se
+   recomienda un espacio nuevo) y solo a usuarios ya activos. Quitar corta al instante los botones viejos; un
+   miembro puede salir.
+4. **Control con segundo paso:** menú `🛠 Control` solo para el número de `RAG_ADMIN_TELEGRAM_ID`. Pide el
+   código TOTP, borra el mensaje, sesión de 15 minutos, bloqueo de 24 h tras 5 fallos con aviso, 10 códigos de
+   respaldo de un uso y un código no se acepta dos veces. Dentro: `👥 Usuarios` (asignación, espacios, uso,
+   miembros solo como número), `➕ Invitar persona` (enlace de un uso; al canjearse crea usuario y su privado),
+   `☁️ Nubes` (asignado frente a nube real) y límites por usuario. Confirmación en bajar una asignación,
+   permitir 1 copia e invitar.
+5. **Lo que ya existe se acomoda:** las copias, el propósito y «sensible» salen de ⚙️ Ajustes del dueño: copias y
+   límites los fija Control, el propósito sigue siendo del dueño. El espacio actual pasa a ser el privado de la
+   administración, con su asignación de 5 GB y sus 2 archivos de prueba.
 
-El modo se guarda por conversación y empieza en «Mi espacio». Ser administración del sistema es **ser el
-número de `RAG_ADMIN_TELEGRAM_ID`**; ser administrador de un espacio es otra cosa (rol en el espacio).
-Un dueño de espacio como Alba nunca ve el modo control.
+### Entrega 2
 
-## Quién ve qué
+Solicitudes de acceso (apagadas por defecto), suspender y revocar con todo su flujo, PIN o TOTP opcional de los
+usuarios, borrar un espacio con depuración, límite de usuarios del sistema y bloqueo de usuarios con aviso.
 
-| | Administración (control) | Dueño de su espacio | Miembro invitado |
-| --- | --- | --- | --- |
-| Contenido de un espacio ajeno | **Nunca** | Nunca | Nunca |
-| Nombre, dueño, miembros, uso y cuota de cada espacio | Sí | Solo el suyo | Uso del suyo |
-| Cambiar cuota, copias, tipos, sensible, máximo de miembros | Sí, de cualquiera, también el suyo | No | No |
-| Invitar y quitar miembros de su espacio | Sí | Sí | No |
-| Propósito del espacio | Sí | Sí | No |
-| Nubes: uso real y avisos 70/85 % | Sí | No | No |
+### Fuera
 
-## Política por espacio (valores de AMP §3.1)
+Tope de IA por espacio y la IA misma.
 
-Cuota física 5 GB (tamaño × copias), copias 1 o 2, tipos (todos), tamaño máximo 50 MB sin pasar del límite
-del canal (20 MB hoy), sensible, máximo de miembros 5. Se aplica así:
+## Alta del segundo paso de la administración
 
-- **Al recibir** (tipo declarado, tamaño, cuota): se rechaza con motivo y uso, sin afectar el resto del
-  mensaje; si cabe, se **reserva** la cuota de forma atómica.
-- **Al terminar de descargar**: tipo real **por los primeros bytes del contenido** (tabla propia de
-  formatos habituales, sin librería nueva; mi decisión) y tamaño real; si no cumple, se libera la reserva.
-- **Al conservar**: la reserva pasa a uso confirmado. Un fallo la libera.
-- Avisos únicos al 80 % y 95 %. Bajar la cuota bajo el uso no borra nada. Cada cambio queda como evento.
-- Pasar de 1 a 2 copias pone en cola las segundas copias si cabe en la cuota; si no, avisa y no cambia.
-  Pasar a 1 retira las segundas copias por la cola, con aviso del riesgo.
-
-## Pantallas nuevas
-
-- **🏠 Espacios (control):** lista con dueño, miembros, `uso / cuota`; al tocar uno, su política con
-  botones `Cuota`, `Copias`, `Tipos`, `Sensible`, `Máx. miembros`.
-- **➕ Persona (control):** enlace de un uso que, al canjearse, crea su usuario y su espacio privado con la
-  política por defecto. Aviso a la administración al entrar.
-- **☁️ Nubes (control):** uso y libre por cuenta, suma de cuotas frente a capacidad, advertencia si se pasa.
-- **👥 Mi espacio (dueño):** miembros, `Invitar`, `Quitar`. **📊 Estado:** `uso / cuota` y lo pendiente.
-
-## Datos (migración 0006)
-
-`espacio`: dueño, cuota, tipos, tamaño máximo, máximo de miembros (copias y sensible ya existen).
-`uso_espacio`, `reserva_cuota` (con vencimiento), `modo` por conversación, `invitacion` con el tipo
-(persona nueva | a un espacio) y el espacio de destino. El espacio que ya existe pasa a ser el de la
-administración, con la política por defecto y sus 2 archivos de prueba. Las tablas sin espacio se leen por
-`sistema.py` (ADR-020); lo demás por `en_espacio`.
-
-## Fuera de esta entrega
-
-`/espacio` para cambiar de espacio (nadie tiene dos todavía), `/pedir_privado`, compartidos creados por la
-administración, tope de IA por espacio, y la IA misma.
+AMP-002 pide un comando en el servidor. En Render gratis no hay terminal, así que **el comando corre en tu PC**
+apuntando a la base de producción (`uv run python -m rag totp-admin`), con la cadena de conexión y la clave
+maestra en variables de tu sesión; yo no las veo ni las escribo. Imprime la clave de la app y los 10 códigos de
+respaldo **una sola vez**. El código QR en terminal pide una biblioteca; mi propuesta es no instalarla ahora:
+Google Authenticator acepta «Introducir clave de configuración». Si prefieres el QR, lo pregunto antes de
+instalar nada.
 
 ## Riesgos que se prueban
 
-- Un dueño o miembro tocando botones del modo control, con datos de otro espacio (prueba con dos espacios).
-- Cuota con envíos en paralelo (álbum): nunca se pasa de la cuota.
-- Quitar a alguien corta sus botones viejos. Rechazar un archivo no rechaza el mensaje entero.
+- Un usuario o miembro tocando botones o datos de Control o de otro espacio (pruebas con tres usuarios).
+- Envíos en paralelo (álbum): nunca se pasa del tamaño del espacio ni de la asignación.
+- Código TOTP repetido, mensaje del código no borrado, bloqueo y sesión vencida a mitad de una acción.
+- Quitar a alguien corta botones viejos y deja lo que subió con su autoría.
+- Bajar el tamaño bajo el uso no borra nada ni deja agrandar.
+- Rechazar un archivo no rechaza el resto del mensaje.
+
+## Observaciones sobre AMP-002 (para decidir, no cambian lo aprobado)
+
+1. **Excepción a C07 §5:** las solicitudes guardan datos de desconocidos. Hay que actualizar C07 y C08 cuando
+   se haga la entrega 2.
+2. **Administración como usuario:** AMP-002 no dice cuánta nube tiene la administración. Propongo la misma
+   asignación por defecto (5 GB), que ella misma puede subir.
+3. **Quitar a un miembro y su cuota:** lo que subió sigue contando en la nube del dueño. Se dice en el aviso.

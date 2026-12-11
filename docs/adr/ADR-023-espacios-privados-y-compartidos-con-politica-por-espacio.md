@@ -1,6 +1,6 @@
 # ADR-023 · Espacios privados y compartidos con política por espacio
 
-- **Estado:** Aceptado
+- **Estado:** Aceptado; reemplazado en parte por ADR-024 (cuota por usuario, espacios creados por el usuario)
 - **Fecha:** 2026-12-11
 - **Fuente:** SGI-AMP-001
 

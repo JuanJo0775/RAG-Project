@@ -26,4 +26,6 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-020](ADR-020-un-unico-modulo-de-sistema-consulta-entre-espacios.md) | Un único módulo de sistema consulta entre espacios | Aceptado |
 | [ADR-021](ADR-021-respaldo-opcional-en-un-disco-fisico.md) | Respaldo opcional en un disco físico | Aceptado |
 | [ADR-022](ADR-022-una-sola-copia-por-defecto-en-el-mvp.md) | Una sola copia por defecto en el MVP | Aceptado |
-| [ADR-023](ADR-023-espacios-privados-y-compartidos-con-politica-por-espacio.md) | Espacios privados y compartidos con política por espacio | Aceptado |
+| [ADR-023](ADR-023-espacios-privados-y-compartidos-con-politica-por-espacio.md) | Espacios privados y compartidos con política por espacio | Aceptado; reemplazado en parte por ADR-024 |
+| [ADR-024](ADR-024-asignacion-de-nube-por-usuario-y-espacios-de-trabajo.md) | Asignación de nube por usuario y espacios de trabajo | Aceptado |
+| [ADR-025](ADR-025-autenticacion-en-dos-pasos-obligatoria-para-la-administracion.md) | Autenticación en dos pasos: obligatoria para la administración, opcional para usuarios | Aceptado |

@@ -1,6 +1,6 @@
 # SGI-AMP-001 · Espacios privados y compartidos con políticas
 
-Estado: aprobado (11-dic-2026). Acuerdo AC-24 y ADR-023. Ampliación del diseño (SGI-SDD-001) propuesta por el usuario.
+Estado: aprobado (11-dic-2026). Acuerdo AC-24 y ADR-023. **Reemplazado en parte por SGI-AMP-002 (ADR-024, ADR-025): ver su sección 7 antes de usar este documento.** Ampliación del diseño (SGI-SDD-001) propuesta por el usuario.
 
 Contexto de uso: el sistema apunta a ofrecerse como servicio más adelante, pero hoy es de uso personal, con 3 personas como máximo. El diseño no debe complicarse más de lo que ese uso pide.
 

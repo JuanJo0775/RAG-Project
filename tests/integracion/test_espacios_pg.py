@@ -336,3 +336,108 @@ def test_rqf66_quien_vuelve_a_entrar_recupera_su_lugar(base: str) -> None:
         ] == [2]
 
     ejecutar(caso())
+
+
+async def _con_dos_espacios(base: str) -> tuple[Persona, EspaciosPostgres, Persona]:
+    espacios = EspaciosPostgres(base)
+    ana = await _admin(base)
+    await espacios.redimensionar(ana, 2 * GB)
+    estudio = await espacios.crear(ana, "Estudio", 3 * GB)
+    activa = await espacios.activar(ana, estudio)
+    assert activa is not None
+    return ana, espacios, activa
+
+
+def test_rqf65_borrar_marca_papelera_con_fecha_a_siete_dias_y_recuperar_la_limpia(
+    base: str,
+) -> None:
+    async def caso() -> None:
+        ana, espacios, estudio = await _con_dos_espacios(base)
+        for escrito, motivo in (("otro", "nombre"), ("", "nombre")):
+            with pytest.raises(LimiteExcedido) as error:
+                await espacios.borrar(estudio, escrito, AHORA)
+            assert error.value.motivo == motivo
+        await espacios.borrar(estudio, "  ESTUDIO ", AHORA)
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            fila = await (
+                await c.execute(
+                    "SELECT estado, borrar_en FROM espacio WHERE id = %s", (estudio.espacio_id,)
+                )
+            ).fetchone()
+        assert fila == ("en_papelera", AHORA + timedelta(days=7))
+        assert [r.nombre for r in await espacios.listar(ana)] == ["Ana"]
+        enpapelera = await espacios.papelera(ana)
+        assert [(r.nombre, r.borrar_en) for r in enpapelera] == [
+            ("Estudio", AHORA + timedelta(days=7))
+        ]
+        assert await espacios.recuperar(ana, estudio.espacio_id, AHORA + timedelta(days=1))
+        assert await espacios.papelera(ana) == []
+        assert {r.nombre for r in await espacios.listar(ana)} == {"Ana", "Estudio"}
+
+    ejecutar(caso())
+
+
+def test_rqf65_solo_el_dueno_borra_y_nunca_el_unico_espacio(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200", "Beto")
+        espacios = await _compartir(base, dueno)
+        await espacios.canjear(beto.usuario_id, "h1", AHORA)
+        como_miembro = await espacios.activar(beto, dueno.espacio_id)
+        assert como_miembro is not None
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.borrar(como_miembro, "Ana", AHORA)
+        assert error.value.motivo == "dueno"
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.borrar(dueno, "Ana", AHORA)
+        assert error.value.motivo == "unico"
+
+    ejecutar(caso())
+
+
+def test_rqf65_en_papelera_el_tamano_sigue_contado_pero_el_maximo_de_espacios_no(
+    base: str,
+) -> None:
+    async def caso() -> None:
+        ana, espacios, estudio = await _con_dos_espacios(base)
+        await espacios.borrar(estudio, "Estudio", AHORA)
+        cupo = await espacios.cupo(ana)
+        assert (cupo.repartido, cupo.espacios) == (5 * GB, 1)  # el tamaño cuenta; el lugar, no
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.crear(ana, "Otro", GB)
+        assert error.value.motivo == "asignacion"  # no cabe mientras no se depure
+        await espacios.redimensionar(ana, GB)  # lo suyo se puede reducir para hacer sitio
+        await espacios.crear(ana, "Otro", GB)
+
+    ejecutar(caso())
+
+
+def test_rqf65_no_se_recupera_lo_vencido_ni_si_ya_no_cabe_el_lugar(base: str) -> None:
+    async def caso() -> None:
+        ana, espacios, estudio = await _con_dos_espacios(base)
+        await espacios.borrar(estudio, "Estudio", AHORA)
+        assert not await espacios.recuperar(ana, estudio.espacio_id, AHORA + timedelta(days=8))
+        await espacios.redimensionar(ana, GB)
+        await espacios.crear(ana, "Otro", GB)  # 2 espacios activos: el máximo
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.recuperar(ana, estudio.espacio_id, AHORA + timedelta(days=1))
+        assert error.value.motivo == "espacios"
+
+    ejecutar(caso())
+
+
+def test_rqf65_vaciar_exige_el_nombre_y_marca_el_espacio(base: str) -> None:
+    async def caso() -> None:
+        ana, espacios = await _admin(base), EspaciosPostgres(base)
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.vaciar(ana, "otro")
+        assert error.value.motivo == "nombre"
+        await espacios.vaciar(ana, "ana")  # vale con su único espacio
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            fila = await (
+                await c.execute(
+                    "SELECT vaciar_pendiente FROM espacio WHERE id = %s", (ana.espacio_id,)
+                )
+            ).fetchone()
+        assert fila == (True,)
+
+    ejecutar(caso())

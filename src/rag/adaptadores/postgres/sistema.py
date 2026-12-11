@@ -11,7 +11,13 @@ from uuid import UUID, uuid7
 import psycopg
 
 from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
-from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
+from rag.dominio.espacios import (
+    DIAS_DE_PAPELERA,
+    motivo_de_borrado,
+    motivo_de_creacion,
+    motivo_de_tamano,
+    motivo_de_vaciado,
+)
 from rag.dominio.persona import ADMINISTRADOR, transicion_valida
 from rag.puertos.espacios import LimiteExcedido
 
@@ -187,7 +193,8 @@ async def _bloquear_usuario(c: psycopg.AsyncConnection, usuario_id: UUID) -> tup
 async def cupo_de(url: str, usuario_id: UUID) -> tuple[int, int, int, int, bool]:
     async with await psycopg.AsyncConnection.connect(url) as c:
         cursor = await c.execute(
-            "SELECT u.asignacion_bytes, coalesce(sum(e.tamano_bytes), 0), count(e.id),"
+            "SELECT u.asignacion_bytes, coalesce(sum(e.tamano_bytes), 0),"
+            " count(e.id) FILTER (WHERE e.estado = 'activo'),"
             " u.max_espacios, u.permite_2_copias FROM usuario u"
             " LEFT JOIN espacio e ON e.dueno_id = u.id WHERE u.id = %s GROUP BY u.id",
             (usuario_id,),
@@ -201,10 +208,12 @@ async def crear_espacio(url: str, usuario_id: UUID, nombre: str, tamano: int) ->
     async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
         asignacion, maximo = await _bloquear_usuario(c, usuario_id)
         cursor = await c.execute(
-            "SELECT tamano_bytes FROM espacio WHERE dueno_id = %s", (usuario_id,)
+            "SELECT tamano_bytes, estado FROM espacio WHERE dueno_id = %s", (usuario_id,)
         )
-        tamanos = [int(fila[0]) for fila in await cursor.fetchall()]
-        if motivo := motivo_de_creacion(asignacion, maximo, tamanos, tamano):
+        filas = await cursor.fetchall()
+        tamanos = [int(fila[0]) for fila in filas]  # lo de la papelera sigue contado
+        activos = sum(fila[1] == "activo" for fila in filas)
+        if motivo := motivo_de_creacion(asignacion, maximo, tamanos, tamano, activos):
             raise LimiteExcedido(motivo)
         espacio_id = uuid7()
         await c.execute(
@@ -239,6 +248,94 @@ async def redimensionar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, ta
             raise LimiteExcedido(motivo)
         await c.execute("UPDATE espacio SET tamano_bytes = %s WHERE id = %s", (tamano, espacio_id))
         await anotar_evento(c, espacio_id, usuario_id, "redimensionar", espacio_id, "espacio")
+
+
+async def borrar_espacio(
+    url: str, usuario_id: UUID, espacio_id: UUID, escrito: str, ahora: datetime
+) -> str | None:
+    """Manda el espacio a la papelera; el motivo si no se puede (RQF-65)."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "SELECT e.nombre, e.dueno_id, (SELECT count(*) FROM espacio x"
+                " WHERE x.dueno_id = %s AND x.estado = 'activo') FROM espacio e"
+                " WHERE e.id = %s AND e.estado = 'activo' FOR UPDATE OF e",
+                (usuario_id, espacio_id),
+            )
+        ).fetchone()
+        if fila is None:
+            return "dueno"
+        motivo = motivo_de_borrado(fila[0], escrito, fila[1] == usuario_id, int(fila[2]))
+        if motivo:
+            return motivo
+        await c.execute(
+            "UPDATE espacio SET estado = 'en_papelera', borrar_en = %s WHERE id = %s",
+            (ahora + timedelta(days=DIAS_DE_PAPELERA), espacio_id),
+        )
+        await c.execute(
+            "UPDATE sesion SET espacio_activo = NULL WHERE espacio_activo = %s", (espacio_id,)
+        )
+        await anotar_evento(c, espacio_id, usuario_id, "borrar", espacio_id, "espacio")
+    return None
+
+
+async def recuperar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, ahora: datetime) -> bool:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        _, maximo = await _bloquear_usuario(c, usuario_id)
+        fila = await (
+            await c.execute(
+                "SELECT dueno_id, estado, borrar_en FROM espacio WHERE id = %s FOR UPDATE",
+                (espacio_id,),
+            )
+        ).fetchone()
+        if fila is None or fila[0] != usuario_id or fila[1] != "en_papelera" or fila[2] <= ahora:
+            return False
+        activos = await (
+            await c.execute(
+                "SELECT count(*) FROM espacio WHERE dueno_id = %s AND estado = 'activo'",
+                (usuario_id,),
+            )
+        ).fetchone()
+        assert activos is not None  # noqa: S101 - un count siempre devuelve fila
+        if int(activos[0]) >= maximo:
+            raise LimiteExcedido("espacios")
+        await c.execute(
+            "UPDATE espacio SET estado = 'activo', borrar_en = NULL WHERE id = %s", (espacio_id,)
+        )
+        await anotar_evento(c, espacio_id, usuario_id, "recuperar", espacio_id, "espacio")
+    return True
+
+
+async def papelera_de(url: str, usuario_id: UUID) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT e.id, e.nombre, e.tipo, 'administrador', e.tamano_bytes, " + OCUPADO + ","  # noqa: S608 - OCUPADO es una constante, sin datos
+            " (SELECT count(*) FROM membresia x WHERE x.espacio_id = e.id AND x.baja IS NULL),"
+            " e.estado, e.borrar_en FROM espacio e"
+            " WHERE e.dueno_id = %s AND e.estado = 'en_papelera' ORDER BY e.borrar_en",
+            (usuario_id,),
+        )
+        return await cursor.fetchall()
+
+
+async def vaciar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, escrito: str) -> str | None:
+    """Marca el espacio para que el mantenimiento lo deje sin archivos; el motivo si no se puede."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "SELECT nombre, dueno_id FROM espacio WHERE id = %s AND estado = 'activo'"
+                " FOR UPDATE",
+                (espacio_id,),
+            )
+        ).fetchone()
+        if fila is None:
+            return "dueno"
+        motivo = motivo_de_vaciado(fila[0], escrito, fila[1] == usuario_id)
+        if motivo:
+            return motivo
+        await c.execute("UPDATE espacio SET vaciar_pendiente = true WHERE id = %s", (espacio_id,))
+        await anotar_evento(c, espacio_id, usuario_id, "vaciar", espacio_id, "espacio")
+    return None
 
 
 async def activar_espacio(url: str, usuario_id: UUID, espacio_id: UUID) -> str | None:

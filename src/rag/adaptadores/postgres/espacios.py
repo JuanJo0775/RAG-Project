@@ -1,6 +1,7 @@
 """Espacios de una persona sobre PostgreSQL (AMP-002 §3, ADR-020)."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -48,6 +49,43 @@ class EspaciosPostgres:
         if valor is None or not valor.startswith(PREFIJO_NUEVO):
             return None
         return int(valor.removeprefix(PREFIJO_NUEVO))
+
+    async def pedir_confirmacion(
+        self, persona: Persona, accion: Literal["borrar", "vaciar"] | None
+    ) -> None:
+        pendiente = None if accion is None else f"{accion}:{persona.espacio_id.hex}"
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def confirmacion(
+        self, persona: Persona
+    ) -> tuple[Literal["borrar", "vaciar"], UUID] | None:
+        valor = await sistema.leer_pendiente(self._url, persona.usuario_id)
+        accion, _, hexa = (valor or "").partition(":")
+        if accion == "borrar" and hexa:
+            return "borrar", UUID(hex=hexa)
+        if accion == "vaciar" and hexa:
+            return "vaciar", UUID(hex=hexa)
+        return None
+
+    async def borrar(self, persona: Persona, escrito: str, ahora: datetime) -> None:
+        motivo = await sistema.borrar_espacio(
+            self._url, persona.usuario_id, persona.espacio_id, escrito, ahora
+        )
+        if motivo:
+            raise LimiteExcedido(motivo)
+
+    async def recuperar(self, persona: Persona, espacio_id: UUID, ahora: datetime) -> bool:
+        return await sistema.recuperar_espacio(self._url, persona.usuario_id, espacio_id, ahora)
+
+    async def papelera(self, persona: Persona) -> list[Resumen]:
+        return [Resumen(*fila) for fila in await sistema.papelera_de(self._url, persona.usuario_id)]
+
+    async def vaciar(self, persona: Persona, escrito: str) -> None:
+        motivo = await sistema.vaciar_espacio(
+            self._url, persona.usuario_id, persona.espacio_id, escrito
+        )
+        if motivo:
+            raise LimiteExcedido(motivo)
 
     async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
         if persona.rol != ADMINISTRADOR:

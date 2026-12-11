@@ -1,7 +1,7 @@
 """Los espacios de una persona: crearlos, repartirles nube y elegir en cuál trabaja (AMP-002 §3)."""
 
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from rag.dominio.persona import Cupo, Persona, Resumen
@@ -48,4 +48,30 @@ class Espacios(Protocol):
 
     async def salir(self, persona: Persona) -> bool:
         """Falso para el dueño o si ya no es miembro; lo que subió se queda."""
+        ...
+
+    async def pedir_confirmacion(
+        self, persona: Persona, accion: Literal["borrar", "vaciar"] | None
+    ) -> None:
+        """Deja anotado que lo próximo que escriba es el nombre que confirma esa acción."""
+        ...
+
+    async def confirmacion(
+        self, persona: Persona
+    ) -> tuple[Literal["borrar", "vaciar"], UUID] | None:
+        """La acción que espera su nombre y el espacio al que se pidió."""
+        ...
+
+    async def borrar(self, persona: Persona, escrito: str, ahora: datetime) -> None:
+        """Manda el espacio activo a la papelera; `LimiteExcedido` con dueno, unico o nombre."""
+        ...
+
+    async def recuperar(self, persona: Persona, espacio_id: UUID, ahora: datetime) -> bool:
+        """Falso si no es suyo, no está en la papelera o ya venció; `LimiteExcedido("espacios")`."""
+        ...
+
+    async def papelera(self, persona: Persona) -> list[Resumen]: ...
+
+    async def vaciar(self, persona: Persona, escrito: str) -> None:
+        """Marca el espacio activo para vaciarlo; `LimiteExcedido` con dueno o nombre."""
         ...

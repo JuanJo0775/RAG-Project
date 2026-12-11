@@ -43,6 +43,8 @@ class Resumen:
     tamano_bytes: int
     ocupado_bytes: int  # guardado más reservado
     miembros: int
+    estado: str = "activo"  # o en_papelera
+    borrar_en: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -11,17 +11,22 @@ import httpx
 from starlette.applications import Starlette
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
+from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
+from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen
@@ -93,7 +98,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
-    bandeja = BandejaPostgres(url)
+    bandeja = BandejaPostgres(url, datos.almacen.copias)
     repositorio = RepositorioPostgres(url)
     almacen = Almacen(
         cuentas,
@@ -102,6 +107,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         datos.almacen.copias,
     )
     directorio = DirectorioPostgres(url)
+    administracion = AdministracionPostgres(url)
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -111,8 +117,18 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         canal,
         reloj,
         datos.almacen.copias,
+        espacios=EspaciosPostgres(url),
+        control=Control(
+            SegundoPasoPostgres(url, datos.almacen.clave_maestra),
+            SesionesPostgres(url),
+            canal,
+            reloj,
+            datos.almacen.clave_maestra,
+            administracion,
+            cuentas,
+        ),
     )
-    recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas)
+    recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()

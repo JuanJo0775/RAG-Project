@@ -10,9 +10,11 @@ from psycopg.types.json import Jsonb
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from rag.dominio.tarea import Tanda, Tarea
+from rag.puertos.bandeja import Admision, Uso
 
 
 async def _tanda_abierta(c: psycopg.AsyncConnection, espacio_id: UUID, conversacion: str) -> UUID:
@@ -36,15 +38,39 @@ async def _tanda_abierta(c: psycopg.AsyncConnection, espacio_id: UUID, conversac
     return nueva
 
 
+MAXIMO_POR_DEFECTO = 50 * 1024 * 1024
+
+
+def _restringir(*listas: list[str] | None) -> frozenset[str] | None:
+    """Tipos permitidos: lo que permiten todas; None si ninguna restringe."""
+    usadas = [frozenset(lista) for lista in listas if lista is not None]
+    return frozenset.intersection(*usadas) if usadas else None
+
+
+async def _ocupado(c: psycopg.AsyncConnection) -> int:
+    """Espacio físico del espacio: copias confirmadas más lo reservado por tareas en curso."""
+    cursor = await c.execute(
+        "SELECT (SELECT coalesce(sum(tamano), 0) FROM copia)"
+        " + (SELECT coalesce(sum(reservado), 0) FROM tarea"
+        " WHERE estado NOT IN ('hecha', 'rechazada'))"
+    )
+    fila = await cursor.fetchone()
+    return int(fila[0]) if fila else 0
+
+
 class BandejaPostgres:
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, copias_por_defecto: int = 1) -> None:
         self._url = database_url
+        self._copias = copias_por_defecto
 
     async def registrar(
-        self, persona: Persona, mensaje: Mensaje, por_conservar: tuple[Adjunto, ...]
-    ) -> bool:
+        self, persona: Persona, mensaje: Mensaje, adjuntos: tuple[Adjunto, ...]
+    ) -> Admision:
         recepcion_id = uuid7()
         async with en_espacio(self._url, persona.espacio_id) as c:
+            # Se bloquea el espacio antes de escribir nada: el INSERT de recepcion ya toma un
+            # bloqueo suave de su fila y pedir el fuerte después hace que dos envíos se esperen.
+            limites = await self._limites(c, persona.espacio_id) if adjuntos else None
             nueva = await c.execute(
                 "INSERT INTO recepcion (id, espacio_id, usuario_id, canal, conversacion,"
                 " mensaje, texto, fecha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
@@ -61,23 +87,65 @@ class BandejaPostgres:
                 ),
             )
             if not nueva.rowcount:
-                return False
-            if not por_conservar:
-                return True
-            tanda_id = await _tanda_abierta(c, persona.espacio_id, mensaje.conversacion)
-            for adjunto in por_conservar:
+                return Admision(False, (), ())
+            if limites is None:
+                return Admision(True, (), ())
+            ocupado = await _ocupado(c)
+            admitidos, rechazos = decidir(limites, ocupado, adjuntos)
+            if admitidos:
+                tanda_id = await _tanda_abierta(c, persona.espacio_id, mensaje.conversacion)
+            for adjunto in admitidos:
                 await c.execute(
-                    "INSERT INTO tarea (id, espacio_id, recepcion_id, adjunto, tanda_id)"
-                    " VALUES (%s, %s, %s, %s, %s)",
-                    (uuid7(), persona.espacio_id, recepcion_id, Jsonb(asdict(adjunto)), tanda_id),
+                    "INSERT INTO tarea (id, espacio_id, recepcion_id, adjunto, tanda_id, reservado,"
+                    " copias) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        uuid7(),
+                        persona.espacio_id,
+                        recepcion_id,
+                        Jsonb(asdict(adjunto)),
+                        tanda_id,
+                        fisico(adjunto.tamano, limites.copias),
+                        limites.copias,
+                    ),
                 )
-        return True
+        maximo = min(limites.tamano_max, LIMITE_DEL_CANAL)
+        return Admision(
+            True, tuple(admitidos), tuple(rechazos), ocupado, limites.tamano_bytes, maximo
+        )
+
+    async def _limites(self, c: psycopg.AsyncConnection, espacio_id: UUID) -> Limites:
+        # El bloqueo de la fila del espacio hace que dos envíos a la vez no se pasen de la cuota.
+        cursor = await c.execute(
+            "SELECT e.tamano_bytes, e.copias, e.tipos, e.tamano_max, u.tipos, u.tamano_max,"
+            " u.permite_2_copias FROM espacio e LEFT JOIN usuario u ON u.id = e.dueno_id"
+            " WHERE e.id = %s FOR UPDATE OF e",
+            (espacio_id,),
+        )
+        fila = await cursor.fetchone()
+        assert fila is not None  # noqa: S101 - la persona pertenece a este espacio
+        tamano, copias, tipos_e, maximo_e, tipos_u, maximo_u, permite_2 = fila
+        copias = copias or self._copias
+        if copias == 2 and permite_2 is False:
+            copias = 1
+        tipos = _restringir(tipos_e, tipos_u)
+        maximo = min(x for x in (maximo_e, maximo_u, MAXIMO_POR_DEFECTO) if x is not None)
+        return Limites(tamano, copias, tipos, maximo)
 
     async def tomar(self, ahora: datetime) -> Tarea | None:
         fila = await sistema.tomar_tarea(self._url, ahora)
         if fila is None:
             return None
-        tarea_id, espacio_id, conversacion, usuario_id, adjunto, intentos, tanda_id, copias = fila
+        (
+            tarea_id,
+            espacio_id,
+            conversacion,
+            usuario_id,
+            adjunto,
+            intentos,
+            tanda_id,
+            copias,
+            maximo,
+        ) = fila
         return Tarea(
             tarea_id,
             espacio_id,
@@ -87,6 +155,7 @@ class BandejaPostgres:
             intentos,
             tanda_id,
             copias,
+            min(maximo, LIMITE_DEL_CANAL),
         )
 
     async def terminar(self, tarea: Tarea, archivo_id: UUID) -> None:
@@ -95,6 +164,37 @@ class BandejaPostgres:
                 "UPDATE tarea SET estado = 'hecha', archivo_id = %s, error = NULL,"
                 " bloqueada_hasta = NULL WHERE id = %s",
                 (archivo_id, tarea.id),
+            )
+
+    async def rechazar(self, tarea: Tarea, motivo: str) -> None:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            await c.execute(
+                "UPDATE tarea SET estado = 'rechazada', error = %s, bloqueada_hasta = NULL"
+                " WHERE id = %s",
+                (motivo, tarea.id),
+            )
+
+    async def uso(self, tarea: Tarea) -> Uso:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT (SELECT coalesce(sum(tamano), 0) FROM copia), tamano_bytes, aviso_cuota"
+                " FROM espacio WHERE id = %s",
+                (tarea.espacio_id,),
+            )
+            fila = await cursor.fetchone()
+            assert fila is not None  # noqa: S101 - la tarea pertenece a este espacio
+            confirmado, tamano, aviso = int(fila[0]), int(fila[1]), int(fila[2])
+            if aviso and confirmado * 100 < 80 * tamano:  # bajó del 80 %: vuelve a avisar
+                await c.execute(
+                    "UPDATE espacio SET aviso_cuota = 0 WHERE id = %s", (tarea.espacio_id,)
+                )
+                aviso = 0
+        return Uso(confirmado, tamano, aviso)
+
+    async def anotar_umbral(self, tarea: Tarea, umbral: int) -> None:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            await c.execute(
+                "UPDATE espacio SET aviso_cuota = %s WHERE id = %s", (umbral, tarea.espacio_id)
             )
 
     async def reintentar(self, tarea: Tarea, cuando: datetime, error: str) -> None:
@@ -110,20 +210,35 @@ class BandejaPostgres:
             cursor = await c.execute("SELECT aviso FROM tanda WHERE id = %s", (tarea.tanda_id,))
             aviso = await cursor.fetchone()
             cursor = await c.execute(
-                "SELECT id, adjunto ->> 'tipo', adjunto ->> 'nombre', estado FROM tarea"
+                "SELECT usuario_id FROM recepcion WHERE id = (SELECT recepcion_id FROM tarea"
+                " WHERE id = %s)",
+                (tarea.id,),
+            )
+            autor = await cursor.fetchone()
+            cursor = await c.execute(
+                "SELECT id, adjunto ->> 'tipo', adjunto ->> 'nombre', estado, error FROM tarea"
                 " WHERE tanda_id = %s OR id = %s ORDER BY id",
                 (tarea.tanda_id, tarea.tanda_id),
             )
             filas = await cursor.fetchall()
-        guardados, fallos, en_curso = [], [], 0
-        for tarea_id, tipo, nombre, estado in filas:
+        guardados, fallos, rechazados, en_curso = [], [], [], 0
+        for tarea_id, tipo, nombre, estado, error in filas:
             if estado == "hecha" or (hecha and tarea_id == tarea.id):
                 guardados.append((tipo, nombre))
             elif estado == "reintentar":
                 fallos.append(nombre)
+            elif estado == "rechazada":
+                rechazados.append((nombre, error))
             else:
                 en_curso += 1
-        return Tanda(aviso[0] if aviso else None, tuple(guardados), en_curso, tuple(fallos))
+        return Tanda(
+            aviso[0] if aviso else None,
+            tuple(guardados),
+            en_curso,
+            tuple(fallos),
+            tuple(rechazados),
+            await sistema.etiqueta_de(self._url, autor[0], tarea.espacio_id) if autor else "",
+        )
 
     async def anotar_aviso(self, tarea: Tarea, mensaje_id: str) -> None:
         async with en_espacio(self._url, tarea.espacio_id) as c:

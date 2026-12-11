@@ -23,6 +23,35 @@ Todo esto lo hace la persona en Render; ningún valor pasa por el repositorio ni
 3. Guardar y desplegar. Al arrancar, el servicio le indica a Telegram dónde entregar.
 4. Enviar `/start` al bot (muestra los botones) y luego una foto: debe responder "✅ Guardado".
 
+## Activar Control (la administración con código de app autenticadora)
+
+Control exige un código de 6 dígitos (ADR-025). Se activa **una sola vez, en tu PC**, nunca en
+Render ni en un chat:
+
+1. Envía `/start` al bot desde tu cuenta de administración (así existe tu usuario).
+2. En PowerShell, dentro del repositorio, pon las tres variables **solo en esa sesión** (no en
+   archivos): `RAG_DATABASE_URL` (la de Neon), `RAG_CLAVE_MAESTRA` y `RAG_ADMIN_TELEGRAM_ID`.
+3. Corre `uv run python -m rag totp-admin`. Muestra **una sola vez** el secreto, el enlace y
+   **10 códigos de respaldo**. En la base solo queda el secreto sellado con la clave maestra y las
+   huellas de los códigos.
+4. Guarda los 10 códigos fuera de este equipo (gestor de contraseñas y papel).
+5. En Google Authenticator: *Agregar código → Introducir clave de configuración*, con cuenta
+   «RAG» y el secreto mostrado.
+6. Cierra la ventana (así desaparecen las variables y lo mostrado) y en el bot toca
+   `🛠 Control`: te pide el código y borra tu mensaje.
+
+Para cambiar de teléfono o si pierdes la app: `uv run python -m rag totp-admin --reiniciar`
+con las mismas variables. Cada código de respaldo sirve una vez. Cinco códigos incorrectos bloquean
+Control 24 horas. La sesión de Control se cierra sola a los 15 minutos sin usarla.
+
+## Límites de Render gratis (decisión del 11-dic-2026)
+
+- **Archivos de hasta 20 MB:** es el máximo que Telegram deja bajar a un bot; por eso ningún
+  usuario puede tener un tope de archivo por encima de 20 MB, aunque Control ofrezca 50 MB.
+- Duerme tras 15 minutos sin tráfico y despierta en ~1 minuto: si hace falta, un monitor externo
+  que consulte `/salud` cada 10 minutos lo mantiene despierto.
+- Si hacen falta archivos más grandes, OCR o transcripción local, se pasa a una máquina propia.
+
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
 conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
 `RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250` (hecho el 11-dic-2026).

@@ -23,7 +23,7 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001, SGI-ADR y SGI-SRS-001.
 | I6 | Operar | Copias, integridad, depuración, /estado, /pendientes, latido, alertas, JSON Lines, guía de despliegue | RQF-44 a RQF-47, RNF-16, RNF-20 a RNF-26, RNF-34, RNF-42 | Recuperación y descifrado en máquina nueva ≤ 4 h |
 | I7 | Piloto | Despliegue y 4 semanas de uso real | Todos los P1 | Seis criterios de C11 en verde |
 
-RQF-50 queda para después del piloto.
+Espacios y políticas (SGI-AMP-001, ADR-023): en I1, espacio activo (RQF-53), tipos, tamaño, cuota con reservas (RQF-54 a RQF-57) y copias por espacio (RQF-61); en I6, privados a pedido, compartidos, invitaciones por espacio, /politica y /espacios (RQF-50 a RQF-52, RQF-58 a RQF-60). RQF-50 deja de ser posterior al piloto.
 
 ## 3. Orden
 

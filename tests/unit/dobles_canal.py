@@ -1,14 +1,22 @@
 """Canal, directorio y bandeja en memoria para probar la recepción sin red ni base."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Guardado
+from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
+from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
-from rag.dominio.persona import Espacio, Miembro, Persona
+from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen
+from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
+from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
+from rag.puertos.espacios import LimiteExcedido
+from rag.puertos.segundo_paso import Factor
+from rag.puertos.sesiones import CONTROL, MI_ESPACIO
 
 
 class RelojFalso:
@@ -32,6 +40,8 @@ class CanalFalso:
         self.toques: list[str] = []
         self.archivos: dict[str, bytes] = {}
         self.caido = False
+        self.borrados: list[tuple[str, str]] = []
+        self.no_borra = False
 
     def _comprobar(self) -> None:
         if self.caido:
@@ -58,6 +68,12 @@ class CanalFalso:
         self._comprobar()
         self.entregados.append((conversacion, nombre, ruta.read_bytes()))
 
+    async def borrar(self, conversacion: str, mensaje_id: str) -> None:
+        self._comprobar()
+        if self.no_borra:
+            raise ErrorDeCanal("sin permiso para borrar")
+        self.borrados.append((conversacion, mensaje_id))
+
     async def atender_toque(self, toque: str) -> None:
         self.toques.append(toque)
 
@@ -77,7 +93,6 @@ class DirectorioFalso:
         self.personas: dict[str, Persona] = {}
         self.nombres: dict[str, str] = {}
         self.espacios: dict[UUID, Espacio] = {}
-        self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.fallos: dict[str, int] = {}
         self.bloqueos: dict[str, datetime] = {}
         self.desconocidos: list[str] = []
@@ -112,20 +127,6 @@ class DirectorioFalso:
 
     async def elegir_copias(self, persona: Persona, copias: int) -> None:
         self._cambiar(persona, copias=copias)
-
-    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
-        self.invitaciones[huella] = (persona.espacio_id, vence)
-
-    async def canjear(
-        self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
-    ) -> Persona | None:
-        invitacion = self.invitaciones.get(huella)
-        if invitacion is None or invitacion[1] <= ahora:
-            return None
-        del self.invitaciones[huella]
-        self.nombres[remitente] = nombre
-        self.personas[remitente] = Persona(uuid7(), invitacion[0], "miembro")
-        return self.personas[remitente]
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return self.bloqueos.get(remitente, ahora) > ahora
@@ -169,14 +170,298 @@ class CatalogoFalso:
 
 
 class BandejaDeEntradaFalsa:
-    def __init__(self) -> None:
+    def __init__(self, limites: Limites | None = None) -> None:
+        self.limites = limites or Limites(5 * 10**9, 1, None, 50 * 1024 * 1024)
+        self.ocupado = 0
         self.recibidos: dict[tuple[str, str], tuple[Mensaje, tuple[Adjunto, ...]]] = {}
 
     async def registrar(
-        self, persona: Persona, mensaje: Mensaje, por_conservar: tuple[Adjunto, ...]
-    ) -> bool:
+        self, persona: Persona, mensaje: Mensaje, adjuntos: tuple[Adjunto, ...]
+    ) -> Admision:
         clave = (mensaje.conversacion, mensaje.id)
         if clave in self.recibidos:
+            return Admision(False, (), ())
+        admitidos, rechazos = decidir(self.limites, self.ocupado, adjuntos)
+        self.ocupado += sum(fisico(a.tamano, self.limites.copias) for a in admitidos)
+        self.recibidos[clave] = (mensaje, tuple(admitidos))
+        maximo = min(self.limites.tamano_max, LIMITE_DEL_CANAL)
+        return Admision(
+            True, tuple(admitidos), tuple(rechazos), self.ocupado, self.limites.tamano_bytes, maximo
+        )
+
+
+class EspaciosFalso:
+    """Los espacios de cada usuario en memoria, con las mismas reglas que la base."""
+
+    def __init__(self, directorio: DirectorioFalso, asignacion: int = 5 * 10**9) -> None:
+        self.directorio = directorio
+        self.asignacion = asignacion
+        self.maximo = 2
+        self.todos: dict[UUID, list[Resumen]] = {}
+        self.nombre_pendiente: dict[UUID, int | None] = {}
+        self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
+        self.max_personas = 3
+        self.doble = True
+
+    def _de(self, persona: Persona) -> list[Resumen]:
+        """Todo usuario nace con su espacio privado, con toda la asignación."""
+        return self.todos.setdefault(
+            persona.usuario_id,
+            [
+                Resumen(
+                    persona.espacio_id,
+                    "Mi espacio",
+                    "privado",
+                    persona.rol,
+                    self.asignacion,
+                    0,
+                    1,
+                )
+            ],
+        )
+
+    async def listar(self, persona: Persona) -> list[Resumen]:
+        return list(self._de(persona))
+
+    async def cupo(self, persona: Persona) -> Cupo:
+        propios = [r for r in self._de(persona) if r.rol == "administrador"]
+        return Cupo(
+            self.asignacion,
+            sum(r.tamano_bytes for r in propios),
+            len(propios),
+            self.maximo,
+            self.doble,
+        )
+
+    async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        lista = self._de(persona)
+        tamanos = [r.tamano_bytes for r in lista if r.rol == "administrador"]
+        if motivo := motivo_de_creacion(self.asignacion, self.maximo, tamanos, tamano_bytes):
+            raise LimiteExcedido(motivo)
+        nuevo = uuid7()
+        lista.append(Resumen(nuevo, nombre, "privado", "administrador", tamano_bytes, 0, 1))
+        return nuevo
+
+    async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
+        lista = self._de(persona)
+        actual = next(r for r in lista if r.espacio_id == persona.espacio_id)
+        if actual.rol != "administrador":
+            raise LimiteExcedido("dueno")
+        otros = sum(r.tamano_bytes for r in lista if r.rol == "administrador" and r is not actual)
+        if motivo := motivo_de_tamano(self.asignacion, otros, actual.ocupado_bytes, tamano_bytes):
+            raise LimiteExcedido(motivo)
+        lista[lista.index(actual)] = replace(actual, tamano_bytes=tamano_bytes)
+
+    async def activar(self, persona: Persona, espacio_id: UUID) -> Persona | None:
+        propio = next((r for r in self._de(persona) if r.espacio_id == espacio_id), None)
+        if propio is None:
+            return None
+        nueva = Persona(persona.usuario_id, espacio_id, propio.rol, persona.sistema)
+        for remitente, otra in self.directorio.personas.items():
+            if otra.usuario_id == persona.usuario_id:
+                self.directorio.personas[remitente] = nueva
+        return nueva
+
+    async def pedir_nombre(self, persona: Persona, tamano_bytes: int | None) -> None:
+        self.nombre_pendiente[persona.usuario_id] = tamano_bytes
+
+    async def pendiente(self, persona: Persona) -> int | None:
+        return self.nombre_pendiente.get(persona.usuario_id)
+
+    def _personas(self, espacio_id: UUID) -> int:
+        return sum(any(r.espacio_id == espacio_id for r in lista) for lista in self.todos.values())
+
+    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
+        self._de(persona)
+        if persona.rol != "administrador":
+            raise LimiteExcedido("dueno")
+        if self._personas(persona.espacio_id) >= self.max_personas:
+            raise LimiteExcedido("personas")
+        self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
+        invitacion = self.invitaciones.get(huella)
+        conocida = next(
+            (p for p in self.directorio.personas.values() if p.usuario_id == usuario_id), None
+        )
+        if invitacion is None or invitacion[1] <= ahora or conocida is None:
+            return None
+        self._de(conocida)
+        espacio_id = invitacion[0]
+        del self.invitaciones[huella]
+        dueno = next(
+            r
+            for lista in self.todos.values()
+            for r in lista
+            if r.espacio_id == espacio_id and r.rol == "administrador"
+        )
+        total = self._personas(espacio_id) + 1
+        for lista in self.todos.values():
+            for n, r in enumerate(lista):
+                if r.espacio_id == espacio_id:
+                    lista[n] = replace(r, tipo="compartido", miembros=total)
+        self.todos[usuario_id].append(
+            replace(dueno, rol="miembro", tipo="compartido", miembros=total)
+        )
+        return espacio_id
+
+    async def salir(self, persona: Persona) -> bool:
+        lista = self._de(persona)
+        propio = next((r for r in lista if r.espacio_id == persona.espacio_id), None)
+        if propio is None or propio.rol == "administrador":
             return False
-        self.recibidos[clave] = (mensaje, por_conservar)
+        lista.remove(propio)
         return True
+
+
+class SegundoPasoFalso:
+    """El factor en memoria, con las mismas reglas que la base."""
+
+    def __init__(self) -> None:
+        self.factores: dict[UUID, Factor] = {}
+        self.fallos: dict[UUID, int] = {}
+
+    async def abrir(self, usuario_id: UUID) -> Factor | None:
+        return self.factores.get(usuario_id)
+
+    @staticmethod
+    def _bloqueado(factor: Factor, ahora: datetime) -> bool:
+        return factor.bloqueado_hasta is not None and factor.bloqueado_hasta > ahora
+
+    async def aceptar(self, usuario_id: UUID, paso: int, ahora: datetime) -> bool:
+        factor = self.factores[usuario_id]
+        if paso <= factor.ultimo_paso or self._bloqueado(factor, ahora):
+            return False
+        self.factores[usuario_id] = replace(factor, ultimo_paso=paso, bloqueado_hasta=None)
+        self.fallos[usuario_id] = 0
+        return True
+
+    async def gastar_respaldo(self, usuario_id: UUID, huella: str, ahora: datetime) -> bool:
+        factor = self.factores[usuario_id]
+        if huella not in factor.respaldo or self._bloqueado(factor, ahora):
+            return False
+        quedan = tuple(h for h in factor.respaldo if h != huella)
+        self.factores[usuario_id] = replace(factor, respaldo=quedan, bloqueado_hasta=None)
+        self.fallos[usuario_id] = 0
+        return True
+
+    async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        if self._bloqueado(self.factores[usuario_id], ahora):
+            return False
+        self.fallos[usuario_id] = self.fallos.get(usuario_id, 0) + 1
+        if self.fallos[usuario_id] < 5:
+            return False
+        self.fallos[usuario_id] = 0
+        factor = self.factores[usuario_id]
+        self.factores[usuario_id] = replace(factor, bloqueado_hasta=ahora + timedelta(hours=24))
+        return True
+
+    async def guardar(self, usuario_id: UUID, secreto: str, respaldo: Sequence[str]) -> None:
+        self.factores[usuario_id] = Factor(secreto, 0, tuple(respaldo), None)
+
+
+class SesionesFalso:
+    def __init__(self) -> None:
+        self.modos: dict[UUID, tuple[str, datetime | None]] = {}
+        self.codigo: set[UUID] = set()
+
+    async def modo(self, usuario_id: UUID) -> tuple[str, datetime | None]:
+        return self.modos.get(usuario_id, (MI_ESPACIO, None))
+
+    async def entrar_control(self, usuario_id: UUID, hasta: datetime) -> None:
+        self.modos[usuario_id] = (CONTROL, hasta)
+
+    async def tocar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        modo, hasta = await self.modo(usuario_id)
+        if modo == CONTROL and hasta is not None and hasta > ahora:
+            self.modos[usuario_id] = (CONTROL, ahora + timedelta(minutes=15))
+            return True
+        self.modos[usuario_id] = (MI_ESPACIO, None)
+        return False
+
+    async def salir(self, usuario_id: UUID) -> None:
+        self.modos[usuario_id] = (MI_ESPACIO, None)
+
+    async def esperar_codigo(self, usuario_id: UUID, esperando: bool) -> None:
+        (self.codigo.add if esperando else self.codigo.discard)(usuario_id)
+
+    async def esperando_codigo(self, usuario_id: UUID) -> bool:
+        return usuario_id in self.codigo
+
+
+class AdministracionFalsa:
+    """Los usuarios del sistema en memoria, a partir de las personas y espacios de los dobles."""
+
+    def __init__(self, directorio: DirectorioFalso, espacios: EspaciosFalso) -> None:
+        self.directorio = directorio
+        self.espacios = espacios
+        self.limites: dict[UUID, dict[str, int | bool]] = {}
+        self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
+        self.eventos: list[tuple[UUID, UUID, dict[str, object]]] = []
+
+    def _de(self, usuario_id: UUID) -> dict[str, int | bool]:
+        return self.limites.setdefault(
+            usuario_id,
+            {
+                "asignacion_bytes": 5 * 10**9,
+                "max_espacios": 2,
+                "max_personas": 3,
+                "tamano_max": 52428800,
+                "permite_2_copias": True,
+            },
+        )
+
+    async def usuarios(self) -> list[ResumenUsuario]:
+        vistos: dict[UUID, ResumenUsuario] = {}
+        for remitente, persona in self.directorio.personas.items():
+            if persona.usuario_id in vistos:
+                continue
+            lim = self._de(persona.usuario_id)
+            propios = [r for r in self.espacios._de(persona) if r.rol == "administrador"]
+            vistos[persona.usuario_id] = ResumenUsuario(
+                persona.usuario_id,
+                self.directorio.nombres.get(remitente, ""),
+                "activo",
+                int(lim["asignacion_bytes"]),
+                sum(r.tamano_bytes for r in propios),
+                sum(r.ocupado_bytes for r in propios),
+                tuple(
+                    ResumenEspacioAjeno(
+                        r.nombre, r.tipo, r.tamano_bytes, r.ocupado_bytes, r.miembros
+                    )
+                    for r in propios
+                ),
+                int(lim["max_espacios"]),
+                int(lim["max_personas"]),
+                int(lim["tamano_max"]),
+                bool(lim["permite_2_copias"]),
+            )
+        return list(vistos.values())
+
+    async def fijar_limites(
+        self, usuario_id: UUID, *, por: UUID, **cambios: int | bool | None
+    ) -> None:
+        hechos = {k: v for k, v in cambios.items() if v is not None}
+        self._de(usuario_id).update(hechos)
+        self.eventos.append((por, usuario_id, dict(hechos)))
+
+    async def nube(self, capacidad: int) -> Nube:
+        await self.usuarios()  # que todos tengan sus límites
+        asignado = sum(int(lim["asignacion_bytes"]) for lim in self.limites.values())
+        return Nube(asignado, 0, capacidad)
+
+    async def invitar_persona(self, huella: str, emitida_por: UUID, vence: datetime) -> None:
+        self.invitaciones[huella] = (emitida_por, vence)
+
+    async def canjear_persona(
+        self, canal: str, id_en_canal: str, nombre: str, huella: str, ahora: datetime
+    ) -> Persona | None:
+        invitacion = self.invitaciones.get(huella)
+        if invitacion is None or invitacion[1] <= ahora or id_en_canal in self.directorio.personas:
+            return None
+        del self.invitaciones[huella]
+        persona = Persona(uuid7(), uuid7(), "administrador")
+        self.directorio.personas[id_en_canal] = persona
+        self.directorio.nombres[id_en_canal] = nombre
+        self.directorio.espacios[persona.espacio_id] = Espacio(None, "", False, None)
+        return persona

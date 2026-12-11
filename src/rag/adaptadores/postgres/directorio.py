@@ -7,23 +7,9 @@ from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 import psycopg
 
 from rag.adaptadores.postgres import sistema
+from rag.adaptadores.postgres.comunes import PERMISOS, ajustar_tipo, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
-from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Espacio, Miembro, Persona
-
-PERMISOS = {
-    ADMINISTRADOR: ["consultar", "incorporar", "corregir", "exportar", "depurar", "administrar"],
-    MIEMBRO: ["consultar", "incorporar", "corregir", "exportar"],
-}
-
-
-async def _anotar_evento(
-    c: psycopg.AsyncConnection, espacio_id: UUID, actor: UUID, accion: str, objetivo: UUID
-) -> None:
-    await c.execute(
-        "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo, objetivo_id,"
-        " operacion) VALUES (%s, %s, now(), %s, %s, 'usuario', %s, %s)",
-        (uuid7(), espacio_id, f"usuario:{actor}", accion, objetivo, f"{accion}:{uuid7()}"),
-    )
+from rag.dominio.persona import ADMINISTRADOR, Espacio, Miembro, Persona
 
 
 async def _alta(
@@ -66,7 +52,11 @@ class DirectorioPostgres:
                 " ON CONFLICT DO NOTHING",
                 (espacio_id, nombre),
             )
-            await _alta(c, espacio_id, canal, remitente, nombre, ADMINISTRADOR)
+            usuario_id = await _alta(c, espacio_id, canal, remitente, nombre, ADMINISTRADOR)
+            await c.execute(
+                "UPDATE espacio SET dueno_id = %s WHERE id = %s AND dueno_id IS NULL",
+                (usuario_id, espacio_id),
+            )
         persona = await self.persona(canal, remitente)
         assert persona is not None  # noqa: S101 - se acaba de crear
         return persona
@@ -103,37 +93,9 @@ class DirectorioPostgres:
             await c.execute(
                 "UPDATE espacio SET copias = %s WHERE id = %s", (copias, persona.espacio_id)
             )
-            await _anotar_evento(
+            await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, f"copias_{copias}", persona.espacio_id
             )
-
-    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
-        async with en_espacio(self._url, persona.espacio_id) as c:
-            await c.execute(
-                "INSERT INTO invitacion (huella, espacio_id, vence) VALUES (%s, %s, %s)",
-                (huella, persona.espacio_id, vence),
-            )
-            await _anotar_evento(
-                c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id
-            )
-
-    async def canjear(
-        self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
-    ) -> Persona | None:
-        espacio_id = await sistema.espacio_de_invitacion(self._url, huella)
-        if espacio_id is None:
-            return None
-        async with en_espacio(self._url, espacio_id) as c:
-            gastada = await c.execute(
-                "UPDATE invitacion SET usada_en = %s"
-                " WHERE huella = %s AND usada_en IS NULL AND vence > %s",
-                (ahora, huella, ahora),
-            )
-            if not gastada.rowcount:
-                return None
-            usuario_id = await _alta(c, espacio_id, canal, remitente, nombre, MIEMBRO)
-            await _anotar_evento(c, espacio_id, usuario_id, "unirse", usuario_id)
-        return await self.persona(canal, remitente)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return await sistema.bloqueado(self._url, canal, remitente, ahora)
@@ -150,7 +112,7 @@ class DirectorioPostgres:
                 "SELECT u.id_en_canal, coalesce(u.nombre, ''), m.rol, max(r.fecha)"
                 " FROM membresia m JOIN usuario u ON u.id = m.usuario_id"
                 " LEFT JOIN recepcion r ON r.usuario_id = u.id"
-                " GROUP BY u.id, m.rol ORDER BY u.creado_en"
+                " WHERE m.baja IS NULL GROUP BY u.id, m.rol ORDER BY u.creado_en"
             )
             filas = await cursor.fetchall()
         return [Miembro(*fila) for fila in filas]
@@ -158,15 +120,16 @@ class DirectorioPostgres:
     async def revocar(self, persona: Persona, canal: str, remitente: str) -> bool:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "DELETE FROM membresia m USING usuario u WHERE u.id = m.usuario_id"
+                "UPDATE membresia m SET baja = now() FROM usuario u WHERE u.id = m.usuario_id"
                 " AND u.canal = %s AND u.id_en_canal = %s AND m.rol = 'miembro'"
-                " RETURNING m.usuario_id",
+                " AND m.baja IS NULL RETURNING m.usuario_id",
                 (canal, remitente),
             )
             fila = await cursor.fetchone()
             if fila is None:
                 return False
-            await _anotar_evento(c, persona.espacio_id, persona.usuario_id, "revocar", fila[0])
+            await anotar_evento(c, persona.espacio_id, persona.usuario_id, "quitar", fila[0])
+            await ajustar_tipo(c, persona.espacio_id)
         return True
 
     async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
@@ -176,6 +139,6 @@ class DirectorioPostgres:
                 (sensible, persona.espacio_id),
             )
             accion = "marcar_sensible" if sensible else "quitar_sensible"
-            await _anotar_evento(
+            await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, accion, persona.espacio_id
             )

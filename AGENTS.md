@@ -27,7 +27,7 @@
 - Un solo repositorio, un proceso y una imagen (ADR-008, ADR-009).
 - Nombres del dominio en español, según `docs/context/glossary.md`.
 - Cada prueba de un requisito nombra su identificador, RQF-xx o RNF-xx (PA-01).
-- Las decisiones nuevas se agregan a `docs/SGI-ADR_registro-decisiones.md` (ADR-017 en adelante).
+- Las decisiones nuevas se agregan como un archivo nuevo en `docs/adr/` (`ADR-0NN-titulo.md`, siguiente número libre) y una fila en `docs/adr/README.md`. Es el único registro de ADR.
 
 ### Ramas
 

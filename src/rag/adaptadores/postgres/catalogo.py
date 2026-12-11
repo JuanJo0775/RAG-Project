@@ -25,6 +25,8 @@ class CatalogoPostgres:
 
     async def pendientes(self, persona: Persona) -> int:
         async with en_espacio(self._url, persona.espacio_id) as c:
-            cursor = await c.execute("SELECT count(*) FROM tarea WHERE estado <> 'hecha'")
+            cursor = await c.execute(
+                "SELECT count(*) FROM tarea WHERE estado NOT IN ('hecha', 'rechazada')"
+            )
             fila = await cursor.fetchone()
         return int(fila[0]) if fila else 0

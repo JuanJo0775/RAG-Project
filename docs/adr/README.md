@@ -1,0 +1,31 @@
+# Registro de decisiones de arquitectura (ADR)
+
+Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, alternativas descartadas, consecuencias y origen. Un ADR aceptado no se edita: si cambia, se escribe otro que lo reemplaza y se anota en el estado del anterior. Esta carpeta es el único registro de ADR: una decisión nueva es un archivo nuevo con el siguiente número libre y una fila en esta tabla.
+
+| ADR | Decisión | Estado |
+| --- | --- | --- |
+| [ADR-001](ADR-001-archivo-elemento-y-version-separados-originales-por-huella.md) | Archivo, elemento y versión separados; originales por huella | Aceptado |
+| [ADR-002](ADR-002-evolucion-por-versiones-y-eventos-inmutables.md) | Evolución por versiones y eventos inmutables | Aceptado |
+| [ADR-003](ADR-003-clasificacion-emergente-con-dimensiones-y-entidades.md) | Clasificación emergente con dimensiones y entidades | Aceptado |
+| [ADR-004](ADR-004-una-sola-base-postgresql-para-datos-busqueda-y-colas.md) | Una sola base PostgreSQL para datos, búsqueda y colas | Aceptado |
+| [ADR-005](ADR-005-busqueda-hibrida-fusionada-por-posicion.md) | Búsqueda híbrida fusionada por posición | Aceptado |
+| [ADR-006](ADR-006-originales-en-un-grupo-de-cuentas-gratuitas-con-doble-copia.md) | Originales en un grupo de cuentas gratuitas con doble copia | Aceptado; la doble copia obligatoria queda reemplazada por ADR-022 y ADR-023 |
+| [ADR-007](ADR-007-cifrado-de-sobre-del-lado-del-cliente.md) | Cifrado de sobre del lado del cliente | Aceptado |
+| [ADR-008](ADR-008-tres-opciones-de-alojamiento-con-una-sola-imagen.md) | Tres opciones de alojamiento con una sola imagen | Aceptado; el orden de alojamiento queda reemplazado por ADR-018 |
+| [ADR-009](ADR-009-python-asincrono-en-un-solo-proceso-con-puertos-y-adaptadore.md) | Python asíncrono en un solo proceso con puertos y adaptadores | Aceptado |
+| [ADR-010](ADR-010-telegram-tras-un-adaptador-con-servidor-propio-de-bot-api.md) | Telegram tras un adaptador, con servidor propio de Bot API | Aceptado |
+| [ADR-011](ADR-011-enrutador-de-ia-multiproveedor-con-nivel-gratuito-primero.md) | Enrutador de IA multiproveedor con nivel gratuito primero | Aceptado |
+| [ADR-012](ADR-012-informes-por-dos-caminos-con-servidor-mcp-de-solo-lectura.md) | Informes por dos caminos con servidor MCP de solo lectura | Aceptado |
+| [ADR-013](ADR-013-generacion-de-documentos-sin-suite-ofimatica.md) | Generación de documentos sin suite ofimática | Aceptado |
+| [ADR-014](ADR-014-el-espacio-como-frontera-de-seguridad-con-doble-barrera.md) | El espacio como frontera de seguridad con doble barrera | Aceptado |
+| [ADR-015](ADR-015-la-ia-no-ejecuta-acciones.md) | La IA no ejecuta acciones | Aceptado |
+| [ADR-016](ADR-016-calidad-con-sonarqube-alineado-a-iso-iec-25010.md) | Calidad con SonarQube alineado a ISO/IEC 25010 | Aceptado |
+| [ADR-017](ADR-017-sql-a-mano-con-psycopg-y-aislamiento-por-rol-sin-privilegios.md) | SQL a mano con psycopg y aislamiento por rol sin privilegios | Aceptado |
+| [ADR-018](ADR-018-primero-render-neon-oracle-si-hace-falta.md) | Primero Render + Neon, Oracle si hace falta | Aceptado |
+| [ADR-019](ADR-019-archivos-repetidos-se-reconocen-solo-dentro-de-un-espacio.md) | Archivos repetidos: se reconocen solo dentro de un espacio | Aceptado |
+| [ADR-020](ADR-020-un-unico-modulo-de-sistema-consulta-entre-espacios.md) | Un único módulo de sistema consulta entre espacios | Aceptado |
+| [ADR-021](ADR-021-respaldo-opcional-en-un-disco-fisico.md) | Respaldo opcional en un disco físico | Aceptado |
+| [ADR-022](ADR-022-una-sola-copia-por-defecto-en-el-mvp.md) | Una sola copia por defecto en el MVP | Aceptado |
+| [ADR-023](ADR-023-espacios-privados-y-compartidos-con-politica-por-espacio.md) | Espacios privados y compartidos con política por espacio | Aceptado; reemplazado en parte por ADR-024 |
+| [ADR-024](ADR-024-asignacion-de-nube-por-usuario-y-espacios-de-trabajo.md) | Asignación de nube por usuario y espacios de trabajo | Aceptado |
+| [ADR-025](ADR-025-autenticacion-en-dos-pasos-obligatoria-para-la-administracion.md) | Autenticación en dos pasos: obligatoria para la administración, opcional para usuarios | Aceptado |

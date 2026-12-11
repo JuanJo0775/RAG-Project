@@ -244,3 +244,26 @@ def test_sin_token_no_existe_la_ruta() -> None:
         return False
 
     assert TestClient(crear_app(sin_base)).post("/telegram", json={}).status_code == 404
+
+
+def test_rqf67_borra_un_mensaje_y_un_fallo_no_filtra_el_token() -> None:
+    pedidos: list[tuple[str, bytes]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        metodo = pedido.url.path.rsplit("/", 1)[-1]
+        pedidos.append((metodo, pedido.content))
+        if json.loads(pedido.content)["message_id"] == 9:
+            return httpx.Response(400, json={"ok": False, "description": "can't be deleted"})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    canal = canal_con(telegram)
+
+    async def caso() -> None:
+        await canal.borrar("100", "7")
+        with pytest.raises(ErrorDeCanal) as error:
+            await canal.borrar("100", "9")
+        assert TOKEN not in str(error.value)
+
+    asyncio.run(caso())
+    assert pedidos[0][0] == "deleteMessage"
+    assert json.loads(pedidos[0][1]) == {"chat_id": "100", "message_id": 7}

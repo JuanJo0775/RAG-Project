@@ -93,6 +93,14 @@ def clave_maestra(entorno: Mapping[str, str]) -> bytes:
     return _clave_maestra(entorno["RAG_CLAVE_MAESTRA"].strip())
 
 
+def admin_telegram(entorno: Mapping[str, str]) -> str:
+    _exigir(entorno, "RAG_ADMIN_TELEGRAM_ID")
+    admin = entorno["RAG_ADMIN_TELEGRAM_ID"].strip()
+    if not admin.isdecimal():
+        raise ErrorDeConfiguracion("RAG_ADMIN_TELEGRAM_ID es el número que identifica la cuenta")
+    return admin
+
+
 def cargar_almacen(entorno: Mapping[str, str]) -> AjustesAlmacen:
     clave = clave_maestra(entorno)
     _exigir(entorno, "RAG_RCLONE_CONFIG")

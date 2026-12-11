@@ -1,8 +1,6 @@
 """Lo que cada persona ve y puede hacer, según su rol (C07 §6, C08 §2)."""
 
-import hashlib
 import logging
-import secrets
 import tempfile
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -10,7 +8,20 @@ from pathlib import Path
 from uuid import UUID
 
 from rag.aplicacion.almacen import Almacen, NoRecuperable
+from rag.aplicacion.control import Control
+from rag.aplicacion.menus import (
+    AJUSTES,
+    ARCHIVOS,
+    AYUDA,
+    CONTROL,
+    ESPACIOS,
+    ESTADO,
+    PERSONAS,
+    menu_de,
+)
+from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
+from rag.dominio.cuota import gb
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -18,20 +29,20 @@ from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
+from rag.puertos.espacios import Espacios
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
 
-ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Personas"
-AJUSTES, AYUDA = "⚙️ Ajustes", "❓ Ayuda"
-MENU_ADMIN: Menu = ((ARCHIVOS, ESTADO), (PERSONAS, AJUSTES))
-MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (AYUDA,))
 DEL_MENU = {
     ARCHIVOS: "/archivos",
     ESTADO: "/estado",
     PERSONAS: "/personas",
+    "👥 Personas": "/personas",  # teclados que ya estaban en los chats
     AJUSTES: "/ajustes",
     AYUDA: "/ayuda",
+    ESPACIOS: "/espacio",
+    CONTROL: "/control",
 }
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
@@ -53,21 +64,9 @@ AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
 
 
-def huella_de_codigo(codigo: str) -> str:
-    return hashlib.sha256(codigo.encode()).hexdigest()
-
-
-def menu_de(persona: Persona) -> Menu:
-    return MENU_ADMIN if persona.rol == ADMINISTRADOR else MENU_MIEMBRO
-
-
 def _fecha(momento: datetime) -> str:
     local = momento.astimezone(HORA_LOCAL)
     return f"{local.day} {MESES[local.month - 1]}"
-
-
-def _gb(octetos: float) -> str:
-    return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"
 
 
 class Pantallas:
@@ -81,6 +80,8 @@ class Pantallas:
         canal: Canal,
         reloj: Reloj,
         copias_por_defecto: int = 1,
+        espacios: Espacios | None = None,
+        control: Control | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -90,6 +91,15 @@ class Pantallas:
         self._canal = canal
         self._reloj = reloj
         self._copias = copias_por_defecto
+        self._control = control
+        self._espacios = PantallasDeEspacios(espacios, canal, reloj) if espacios else None
+
+    async def esperando_codigo(self, persona: Persona) -> bool:
+        return await self._control.esperando(persona) if self._control else False
+
+    async def etiqueta(self, persona: Persona) -> str:
+        """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
+        return await self._espacios.etiqueta(persona) if self._espacios else ""
 
     async def _decir(
         self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
@@ -115,8 +125,16 @@ class Pantallas:
     async def texto(self, persona: Persona, mensaje: Mensaje) -> None:
         """Una orden, un botón del menú o texto libre."""
         escrito = mensaje.texto.strip()
+        if self._control and await self._control.esperando(persona):
+            if escrito.startswith("/") or escrito in DEL_MENU:
+                await self._control.cancelar(persona)  # cambió de idea: no era un código
+            else:
+                await self._control.codigo(persona, mensaje)
+                return
         orden, _, resto = DEL_MENU.get(escrito, escrito).partition(" ")
-        if orden == "/start":
+        if orden == "/start" and resto and self._espacios:
+            await self._espacios.canjear(persona, mensaje, resto.strip())
+        elif orden == "/start":
             await self.bienvenida(persona, mensaje)
         elif orden.startswith("/"):
             if orden in SOLO_ADMIN and persona.rol != ADMINISTRADOR:
@@ -131,10 +149,15 @@ class Pantallas:
             await self._archivos(persona, mensaje, "t", 0)
         elif orden == "/estado":
             await self._estado(persona, mensaje)
+        elif orden == "/control":
+            if self._control:
+                await self._control.abrir(persona, mensaje)
+        elif orden == "/espacio" and self._espacios:
+            await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
             await self._personas(persona, mensaje)
-        elif orden == "/invitar":
-            await self._invitar(persona, mensaje)
+        elif orden == "/invitar" and self._espacios:
+            await self._espacios.toque(persona, mensaje, "inv")
         elif orden == "/revocar":
             await self._quitar(persona, mensaje, resto)
         elif orden == "/ajustes":
@@ -145,6 +168,8 @@ class Pantallas:
             await self._decir(mensaje, AYUDA_TEXTO, menu=menu_de(persona))
 
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
+            return
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
             if espacio.borrador is not None:
@@ -169,6 +194,11 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "ctl":
+            if self._control:
+                await self._control.toque(persona, mensaje, resto)
+        elif accion == "esp" and self._espacios:
+            await self._espacios.toque(persona, mensaje, resto)
         elif accion in BOTONES_ADMIN:
             await self._toque_de_admin(persona, mensaje, accion, resto)
 
@@ -177,8 +207,8 @@ class Pantallas:
     ) -> None:
         if accion == "per":
             await self._personas(persona, mensaje)
-        elif accion == "inv":
-            await self._invitar(persona, mensaje)
+        elif accion == "inv" and self._espacios:
+            await self._espacios.toque(persona, mensaje, "inv")
         elif accion == "quitar":
             botones = (Boton("Sí, quitar", f"quitar_si:{resto}"), Boton("No", "per"))
             await self._decir(mensaje, "¿Seguro que quieres quitar a esta persona?", (botones,))
@@ -261,13 +291,21 @@ class Pantallas:
         archivos = len(await self._catalogo.listar(persona))
         pendientes = await self._catalogo.pendientes(persona)
         lineas = ["📊 Estado", f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
+        actual = await self._espacios.actual(persona) if self._espacios else None
+        if actual is not None:
+            lineas.append(f"💾 {gb(actual.ocupado_bytes)} de {gb(actual.tamano_bytes)}")
+            copias = (await self._directorio.espacio(persona)).copias or self._copias
+            if copias == 2:
+                lineas.append(
+                    f"Con doble copia caben unos {gb(actual.tamano_bytes // 2)} de archivos."
+                )
         if persona.rol == ADMINISTRADOR:
             usado = await self._repositorio.usado()
             lineas.append("")
             for cuenta in self._cuentas:
                 nombre = cuenta.nombre.removeprefix("rag-").capitalize()
                 ocupado = usado.get(cuenta.nombre, 0)
-                lineas.append(f"☁️ {nombre}: {_gb(ocupado)} de {_gb(cuenta.capacidad)}")
+                lineas.append(f"☁️ {nombre}: {gb(ocupado)} de {gb(cuenta.capacidad)}")
         await self._decir(mensaje, "\n".join(lineas))
 
     async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
@@ -283,17 +321,6 @@ class Pantallas:
             filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))
         filas.append((Boton("➕ Invitar", "inv"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
-
-    async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
-        codigo = secrets.token_urlsafe(9)
-        vence = self._reloj.ahora() + VIGENCIA_INVITACION
-        await self._directorio.invitar(persona, huella_de_codigo(codigo), vence)
-        enlace = await self._canal.enlace_de_invitacion(codigo)
-        await self._decir(
-            mensaje,
-            "Reenvía este enlace a quien invitas. Sirve una vez y vence en 24 horas.\n"
-            "Podrá ver y descargar todos los archivos de este espacio.\n\n" + enlace,
-        )
 
     async def _quitar(self, persona: Persona, mensaje: Mensaje, remitente: str) -> None:
         if await self._directorio.revocar(persona, mensaje.canal, remitente):
@@ -320,7 +347,14 @@ class Pantallas:
         await self._directorio.marcar_sensible(persona, sensible)
         await self._decir(mensaje, f"Espacio marcado como {'' if sensible else 'no '}sensible.")
 
+    async def _permite_doble(self, persona: Persona) -> bool:
+        return await self._espacios.permite_doble(persona) if self._espacios else True
+
     async def _elegir_copias(self, persona: Persona, mensaje: Mensaje, eleccion: str) -> None:
+        permitida = await self._permite_doble(persona)
+        if eleccion == "2" and not permitida:
+            await self._decir(mensaje, "La administración no te permite guardar con doble copia.")
+            return
         if eleccion in ("1", "2"):
             await self._directorio.elegir_copias(persona, int(eleccion))
         elif eleccion:
@@ -331,9 +365,11 @@ class Pantallas:
         simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")
         texto = (
             "💾 Cómo guardar los archivos\n\n"
-            f"{simple_marca} Simple: una copia. Más espacio (unos {_gb(total)}).\n"
-            f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {_gb(doble)}).\n\n"
+            f"{simple_marca} Simple: una copia. Más espacio (unos {gb(total)}).\n"
+            f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {gb(doble)}).\n\n"
             "El cambio vale para lo que envíes desde ahora."
         )
         botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))
-        await self._decir(mensaje, texto, (botones, (Boton("⬅️ Ajustes", "aj"),)))
+        await self._decir(
+            mensaje, texto, (botones[:2] if permitida else botones[:1], (Boton("⬅️ Ajustes", "aj"),))
+        )

@@ -1,0 +1,25 @@
+"""RQF-65: cuánto se puede crear y repartir dentro de la asignación."""
+
+from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
+
+GB = 10**9
+
+
+def test_rqf65_crear_dentro_de_la_asignacion_y_del_maximo() -> None:
+    assert motivo_de_creacion(5 * GB, 2, [], 5 * GB) is None
+    assert motivo_de_creacion(5 * GB, 2, [3 * GB], 2 * GB) is None
+    assert motivo_de_creacion(5 * GB, 2, [3 * GB, 2 * GB], 1) == "espacios"
+    assert motivo_de_creacion(5 * GB, 3, [3 * GB], 3 * GB) == "asignacion"
+    assert motivo_de_creacion(5 * GB, 2, [], 0) == "asignacion"  # un espacio sin tamaño no sirve
+
+
+def test_rqf65_redimensionar_no_baja_de_lo_ocupado_ni_pasa_la_asignacion() -> None:
+    assert motivo_de_tamano(5 * GB, otros=2 * GB, ocupado=GB, nuevo=3 * GB) is None
+    assert motivo_de_tamano(5 * GB, otros=2 * GB, ocupado=GB, nuevo=GB) is None
+    assert motivo_de_tamano(5 * GB, otros=2 * GB, ocupado=GB, nuevo=GB - 1) == "ocupado"
+    assert motivo_de_tamano(5 * GB, otros=2 * GB, ocupado=GB, nuevo=3 * GB + 1) == "asignacion"
+
+
+def test_rqf65_una_asignacion_bajada_por_debajo_de_lo_repartido_no_deja_agrandar() -> None:
+    assert motivo_de_tamano(4 * GB, otros=2 * GB, ocupado=0, nuevo=3 * GB) == "asignacion"
+    assert motivo_de_creacion(4 * GB, 5, [3 * GB, 2 * GB], 1) == "asignacion"

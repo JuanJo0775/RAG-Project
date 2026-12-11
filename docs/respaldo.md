@@ -68,3 +68,10 @@ Borra la carpeta del proyecto. Si ya no se quiere la base recuperada:
 - Los archivos recuperados quedan **sin cifrar**: bórralos cuando no los necesites.
 - Lo que se borre después del respaldo sigue en el disco.
 - Prueba la recuperación al menos una vez: un respaldo sin probar no es seguro.
+
+## El segundo factor de Control
+
+La base guarda el secreto de la app autenticadora **sellado con la clave maestra** y las huellas
+(con la clave maestra como pimienta) de los códigos de respaldo. Un respaldo de la base incluye esas
+tablas (`segundo_factor`, `sesion`). Restaurar con la **misma clave maestra** deja Control igual; con
+otra clave no se puede abrir y hay que correr `totp-admin --reiniciar`.

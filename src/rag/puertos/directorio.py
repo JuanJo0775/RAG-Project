@@ -25,14 +25,6 @@ class Directorio(Protocol):
 
     async def elegir_copias(self, persona: Persona, copias: int) -> None: ...
 
-    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None: ...
-
-    async def canjear(
-        self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
-    ) -> Persona | None:
-        """Gasta la invitación y suma el miembro; None si no sirve."""
-        ...
-
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool: ...
 
     async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> bool:

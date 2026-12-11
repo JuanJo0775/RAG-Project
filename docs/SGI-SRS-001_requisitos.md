@@ -90,7 +90,39 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001 y SGI-ADR.
 | RQF-47 | Exportar datos estructurados en JSON Lines | P2 | I | SD-02 |
 | RQF-48 | Reconstruir índices desde fragmentos | P1 | R | RF-04 |
 | RQF-49 | Marcar espacios o elementos como sensibles | P1 | S | DS-10 |
-| RQF-50 | Varios espacios y miembros con los seis permisos | P3 | S | DS-02 |
+| RQF-50 | Varios espacios y miembros con los seis permisos | P1 (antes P3; ver 2.7) | S | DS-02, ADR-023 |
+
+### 2.7 Espacios y políticas (SGI-AMP-001, 11-dic-2026)
+
+| Id | Requisito | Prio. | Verif. | Origen |
+| --- | --- | --- | --- | --- |
+| RQF-51 | Crear un privado solo cuando el administrador del sistema aprueba la solicitud; uno como máximo por usuario | P1 | E, S | ADR-023 |
+| RQF-52 | Crear compartidos; el administrador del sistema y el del espacio invitan y quitan miembros dentro del máximo | P1 | E, S | ADR-023 |
+| RQF-53 | Espacio activo por conversación, cambio con /espacio, indicado en cada aviso | P1 | E | ADR-023 |
+| RQF-54 | Rechazar en E1 tipo no permitido, tamaño excesivo o falta de cuota, con aviso y sin afectar el resto del mensaje | P1 | I, E | ADR-023 |
+| RQF-55 | Verificar en E2 el tipo real por contenido | P1 | I, S | ADR-023 |
+| RQF-56 | Reservar cuota de forma atómica y liberarla si la conservación falla | P1 | I | ADR-023 |
+| RQF-57 | Avisar al 80 % y 95 % de la cuota | P1 | I | ADR-023 |
+| RQF-58 | Mostrar uso por espacio, suma de cuotas y capacidad del grupo; advertir sobreasignación | P1 | E | ADR-023 |
+| RQF-59 | Parte del tope de IA por espacio con la degradación del tope global | P2 | I | ADR-023 |
+| RQF-60 | Registrar cada cambio de política o de miembros como evento | P1 | I | ADR-023 |
+| RQF-61 | Cambiar entre 1 y 2 copias por espacio, cuota en espacio físico, advertir y registrar el riesgo, reponer o retirar segundas copias por la cola | P1 | I, R | ADR-022, ADR-023 |
+
+
+### 2.8 Espacios de trabajo y autenticación (SGI-AMP-002, 11-dic-2026)
+
+RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
+
+| Id | Requisito | Prio. | Verif. | Origen |
+| --- | --- | --- | --- | --- |
+| RQF-62 | Registrar usuarios por invitación de la administración y, si está activa, por solicitud aprobada | P1 | E, S | ADR-024 |
+| RQF-63 | Estados de usuario pendiente, activo, suspendido y revocado | P1 | I, S | ADR-024 |
+| RQF-64 | Asignación de nube y límites por usuario fijados por la administración | P1 | E | ADR-024 |
+| RQF-65 | Crear, redimensionar y borrar espacios dentro de la asignación y del máximo | P1 | I, E | ADR-024 |
+| RQF-66 | Invitar usuarios activos a un compartido dentro del máximo y quitarlos con corte inmediato | P1 | I, S | ADR-024 |
+| RQF-67 | Control con código TOTP, sesión de 15 min, borrado del mensaje, bloqueo tras 5 fallos y códigos de respaldo | P1 | S | ADR-025 |
+| RQF-68 | PIN o TOTP opcionales para usuarios, con bloqueo tras 5 fallos | P2 | S | ADR-025 |
+| RQF-69 | Asignado frente a nube real por usuario y en total | P1 | E | ADR-024 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 
@@ -140,6 +172,12 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001 y SGI-ADR.
 | RNF-42 | Costo | Alojamiento, almacenamiento y vigilancia | USD 0 | R | C09 |
 | RNF-43 | Costo | Gasto de IA sobre el tope; alertas 50/80/100 % | 0; sí | I | DO-07 |
 | RNF-44 | Costo | Al tope, seguir recibiendo y conservando | Sí | I | DO-07 |
+| RNF-45 | Seguridad | Contenido de un privado visible para otro usuario, incluido el administrador | 0 | S | ADR-023 |
+| RNF-46 | Fiabilidad | Archivos conservados por encima de la cuota | 0 | I | ADR-023 |
+| RNF-47 | Seguridad | Invitados a un compartido con acceso a otro espacio | 0 | S | ADR-023 |
+| RNF-48 | Seguridad | Miembros quitados que conservan algún acceso | 0 | S | ADR-024 |
+| RNF-49 | Seguridad | Secretos de segundo paso en claro o en el chat sin borrar | 0 | S | ADR-025 |
+| RNF-50 | Seguridad | Entradas a Control sin código válido | 0 | S | ADR-025 |
 
 ## 4. Restricciones y trazabilidad
 
@@ -147,8 +185,8 @@ Las tecnologías de ADR-004 a ADR-013 son restricciones; cambiarlas exige un ADR
 
 | Grupo | Cantidad | P1 | P2 | P3 |
 | --- | --- | --- | --- | --- |
-| Funcionales | 50 | 40 | 9 | 1 |
-| No funcionales | 44 | 44 | 0 | 0 |
+| Funcionales | 69 (3 reemplazados) | 58 | 11 | 0 |
+| No funcionales | 50 | 50 | 0 | 0 |
 
 Trazabilidad: SGI-BASE-001 y C01–C11 (origen) → SGI-SDD-001 (diseño) → SGI-ADR (restricciones) → plan de pruebas (cada caso nombra sus requisitos). Un requisito P1 sin prueba bloquea la aceptación del piloto.
 

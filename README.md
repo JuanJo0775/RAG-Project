@@ -60,7 +60,7 @@ docs/
 | [Visión y requisitos](docs/SGI-BASE-001_vision-requisitos.md) y [capítulos](docs/capitulos/) | Qué se construye y por qué |
 | [Diseño detallado](docs/SGI-SDD-001_diseno-detallado.md) | Cómo |
 | [Requisitos](docs/SGI-SRS-001_requisitos.md) | Funcionales y no funcionales |
-| [Decisiones de arquitectura](docs/SGI-ADR_registro-decisiones.md) | ADR-001 en adelante |
+| [Decisiones de arquitectura](docs/adr/README.md) | ADR-001 en adelante, un archivo por decisión |
 | [Plan de implementación](docs/SGI-PLAN-001_plan-implementacion.md) | Iteraciones I0 a I7 |
 | [Respaldo en disco](docs/respaldo.md) | Opcional: cómo prepararlo, respaldar y recuperar |
 

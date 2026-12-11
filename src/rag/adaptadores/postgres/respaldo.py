@@ -9,18 +9,22 @@ from psycopg import sql
 
 # En el orden en que se pueden volver a cargar.
 TABLAS = (
-    "espacio",
     "usuario",
+    "espacio",
     "membresia",
     "evento",
     "archivo",
     "copia",
     "uso_de_cuenta",
     "recepcion",
+    "tanda",
     "tarea",
     "invitacion",
     "intento",
     "credencial",
+    "invitacion_persona",
+    "sesion",
+    "segundo_factor",
 )
 
 

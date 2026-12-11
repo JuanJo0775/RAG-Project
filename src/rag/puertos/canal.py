@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Protocol
 
-from rag.dominio.mensaje import Adjunto
+from rag.dominio.mensaje import Adjunto, Filas, Menu
 
 
 class ErrorDeCanal(Exception):
@@ -11,6 +11,28 @@ class ErrorDeCanal(Exception):
 
 
 class Canal(Protocol):
-    async def enviar(self, conversacion: str, texto: str) -> None: ...
+    async def enviar(
+        self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
+    ) -> str:
+        """Devuelve el identificador del mensaje, para poder editarlo."""
+        ...
+
+    async def editar(
+        self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
+    ) -> None: ...
+
+    async def enviar_archivo(
+        self, conversacion: str, ruta: Path, nombre: str, pie: str
+    ) -> None: ...
+
+    async def borrar(self, conversacion: str, mensaje_id: str) -> None:
+        """Quita un mensaje del chat (p. ej. el que trae un código); falla con ErrorDeCanal."""
+        ...
+
+    async def atender_toque(self, toque: str) -> None:
+        """Avisa al canal que el toque llegó, para que deje de esperar."""
+        ...
+
+    async def enlace_de_invitacion(self, codigo: str) -> str: ...
 
     async def descargar(self, adjunto: Adjunto, destino: Path) -> None: ...

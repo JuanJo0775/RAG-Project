@@ -13,7 +13,15 @@ class Persona:
     usuario_id: UUID
     espacio_id: UUID
     rol: str
-    proposito: str | None  # el de su espacio (AC-01)
+    sistema: bool = False  # administración del sistema: el id de la configuración
+
+
+@dataclass(frozen=True)
+class Espacio:
+    proposito: str | None  # AC-01
+    borrador: str | None  # None: no se está pidiendo; "": se espera; texto: por confirmar
+    sensible: bool
+    copias: int | None  # None: las de la instalación
 
 
 @dataclass(frozen=True)
@@ -22,3 +30,27 @@ class Miembro:
     nombre: str
     rol: str
     ultima_actividad: datetime | None
+
+
+@dataclass(frozen=True)
+class Resumen:
+    """Un espacio de la persona, como lo ve ella."""
+
+    espacio_id: UUID
+    nombre: str
+    tipo: str  # privado o compartido
+    rol: str
+    tamano_bytes: int
+    ocupado_bytes: int  # guardado más reservado
+    miembros: int
+
+
+@dataclass(frozen=True)
+class Cupo:
+    """Lo que le queda por repartir a un usuario."""
+
+    asignacion: int
+    repartido: int
+    espacios: int
+    maximo: int
+    doble: bool = True  # si la administración le permite guardar con dos copias

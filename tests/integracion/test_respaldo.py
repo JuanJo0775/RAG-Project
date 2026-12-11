@@ -49,7 +49,7 @@ async def sembrar(base: str, origen: Path, cuentas: Sequence[CuentaDeAlmacen]) -
     await bandeja.registrar(persona, mensaje, (adjunto,))
     tarea = await bandeja.tomar(datetime.now(UTC).replace(year=2100))
     assert tarea is not None
-    almacen = Almacen(cuentas, CifradorAesGcm(CLAVE), RepositorioPostgres(base))
+    almacen = Almacen(cuentas, CifradorAesGcm(CLAVE), RepositorioPostgres(base), copias=2)
     origen.write_bytes(CONTENIDO)
     archivo = await almacen.conservar(persona.espacio_id, origen, tarea.actor)
     await bandeja.terminar(tarea, archivo.id)

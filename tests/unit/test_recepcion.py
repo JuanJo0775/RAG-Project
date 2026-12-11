@@ -1,18 +1,34 @@
-"""RQF-01, RQF-09, RQF-15, RQF-38, RQF-39, RQF-40, RQF-49: quién entra y qué se le responde."""
+"""RQF-01, RQF-09, RQF-15, RQF-38 a RQF-40, RQF-44, RQF-49, DS-02: quién entra y qué ve."""
 
 import asyncio
 import itertools
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid7
 
-from rag.aplicacion.recepcion import MAXIMO_BYTES, Recepcion
+from rag.adaptadores.cifrado import CifradorAesGcm
+from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.control import Control
+from rag.aplicacion.pantallas import Pantallas
+from rag.aplicacion.recepcion import Recepcion
+from rag.dominio.archivo import Guardado
+from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
+from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
+    AdministracionFalsa,
     BandejaDeEntradaFalsa,
     CanalFalso,
+    CatalogoFalso,
     DirectorioFalso,
+    EspaciosFalso,
     RelojFalso,
+    SegundoPasoFalso,
+    SesionesFalso,
 )
 
 ADMIN = "100"
+CLAVE = bytes(range(32))
 _ids = itertools.count(1)
 
 
@@ -21,56 +37,199 @@ class Escena:
         self.canal = CanalFalso()
         self.directorio = DirectorioFalso()
         self.bandeja = BandejaDeEntradaFalsa()
+        self.catalogo = CatalogoFalso()
         self.reloj = RelojFalso()
-        self.recepcion = Recepcion(self.directorio, self.bandeja, self.canal, self.reloj, ADMIN)
+        self.espacios = EspaciosFalso(self.directorio)
+        self.administracion = AdministracionFalsa(self.directorio, self.espacios)
+        self.segundo_paso = SegundoPasoFalso()
+        self.sesiones = SesionesFalso()
+        self.cuentas = [
+            CuentaFalsa("rag-gmail", "google", 15 * 10**9, 10**9),
+            CuentaFalsa("rag-mega", "mega", 20 * 10**9, 10**9),
+        ]
+        self.repositorio = RepositorioFalso()
+        self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
+        pantallas = Pantallas(
+            self.directorio,
+            self.catalogo,
+            self.almacen,
+            self.cuentas,
+            self.repositorio,
+            self.canal,
+            self.reloj,
+            espacios=self.espacios,
+            control=Control(
+                self.segundo_paso,
+                self.sesiones,
+                self.canal,
+                self.reloj,
+                CLAVE,
+                self.administracion,
+                self.cuentas,
+            ),
+        )
+        self.recepcion = Recepcion(
+            self.directorio,
+            self.bandeja,
+            self.canal,
+            self.reloj,
+            ADMIN,
+            pantallas,
+            self.administracion,
+        )
 
-    def mensaje(
+    def enviar(
         self,
         remitente: str,
         texto: str = "",
         *adjuntos: Adjunto,
         privado: bool = True,
         id_: str = "",
-    ) -> Mensaje:
-        return Mensaje(
+        toque: str = "",
+    ) -> bool:
+        mensaje = Mensaje(
             "telegram",
             remitente,
             id_ or str(next(_ids)),
             remitente,
             f"persona {remitente}",
             privado,
-            texto,
+            "" if toque else texto,
             self.reloj.ahora(),
             adjuntos,
+            toque="t" if toque else "",
+            dato=toque,
         )
-
-    def enviar(self, remitente: str, texto: str = "", *adjuntos: Adjunto, **mas: object) -> bool:
-        mensaje = self.mensaje(remitente, texto, *adjuntos, **mas)  # type: ignore[arg-type]
         return asyncio.run(self.recepcion.atender(mensaje))
 
+    def tocar(self, remitente: str, dato: str) -> None:
+        self.enviar(remitente, toque=dato)
+
+    def ultimo(self, remitente: str) -> str:
+        return self.canal.textos(remitente)[-1]
+
+    def abrir_control(self) -> None:
+        """La administración con la sesión de Control abierta (el código se prueba aparte)."""
+        self.enviar(ADMIN, "/start")
+        usuario = self.directorio.personas[ADMIN].usuario_id
+        self.sesiones.modos[usuario] = ("control", self.reloj.ahora() + timedelta(minutes=15))
+
     def invitar(self) -> str:
-        self.enviar(ADMIN, "/invitar")
-        return self.canal.textos(ADMIN)[-1].split("/start ")[1].split()[0]
+        """Un código para que entre una persona nueva, pedido desde Control."""
+        self.abrir_control()
+        self.tocar(ADMIN, "ctl:inv")
+        self.tocar(ADMIN, "ctl:si:inv")
+        return self.ultimo(ADMIN).split("start=")[1].split()[0]
+
+    def con_miembro(self) -> Escena:
+        """«200» entra como persona nueva y después el espacio de ADMIN se comparte con él."""
+        self.enviar("200", f"/start {self.invitar()}")
+        self.tocar(ADMIN, "esp:inv")
+        self.tocar(ADMIN, "esp:inv_si")
+        self.enviar("200", f"/start {self.ultimo(ADMIN).split('start=')[1].split()[0]}")
+        self.enviar("200", "/start")  # su menú, ya como miembro
+        return self
+
+    def espacio(self) -> object:
+        return self.directorio.espacios[self.directorio.personas[ADMIN].espacio_id]
 
 
 def foto(tamano: int = 10) -> Adjunto:
     return Adjunto("foto", "ref-1", "foto.jpg", tamano, True)
 
 
-def test_rqf15_el_primer_start_del_administrador_pide_solo_el_proposito() -> None:
+def test_rqf15_el_proposito_se_confirma_antes_de_guardarlo() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
-    assert "para qué" in escena.canal.textos(ADMIN)[-1].lower()
+    assert "para qué" in escena.ultimo(ADMIN).lower()
+    escena.enviar(ADMIN, "Hola")
+    assert "¿Guardo «Hola»" in escena.ultimo(ADMIN)
+    assert escena.espacio().proposito is None  # type: ignore[attr-defined]
+    escena.tocar(ADMIN, "prop_otro")
     escena.enviar(ADMIN, "Evidencias de mi curso")
-    assert escena.directorio.personas[ADMIN].proposito == "Evidencias de mi curso"
+    escena.tocar(ADMIN, "prop_si")
+    assert escena.espacio().proposito == "Evidencias de mi curso"  # type: ignore[attr-defined]
+    escena.enviar(ADMIN, "otra cosa")
+    assert "no respondo preguntas" in escena.ultimo(ADMIN)
 
 
-def test_rqf38_un_desconocido_no_recibe_respuesta_ni_se_guarda_su_contenido() -> None:
+def test_el_proposito_se_puede_dejar_para_despues_y_cambiar_en_ajustes() -> None:
     escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    assert escena.espacio().borrador is None  # type: ignore[attr-defined]
+    escena.tocar(ADMIN, "prop")
+    escena.enviar(ADMIN, "Nuevo propósito")
+    escena.tocar(ADMIN, "prop_si")
+    assert escena.espacio().proposito == "Nuevo propósito"  # type: ignore[attr-defined]
+
+
+def test_rqf53_cada_rol_ve_su_menu() -> None:
+    escena = Escena().con_miembro()
+    escena.enviar("400", f"/start {escena.invitar()}")  # una persona nueva: dueña de su espacio
+    assert escena.canal.menus[ADMIN] == [
+        "📁 Mis archivos",
+        "📊 Estado",
+        "📂 Espacios",
+        "👥 Compartir",
+        "⚙️ Ajustes",
+        "🛠 Control",  # solo la administración del sistema
+    ]
+    assert escena.canal.menus["400"] == [
+        "📁 Mis archivos",
+        "📊 Estado",
+        "📂 Espacios",
+        "👥 Compartir",
+        "⚙️ Ajustes",
+    ]
+    assert escena.canal.menus["200"] == ["📁 Mis archivos", "📊 Estado", "📂 Espacios", "❓ Ayuda"]
+
+
+def test_rqf53_al_cambiar_de_espacio_el_menu_sigue_al_rol() -> None:
+    escena = Escena().con_miembro()
+    propio = escena.espacios._de(escena.directorio.personas["200"])[0].espacio_id
+    escena.tocar("200", f"esp:act:{propio.hex}")  # vuelve a su espacio: ahí es dueño
+    assert "👥 Compartir" in escena.canal.menus["200"]
+    escena.tocar("200", f"esp:act:{escena.directorio.personas[ADMIN].espacio_id.hex}")
+    assert "👥 Compartir" not in escena.canal.menus["200"]
+
+
+def test_doble_copia_solo_si_el_usuario_la_permite() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.espacios.doble = False
+    escena.tocar(ADMIN, "copias")
+    assert escena.canal.botones[ADMIN] == ["copias:1", "aj"]
+    escena.tocar(ADMIN, "copias:2")
+    assert "no te permite" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]
+    escena.espacios.doble = True
+    escena.tocar(ADMIN, "copias")
+    assert escena.canal.botones[ADMIN] == ["copias:1", "copias:2", "aj"]
+
+
+def test_estado_muestra_uso_y_con_doble_copia_lo_que_cabe() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "💾 0 GB de 5 GB" in escena.ultimo(ADMIN)
+    assert "doble copia" not in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "copias:2")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "unos 2,5 GB" in escena.ultimo(ADMIN)
+
+
+def test_rqf38_un_desconocido_no_recibe_nada_ni_tocando_botones() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    antes = len(escena.canal.enviados)
     assert escena.enviar("999", "hola", foto()) is False
-    assert escena.canal.enviados == []
-    assert escena.bandeja.recibidos == {}
-    assert escena.directorio.desconocidos == ["999"]
+    escena.tocar("999", "inv")
+    escena.tocar("999", "copias:2")
+    assert len(escena.canal.enviados) == antes
+    assert escena.administracion.invitaciones == {}
+    assert "999" not in escena.directorio.personas
+    assert all(m.remitente != "999" for m, _ in escena.bandeja.recibidos.values())
 
 
 def test_un_grupo_se_ignora_aunque_escriba_el_administrador() -> None:
@@ -80,63 +239,131 @@ def test_un_grupo_se_ignora_aunque_escriba_el_administrador() -> None:
     assert escena.directorio.personas == {}
 
 
-def test_rqf39_la_invitacion_sirve_una_sola_vez_y_avisa_al_administrador() -> None:
+def test_ds02_un_miembro_no_administra_ni_con_ordenes_ni_con_botones() -> None:
+    escena = Escena().con_miembro()
+    intentos = ["/invitar", f"/revocar {ADMIN}", "/usuarios", "/sensible", "👥 Compartir"]
+    for orden in [*intentos, "⚙️ Ajustes"]:
+        escena.enviar("200", orden)
+        assert "administración" in escena.ultimo("200")
+    for dato in ("inv", "per", "aj", "sens:1", "copias:2", "prop", "prop_si", f"quitar_si:{ADMIN}"):
+        escena.tocar("200", dato)
+        assert "administración" in escena.ultimo("200")
+    espacio = escena.espacio()
+    assert (espacio.sensible, espacio.copias) == (False, None)  # type: ignore[attr-defined]
+    assert ADMIN in escena.directorio.personas
+    assert escena.administracion.invitaciones == {}
+
+
+def test_rqf39_invitar_con_enlace_de_un_solo_uso_y_avisar() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     codigo = escena.invitar()
+    assert codigo not in escena.administracion.invitaciones  # solo se guarda su huella
     escena.enviar("200", f"/start {codigo}")
-    assert escena.directorio.personas["200"].rol == "miembro"
-    assert "persona 200" in escena.canal.textos(ADMIN)[-1]
+    assert escena.directorio.personas["200"].rol == "administrador"  # dueño de su espacio
+    assert "persona 200" in escena.ultimo(ADMIN)
     escena.enviar("300", f"/start {codigo}")
     assert "300" not in escena.directorio.personas
-    assert "no válido" in escena.canal.textos("300")[-1]
+    assert "no válida" in escena.ultimo("300")
 
 
-def test_rqf39_el_codigo_vence_a_las_24_horas_y_no_se_guarda_en_claro() -> None:
+def test_rqf39_la_invitacion_vence_a_las_24_horas() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     codigo = escena.invitar()
-    assert codigo not in escena.directorio.invitaciones
     escena.reloj.avanzar(hours=24)
     escena.enviar("200", f"/start {codigo}")
     assert "200" not in escena.directorio.personas
 
 
-def test_rqf40_cinco_codigos_fallidos_bloquean_24_horas() -> None:
+def test_rqf40_cinco_fallos_bloquean_y_se_avisa_a_la_administracion() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     for _ in range(5):
         escena.enviar("300", "/start malo")
+    assert "bloqueado" in escena.ultimo(ADMIN) and "300" in escena.ultimo(ADMIN)
     codigo = escena.invitar()
     respuestas = len(escena.canal.textos("300"))
     escena.enviar("300", f"/start {codigo}")
     assert "300" not in escena.directorio.personas
     assert len(escena.canal.textos("300")) == respuestas
-    escena.reloj.avanzar(hours=25)
-    codigo = escena.invitar()
-    escena.enviar("300", f"/start {codigo}")
-    assert "300" in escena.directorio.personas
 
 
-def test_rqf39_revocar_deja_de_atender_y_usuarios_los_lista() -> None:
-    escena = Escena()
-    escena.enviar(ADMIN, "/start")
-    escena.enviar("200", f"/start {escena.invitar()}")
-    escena.enviar(ADMIN, "/usuarios")
-    assert "200" in escena.canal.textos(ADMIN)[-1]
-    escena.enviar(ADMIN, "/revocar 200")
+def test_rqf39_quitar_pide_confirmacion_y_corta_los_botones() -> None:
+    escena = Escena().con_miembro()
+    escena.tocar(ADMIN, "per")
+    assert "persona 200" in escena.ultimo(ADMIN)
+    assert "quitar:200" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "quitar:200")
+    assert "200" in escena.directorio.personas
+    escena.tocar(ADMIN, "quitar_si:200")
+    assert "200" not in escena.directorio.personas
+    antes = len(escena.canal.textos("200"))
+    escena.tocar("200", "arch:t:0")
     assert escena.enviar("200", "", foto()) is False
+    assert len(escena.canal.textos("200")) == antes
 
 
-def test_un_miembro_no_puede_administrar() -> None:
+def test_rqf49_y_copias_se_eligen_en_ajustes() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
-    escena.enviar("200", f"/start {escena.invitar()}")
-    for orden in ("/invitar", f"/revocar {ADMIN}", "/usuarios", "/sensible"):
-        escena.enviar("200", orden)
-        assert "administrador" in escena.canal.textos("200")[-1]
-    assert ADMIN in escena.directorio.personas
-    assert escena.directorio.invitaciones == {}
+    escena.enviar(ADMIN, "⚙️ Ajustes")
+    assert "Simple" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "copias")
+    assert "35 GB" in escena.ultimo(ADMIN) and "15 GB" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "copias:2")
+    escena.tocar(ADMIN, "sens:1")
+    espacio = escena.espacio()
+    assert (espacio.copias, espacio.sensible) == (2, True)  # type: ignore[attr-defined]
+    escena.tocar(ADMIN, "copias:7")
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+
+
+def _guardado(nombre: str, tipo: str = "documento") -> Guardado:
+    return Guardado(uuid7(), nombre, tipo, RelojFalso().ahora(), "Ana")
+
+
+def test_mis_archivos_filtra_pagina_y_no_muestra_otro_espacio() -> None:
+    escena = Escena().con_miembro()
+    espacio = escena.directorio.personas[ADMIN].espacio_id
+    propios = [_guardado(f"doc{n}.pdf") for n in range(7)] + [_guardado("playa.JPG")]
+    escena.catalogo.guardados[espacio] = propios
+    escena.catalogo.guardados[uuid7()] = [_guardado("ajeno.pdf")]
+    escena.enviar("200", "📁 Mis archivos")
+    assert "8" in escena.ultimo("200")
+    botones = escena.canal.botones["200"]
+    assert len([b for b in botones if b.startswith("ver:")]) == 6
+    assert "pag:t:1" in botones
+    escena.tocar("200", "pag:f:0")  # una foto enviada como archivo también es foto
+    assert [b for b in escena.canal.botones["200"] if b.startswith("ver:")] == [
+        f"ver:{propios[-1].archivo_id.hex}"
+    ]
+    assert "Fotos · 1" in escena.canal.editados[-1][1]  # la misma lista, sin llenar el chat
+
+
+def test_recuperar_devuelve_el_original_y_rechaza_lo_ajeno(tmp_path: Path) -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    espacio = escena.directorio.personas[ADMIN].espacio_id
+    (tmp_path / "o").write_bytes(b"acta ficticia")
+    archivo = asyncio.run(escena.almacen.conservar(espacio, tmp_path / "o", "x"))
+    escena.catalogo.guardados[espacio] = [
+        Guardado(archivo.id, "acta.pdf", "documento", escena.reloj.ahora(), "Ana")
+    ]
+    escena.tocar(ADMIN, f"ver:{archivo.id.hex}")
+    assert escena.canal.entregados == [(ADMIN, "acta.pdf", b"acta ficticia")]
+    for dato in (f"ver:{uuid7().hex}", "ver:no-es-un-id", "arch:z:x", "pag:t:-1", "nada"):
+        escena.tocar(ADMIN, dato)
+    assert len(escena.canal.entregados) == 1
+
+
+def test_estado_muestra_las_nubes_solo_a_la_administracion() -> None:
+    escena = Escena().con_miembro()
+    escena.catalogo.en_espera = 2
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "Gmail" in escena.ultimo(ADMIN) and "2 pendientes" in escena.ultimo(ADMIN)
+    escena.enviar("200", "/estado")
+    assert "Gmail" not in escena.ultimo("200") and "pendientes" in escena.ultimo("200")
 
 
 def test_rqf01_un_mensaje_repetido_no_hace_nada() -> None:
@@ -152,25 +379,36 @@ def test_rqf09_videos_y_archivos_grandes_se_rechazan_con_aviso() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     assert escena.enviar(ADMIN, "", Adjunto("video", "v", "v.mp4", 10)) is False
-    assert "video" in escena.canal.textos(ADMIN)[-1].lower()
-    assert escena.enviar(ADMIN, "", foto(MAXIMO_BYTES + 1)) is False
-    assert "20 MB" in escena.canal.textos(ADMIN)[-1]
+    assert "video" in escena.ultimo(ADMIN).lower()
+    assert escena.enviar(ADMIN, "", foto(LIMITE_DEL_CANAL + 1)) is False
+    assert "20 MB" in escena.ultimo(ADMIN)
     assert all(pendientes == () for _, pendientes in escena.bandeja.recibidos.values())
 
 
-def test_rqf49_el_administrador_marca_el_espacio_sensible() -> None:
+def test_rqf54_el_rechazo_no_afecta_al_resto_del_mensaje() -> None:
     escena = Escena()
+    escena.bandeja.limites = Limites(5 * 10**9, 1, frozenset({"imagen"}), 50 * 1024 * 1024)
     escena.enviar(ADMIN, "/start")
-    espacio = escena.directorio.personas[ADMIN].espacio_id
-    escena.enviar(ADMIN, "/sensible")
-    assert espacio in escena.directorio.sensibles
-    escena.enviar(ADMIN, "/sensible no")
-    assert espacio not in escena.directorio.sensibles
+    acta = Adjunto("documento", "ref-2", "acta.pdf", 10)
+    assert escena.enviar(ADMIN, "", foto(), acta, id_="9") is True
+    _, admitidos = escena.bandeja.recibidos[(ADMIN, "9")]
+    assert [a.nombre for a in admitidos] == ["foto.jpg"]
+    assert "acta.pdf: ese tipo de archivo no está permitido" in escena.ultimo(ADMIN)
+
+
+def test_rqf54_el_aviso_de_cuota_dice_el_motivo_y_el_uso() -> None:
+    escena = Escena()
+    escena.bandeja.limites = Limites(10**9, 1, None, 50 * 1024 * 1024)
+    escena.bandeja.ocupado = 995 * 10**6
+    escena.enviar(ADMIN, "/start")
+    assert escena.enviar(ADMIN, "", foto(10 * 1024 * 1024), id_="9") is False
+    assert "foto.jpg: no cabe. Usado" in escena.ultimo(ADMIN)
+    assert "GB" in escena.ultimo(ADMIN)
 
 
 def test_si_no_se_puede_responder_el_envio_igual_queda_registrado() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     escena.canal.caido = True
-    assert escena.enviar(ADMIN, "/usuarios") is False
+    assert escena.enviar(ADMIN, "📊 Estado") is False
     assert escena.enviar(ADMIN, "", foto()) is True

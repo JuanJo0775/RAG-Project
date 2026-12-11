@@ -1,0 +1,231 @@
+"""Las pantallas de Control: usuarios, límites, invitar personas y nubes (AMP-002 §4)."""
+
+import secrets
+from collections.abc import Callable, Sequence
+from datetime import timedelta
+from typing import Any, cast
+from uuid import UUID
+
+from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
+from rag.dominio.espacios import huella_de_codigo
+from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.persona import Persona
+from rag.puertos.administracion import Administracion, ResumenUsuario
+from rag.puertos.canal import Canal
+from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.reloj import Reloj
+
+GB = 10**9
+MB = 1024 * 1024
+VIGENCIA_INVITACION = timedelta(hours=24)
+# letra del botón: (columna, título, valores que se ofrecen, cómo se muestra)
+LIMITES: dict[str, tuple[str, str, tuple[int, ...], Callable[[int], str]]] = {
+    "a": ("asignacion_bytes", "☁️ Nube", (1 * GB, 2 * GB, 5 * GB, 10 * GB, 20 * GB), gb),
+    "e": ("max_espacios", "🗂 Espacios como máximo", (1, 2, 3, 5), str),
+    "p": ("max_personas", "👥 Personas por espacio", (2, 3, 5), str),
+    "m": (
+        "tamano_max",
+        "📎 Archivo más grande",
+        (5 * MB, 10 * MB, 20 * MB, 50 * MB),
+        lambda v: f"{v // MB} MB",
+    ),
+}
+
+
+def _uno(texto: str) -> int | None:
+    return int(texto) if texto.isdecimal() else None
+
+
+class PantallasDeControl:
+    def __init__(
+        self,
+        administracion: Administracion,
+        canal: Canal,
+        reloj: Reloj,
+        cuentas: Sequence[CuentaDeAlmacen],
+    ) -> None:
+        self._administracion = administracion
+        self._canal = canal
+        self._reloj = reloj
+        self._cuentas = cuentas
+
+    async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
+        await self._canal.enviar(mensaje.conversacion, texto, botones)
+
+    async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
+        accion, _, dato = resto.partition(":")
+        if accion == "usr":
+            await self._usuarios(mensaje)
+        elif accion == "u":
+            await self._usuario(mensaje, dato)
+        elif accion in LIMITES:
+            await self._limite(persona, mensaje, accion, dato)
+        elif accion == "c":
+            await self._copias(persona, mensaje, dato)
+        elif accion == "nub":
+            await self._nubes(mensaje)
+        elif accion == "inv":
+            botones = (Boton("Sí, invitar", "ctl:si:inv"), Boton("No", "ctl:inicio"))
+            await self._decir(
+                mensaje,
+                "Vas a invitar a una persona nueva. Entrará con un enlace de un solo uso, "
+                "válido 24 horas, y tendrá su propio espacio privado con la nube que le toca "
+                "por defecto. ¿Continuar?",
+                (botones,),
+            )
+        elif accion == "si":
+            await self._confirmado(persona, mensaje, dato)
+
+    async def _buscar(self, hexa: str) -> ResumenUsuario | None:
+        try:
+            buscado = UUID(hex=hexa)
+        except ValueError:
+            return None
+        return next(
+            (u for u in await self._administracion.usuarios() if u.usuario_id == buscado), None
+        )
+
+    async def _usuarios(self, mensaje: Mensaje) -> None:
+        lineas, filas = ["👥 Usuarios"], []
+        for u in await self._administracion.usuarios():
+            lineas.append(
+                f"• {u.nombre or 'sin nombre'} · {u.estado} · repartido {gb(u.repartido_bytes)}"
+                f" de {gb(u.asignacion_bytes)} · en uso {gb(u.ocupado_bytes)}"
+            )
+            filas.append(
+                (Boton(f"⚙️ {u.nombre[:30] or 'sin nombre'}", f"ctl:u:{u.usuario_id.hex}"),)
+            )
+        filas.append((Boton("⬅️ Control", "ctl:inicio"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _usuario(self, mensaje: Mensaje, hexa: str, aviso: str = "") -> None:
+        u = await self._buscar(hexa)
+        if u is None:
+            return
+        lineas = [
+            f"{aviso}⚙️ {u.nombre or 'sin nombre'} ({u.estado})",
+            f"☁️ Nube {gb(u.asignacion_bytes)} · repartido {gb(u.repartido_bytes)}"
+            f" · en uso {gb(u.ocupado_bytes)}",
+        ]
+        if u.repartido_bytes > u.asignacion_bytes:
+            lineas.append(
+                "⚠️ Tiene repartido más de lo asignado: no puede crear ni agrandar espacios."
+            )
+        for e in u.espacios:
+            lineas.append(
+                f"• {e.nombre} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
+                f" · {e.miembros} persona{'s' if e.miembros != 1 else ''}"
+            )
+        valores = {
+            "a": u.asignacion_bytes,
+            "e": u.max_espacios,
+            "p": u.max_personas,
+            "m": u.tamano_max,
+        }
+        copias = "doble permitida" if u.permite_2_copias else "solo simple"
+        lineas.append(f"Copias: {copias}")
+        filas = [
+            (Boton(f"{titulo}: {mostrar(valores[letra])}", f"ctl:{letra}:{hexa}"),)
+            for letra, (_, titulo, _, mostrar) in LIMITES.items()
+        ]
+        cambio = "0" if u.permite_2_copias else "1"
+        filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
+        filas.append((Boton("⬅️ Usuarios", "ctl:usr"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _limite(self, persona: Persona, mensaje: Mensaje, letra: str, dato: str) -> None:
+        hexa, _, valor = dato.partition(":")
+        columna, titulo, ofrecidos, mostrar = LIMITES[letra]
+        u = await self._buscar(hexa)
+        if u is None:
+            return
+        if not valor:
+            botones = tuple(Boton(mostrar(v), f"ctl:{letra}:{hexa}:{v}") for v in ofrecidos)
+            nota = (
+                f" (Telegram solo deja pasar {LIMITE_DEL_CANAL // MB} MB)" if letra == "m" else ""
+            )
+            await self._decir(
+                mensaje,
+                f"{titulo} de {u.nombre or 'esta persona'}{nota}. ¿Cuánto?",
+                (botones, (Boton("⬅️ Atrás", f"ctl:u:{hexa}"),)),
+            )
+            return
+        nuevo = _uno(valor)
+        if nuevo is None or nuevo not in ofrecidos:
+            return
+        if letra == "a" and nuevo < u.asignacion_bytes:
+            botones = (Boton("Sí, bajar", f"ctl:si:a:{hexa}:{nuevo}"), Boton("No", f"ctl:u:{hexa}"))
+            await self._decir(
+                mensaje,
+                f"Vas a bajar la nube de {u.nombre or 'esta persona'} a {gb(nuevo)}. No se borra "
+                "nada, pero no podrá crear ni agrandar espacios hasta liberar lo que pase. "
+                "¿Seguro?",
+                (botones,),
+            )
+            return
+        await self._aplicar(persona, mensaje, u, columna, nuevo)
+
+    async def _copias(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, valor = dato.partition(":")
+        u = await self._buscar(hexa)
+        if u is None or valor not in ("0", "1"):
+            return
+        if valor == "1":
+            await self._aplicar(persona, mensaje, u, "permite_2_copias", True)
+            return
+        botones = (Boton("Sí, solo simple", f"ctl:si:c:{hexa}:0"), Boton("No", f"ctl:u:{hexa}"))
+        await self._decir(
+            mensaje,
+            f"{u.nombre or 'Esta persona'} podrá guardar solo con una copia: ocupa menos, pero "
+            "es menos seguro. ¿Seguro?",
+            (botones,),
+        )
+
+    async def _aplicar(
+        self, persona: Persona, mensaje: Mensaje, u: ResumenUsuario, columna: str, valor: object
+    ) -> None:
+        cambio = cast("dict[str, Any]", {columna: valor})
+        await self._administracion.fijar_limites(u.usuario_id, por=persona.usuario_id, **cambio)
+        await self._usuario(mensaje, u.usuario_id.hex, "✅ Listo.\n")
+
+    async def _confirmado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        accion, _, resto = dato.partition(":")
+        if accion == "inv":
+            await self._invitar(persona, mensaje)
+            return
+        hexa, _, valor = resto.partition(":")
+        u = await self._buscar(hexa)
+        numero = _uno(valor)
+        if u is None or numero is None:
+            return
+        if accion == "a" and numero in LIMITES["a"][2]:
+            await self._aplicar(persona, mensaje, u, "asignacion_bytes", numero)
+        elif accion == "c" and numero == 0:
+            await self._aplicar(persona, mensaje, u, "permite_2_copias", False)
+
+    async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
+        codigo = secrets.token_urlsafe(9)
+        vence = self._reloj.ahora() + VIGENCIA_INVITACION
+        await self._administracion.invitar_persona(
+            huella_de_codigo(codigo), persona.usuario_id, vence
+        )
+        enlace = await self._canal.enlace_de_invitacion(codigo)
+        await self._decir(
+            mensaje,
+            "Reenvía este enlace a la persona. Sirve una vez y vence en 24 horas.\n\n" + enlace,
+        )
+
+    async def _nubes(self, mensaje: Mensaje) -> None:
+        capacidad = sum(c.capacidad for c in self._cuentas)
+        nube = await self._administracion.nube(capacidad)
+        lineas = [
+            "☁️ Nubes",
+            f"Asignado a usuarios: {gb(nube.asignado)}",
+            f"Capacidad real: {gb(nube.capacidad)}",
+            f"Guardado: {gb(nube.ocupado)}",
+        ]
+        if nube.asignado > nube.capacidad:
+            lineas.append(
+                "⚠️ Asignaste más nube de la que hay. Amplía las cuentas o baja asignaciones."
+            )
+        await self._decir(mensaje, "\n".join(lineas), ((Boton("⬅️ Control", "ctl:inicio"),),))

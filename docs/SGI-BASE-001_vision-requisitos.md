@@ -65,6 +65,8 @@ Las tecnologías incluidas en este documento no deben interpretarse como decisio
 | 1.1 | Se registra AC-21 (datos personales en niveles gratuitos de IA) y se ajusta DS-10 en C08. |
 | 1.2 | Se registra AC-22 (primero Render + Neon) y los ADR-017 y ADR-018. |
 | 1.3 | Se registra AC-23 (archivos repetidos por espacio) y ADR-019. |
+| 1.4 | Se registra AC-24 y ADR-023 (SGI-AMP-001: espacios privados a pedido y compartidos con política por espacio). Se actualizan SDD (§16), SRS (RQF-51 a RQF-61, RNF-45 a RNF-47; RQF-50 a P1) y PLAN. Los ADR pasan a archivos individuales en docs/adr, que reemplaza a SGI-ADR_registro-decisiones.md como único registro. |
+| 1.5 | Se registran AC-25, ADR-024 y ADR-025 (SGI-AMP-002: asignación de nube por usuario, espacios de trabajo, registro con aprobación y autenticación en dos pasos). Se actualizan SRS (RQF-62 a RQF-69, RNF-48 a RNF-50) y AMP-001. |
 
 ## 0.3. Decisiones acordadas (03-dic-2026)
 
@@ -93,6 +95,8 @@ Las tecnologías incluidas en este documento no deben interpretarse como decisio
 | AC-21 | Datos personales en niveles gratuitos de IA: lo ideal es que no se envíe ninguno; para el piloto se aprueba lo definido en AC-20 y, de ahí en adelante, marcar lo sensible es responsabilidad del usuario. Ajusta DS-10 (C08). | Acordado (06-dic-2026) | 14.6 |
 | AC-22 | Alojamiento: primero Render + Neon; se pasa a Oracle si hace falta. Ajusta el orden de DO-02 (C09). Su configuración se hace aparte. | Acordado (06-dic-2026) | 18.12 |
 | AC-23 | Un archivo repetido se reconoce solo dentro de su espacio; entre espacios se guarda aparte. Ajusta el caso 14 de C01. | Acordado (07-dic-2026) | 10.5 |
+| AC-24 | Espacios y políticas: cada usuario puede tener como máximo un espacio privado, que se crea solo si lo pide y el administrador del sistema lo aprueba; quien entra invitado a un espacio compartido solo accede a ese espacio y puede subir archivos en él. El administrador de un compartido puede invitar dentro del máximo de miembros. El administrador del sistema fija por espacio cuota (5 GB por defecto), copias 1 o 2, tipos de archivo, tamaño máximo (50 MB), parte del tope de IA, sensible y máximo de miembros (5). Uso actual: hasta 3 personas, con miras a ofrecerse como servicio. Detalle en SGI-AMP-001. | Acordado (11-dic-2026) | 10, 13, 14 |
+| AC-25 | Espacios de trabajo: la administración da a cada usuario una asignación de nube (5 GB por defecto) y límites (2 espacios, 3 personas por compartido); el usuario la reparte en espacios aislados de tamaño fijo, privados o compartidos, y administra los suyos. Personas nuevas por invitación de la administración o por solicitud aprobada. Código de app autenticadora obligatorio para el modo Control; PIN o app opcional para usuarios. Reemplaza en parte AC-24. Detalle en SGI-AMP-002. | Acordado (11-dic-2026) | 10, 13, 14 |
 
 ## 0.4. Estructura documental
 
@@ -113,7 +117,7 @@ La planeación cubre todo el sistema mediante once capítulos. Cada sección del
 | C10 Selección tecnológica | Comparación fundamentada de alternativas por responsabilidad. | 18, 21.5 | Cerrado (06-dic-2026) |
 | C11 Pruebas y aceptación | Casos de prueba y resultados verificables para cada criterio de aceptación. | 9 (calidad), 17 | Cerrado (06-dic-2026): SonarQube alineado con ISO/IEC 25010, 25023 y 25040; piloto de 4 semanas |
 | SDD | Consolidación detallada de todos los capítulos cerrados. | 21.6 | Aprobado (06-dic-2026): docs/SGI-SDD-001_diseno-detallado.md |
-| ADR, requisitos funcionales y no funcionales | Derivados del SDD. | — | Aprobados (06-dic-2026): SGI-ADR_registro-decisiones.md, SGI-SRS-001_requisitos.md |
+| ADR, requisitos funcionales y no funcionales | Derivados del SDD. | — | Aprobados (06-dic-2026): docs/adr/ (un archivo por ADR), SGI-SRS-001_requisitos.md |
 
 Los capítulos C01 a C09 son independientes de la tecnología (AC-07); C10 elige tecnologías contra los requisitos que fijen los capítulos anteriores. C11 se construye en paralelo a medida que cada capítulo define comportamientos verificables.
 

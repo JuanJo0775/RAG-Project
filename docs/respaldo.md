@@ -2,7 +2,8 @@
 
 No hace falta para que el sistema funcione y no queda nada instalado ni programado: es un comando
 que se ejecuta a mano, en el PC que se quiera, cuando se quiera. Sirve para el caso de perder las
-nubes o la base.
+nubes o la base. Mientras cada archivo se guarde una sola vez en la nube
+(ADR-022), este disco es su única segunda copia: conviene hacerlo con cierta frecuencia.
 
 ## Preparar un PC (una sola vez, solo si se va a usar)
 
@@ -67,3 +68,10 @@ Borra la carpeta del proyecto. Si ya no se quiere la base recuperada:
 - Los archivos recuperados quedan **sin cifrar**: bórralos cuando no los necesites.
 - Lo que se borre después del respaldo sigue en el disco.
 - Prueba la recuperación al menos una vez: un respaldo sin probar no es seguro.
+
+## El segundo factor de Control
+
+La base guarda el secreto de la app autenticadora **sellado con la clave maestra** y las huellas
+(con la clave maestra como pimienta) de los códigos de respaldo. Un respaldo de la base incluye esas
+tablas (`segundo_factor`, `sesion`). Restaurar con la **misma clave maestra** deja Control igual; con
+otra clave no se puede abrir y hay que correr `totp-admin --reiniciar`.

@@ -1,9 +1,10 @@
 """Archivo original y sus copias en el grupo de cuentas (C02)."""
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import UUID
 
-COPIAS = 2  # en proveedores distintos (DA-05)
+COPIAS = 1  # por defecto; con 2, van en proveedores distintos (ADR-022)
 
 
 @dataclass(frozen=True)
@@ -21,3 +22,24 @@ class Copia:
     objeto: str
     huella_cifrada: str
     tamano: int
+
+
+@dataclass(frozen=True)
+class Guardado:
+    """Un original como lo ve la persona."""
+
+    archivo_id: UUID
+    nombre: str
+    tipo: str  # el del adjunto con que llegó
+    fecha: datetime
+    quien: str
+
+
+def categoria(tipo: str, nombre: str) -> str:
+    """foto, audio o documento. Una imagen enviada como archivo sigue siendo foto."""
+    extension = nombre.rsplit(".", 1)[-1].lower()
+    if tipo == "foto" or extension in ("jpg", "jpeg", "png", "webp", "heic", "gif"):
+        return "foto"
+    if tipo in ("audio", "voz") or extension in ("mp3", "m4a", "ogg", "wav", "opus"):
+        return "audio"
+    return "documento"

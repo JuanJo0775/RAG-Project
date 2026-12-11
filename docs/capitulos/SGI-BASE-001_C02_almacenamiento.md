@@ -216,3 +216,5 @@ Consultadas el 04-dic-2026:
 - FileRev, almacenamiento gratuito en Google Drive: https://filerev.com/blog/ways-storage-google-free/
 
 > **Nota (08-dic-2026, ADR-021):** además de las dos copias en la nube hay un respaldo **opcional** y manual en un disco físico. Ver [respaldo](../respaldo.md).
+
+> **Nota (11-dic-2026, ADR-022):** en el MVP cada original se guarda **una sola vez**; la doble copia queda como ajuste.

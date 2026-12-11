@@ -55,8 +55,9 @@ def test_las_cuentas_se_pueden_cambiar() -> None:
         {"RAG_CLAVE_MAESTRA": "corta"},
         {"RAG_CLAVE_MAESTRA": base64.b64encode(bytes(16)).decode()},
         {"RAG_RCLONE_CONFIG": ""},
-        {"RAG_CUENTAS": "a:uno:15"},
-        {"RAG_CUENTAS": "a:uno:15,b:uno:15"},
+        {"RAG_COPIAS": "2", "RAG_CUENTAS": "a:uno:15"},
+        {"RAG_COPIAS": "2", "RAG_CUENTAS": "a:uno:15,b:uno:15"},
+        {"RAG_COPIAS": "3"},
         {"RAG_CUENTAS": "a:uno:mucho,b:dos:1"},
     ],
 )
@@ -66,4 +67,11 @@ def test_una_configuracion_incompleta_se_dice_sin_repetir_valores(
     with pytest.raises(ErrorDeConfiguracion) as error:
         cargar({**ENTORNO, **cambio})
     for valor in cambio.values():
-        assert not valor or valor not in str(error.value)
+        assert len(valor) < 4 or valor not in str(error.value)
+
+
+def test_adr022_una_copia_por_defecto_y_dos_si_se_pide() -> None:
+    una = cargar(ENTORNO).recepcion
+    dos = cargar({**ENTORNO, "RAG_COPIAS": "2"}).recepcion
+    assert una is not None and dos is not None
+    assert (una.almacen.copias, dos.almacen.copias) == (1, 2)

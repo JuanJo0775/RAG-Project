@@ -338,3 +338,13 @@ Decisiones nuevas: SD-01 UUID v7 y seguridad por filas; SD-02 JSON Lines; SD-03 
 Pendientes: registro en Oracle; probar rclone; proveedor de pago para sensibles; modelo de vectores; límites de Gemini en vivo; túnel o proxy HTTPS gratuito; dónde corre SonarQube; corpus de prueba.
 
 Siguientes: ADR, requisitos funcionales y no funcionales con trazabilidad a pruebas, guía de despliegue.
+
+## 16. Ampliación: espacios privados y compartidos con políticas (11-dic-2026)
+
+Aprobada como AC-24 y ADR-023; detalle completo en SGI-AMP-001_espacios-politicas.md, que manda sobre este resumen.
+
+- Espacios privados (uno como máximo por usuario, solo a pedido y con aprobación del administrador del sistema) y compartidos (creados por el administrador del sistema; su administrador invita dentro del máximo de miembros; el invitado solo accede a ese espacio).
+- Política por espacio: cuota física (5 GB), copias 1 o 2 (ADR-022), tipos, tamaño máximo (50 MB), parte del tope de IA, sensible, máximo de miembros (5).
+- Aplicación en E1 con reserva atómica y verificación del tipo real en E2 (amplía §7.1); espacio activo por conversación (amplía §10).
+- Tablas nuevas: politica_espacio, politica_sistema, solicitud_privado, reserva_cuota, uso_espacio, sesion_canal; cambios en espacio e invitacion (amplía §4.2).
+- Contexto: uso personal de hasta 3 personas, con miras a ofrecerse como servicio.

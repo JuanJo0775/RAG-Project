@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Protocol
 
-from rag.dominio.persona import Miembro, Persona
+from rag.dominio.persona import Espacio, Miembro, Persona
 
 
 class Directorio(Protocol):
@@ -15,20 +15,20 @@ class Directorio(Protocol):
         """Primer administrador con su espacio; repetirlo no crea otro."""
         ...
 
-    async def guardar_proposito(self, persona: Persona, proposito: str) -> None: ...
+    async def espacio(self, persona: Persona) -> Espacio: ...
 
-    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None: ...
+    async def pedir_proposito(self, persona: Persona, borrador: str | None) -> None: ...
 
-    async def canjear(
-        self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
-    ) -> Persona | None:
-        """Gasta la invitación y suma el miembro; None si no sirve."""
+    async def confirmar_proposito(self, persona: Persona) -> str | None:
+        """Pasa el borrador a propósito; None si no había nada que confirmar."""
         ...
+
+    async def elegir_copias(self, persona: Persona, copias: int) -> None: ...
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool: ...
 
-    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> None:
-        """Al quinto código fallido bloquea 24 horas (RQF-40)."""
+    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> bool:
+        """Al quinto código fallido bloquea 24 horas (RQF-40); True cuando acaba de bloquear."""
         ...
 
     async def anotar_desconocido(self, canal: str, remitente: str, ahora: datetime) -> None:

@@ -24,3 +24,15 @@ class Mensaje:
     texto: str
     fecha: datetime
     adjuntos: tuple[Adjunto, ...] = ()
+    toque: str = ""  # si no está vacío, tocaron un botón nuestro
+    dato: str = ""  # lo que lleva ese botón
+
+
+@dataclass(frozen=True)
+class Boton:
+    texto: str
+    dato: str
+
+
+Filas = tuple[tuple[Boton, ...], ...]  # botones bajo un mensaje
+Menu = tuple[tuple[str, ...], ...]  # botones fijos: al tocarlos envían su texto

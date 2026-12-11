@@ -8,11 +8,11 @@ import psycopg
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
-from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Miembro, Persona
+from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Espacio, Miembro, Persona
 
 PERMISOS = {
     ADMINISTRADOR: ["consultar", "incorporar", "corregir", "exportar", "depurar", "administrar"],
-    MIEMBRO: ["consultar", "incorporar"],
+    MIEMBRO: ["consultar", "incorporar", "corregir", "exportar"],
 }
 
 
@@ -62,7 +62,8 @@ class DirectorioPostgres:
         espacio_id = uuid5(NAMESPACE_URL, f"rag:{canal}:{remitente}")
         async with en_espacio(self._url, espacio_id) as c:
             await c.execute(
-                "INSERT INTO espacio (id, nombre) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                "INSERT INTO espacio (id, nombre, proposito_borrador) VALUES (%s, %s, '')"
+                " ON CONFLICT DO NOTHING",
                 (espacio_id, nombre),
             )
             await _alta(c, espacio_id, canal, remitente, nombre, ADMINISTRADOR)
@@ -70,11 +71,40 @@ class DirectorioPostgres:
         assert persona is not None  # noqa: S101 - se acaba de crear
         return persona
 
-    async def guardar_proposito(self, persona: Persona, proposito: str) -> None:
+    async def espacio(self, persona: Persona) -> Espacio:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT proposito, proposito_borrador, sensible, copias FROM espacio WHERE id = %s",
+                (persona.espacio_id,),
+            )
+            fila = await cursor.fetchone()
+        assert fila is not None  # noqa: S101 - la persona pertenece a un espacio
+        return Espacio(*fila)
+
+    async def pedir_proposito(self, persona: Persona, borrador: str | None) -> None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             await c.execute(
-                "UPDATE espacio SET proposito = %s WHERE id = %s",
-                (proposito, persona.espacio_id),
+                "UPDATE espacio SET proposito_borrador = %s WHERE id = %s",
+                (borrador, persona.espacio_id),
+            )
+
+    async def confirmar_proposito(self, persona: Persona) -> str | None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "UPDATE espacio SET proposito = proposito_borrador, proposito_borrador = NULL"
+                " WHERE id = %s AND proposito_borrador <> '' RETURNING proposito",
+                (persona.espacio_id,),
+            )
+            fila = await cursor.fetchone()
+        return str(fila[0]) if fila else None
+
+    async def elegir_copias(self, persona: Persona, copias: int) -> None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            await c.execute(
+                "UPDATE espacio SET copias = %s WHERE id = %s", (copias, persona.espacio_id)
+            )
+            await _anotar_evento(
+                c, persona.espacio_id, persona.usuario_id, f"copias_{copias}", persona.espacio_id
             )
 
     async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
@@ -82,6 +112,9 @@ class DirectorioPostgres:
             await c.execute(
                 "INSERT INTO invitacion (huella, espacio_id, vence) VALUES (%s, %s, %s)",
                 (huella, persona.espacio_id, vence),
+            )
+            await _anotar_evento(
+                c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id
             )
 
     async def canjear(
@@ -105,8 +138,8 @@ class DirectorioPostgres:
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return await sistema.bloqueado(self._url, canal, remitente, ahora)
 
-    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> None:
-        await sistema.anotar_fallo(self._url, canal, remitente, ahora)
+    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> bool:
+        return await sistema.anotar_fallo(self._url, canal, remitente, ahora)
 
     async def anotar_desconocido(self, canal: str, remitente: str, ahora: datetime) -> None:
         await sistema.anotar_desconocido(self._url, canal, remitente, ahora)

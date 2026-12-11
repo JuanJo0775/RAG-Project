@@ -1,13 +1,16 @@
 """RQF-01, RQF-39, RQF-40, RNF-22: personas, invitaciones y tareas sobre PostgreSQL."""
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
+from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.dominio.mensaje import Adjunto, Mensaje
+from rag.dominio.persona import Espacio, Persona
 from tests.integracion.conftest import ejecutar
 
 AHORA = datetime(2026, 12, 8, 12, tzinfo=UTC)
@@ -25,14 +28,13 @@ def test_el_administrador_se_crea_una_sola_vez_y_guarda_el_proposito(base: str) 
         uno = await directorio.crear_administrador("telegram", "100", "Ana")
         dos = await directorio.crear_administrador("telegram", "100", "Ana")
         assert uno == dos
-        await directorio.guardar_proposito(uno, "probar")
-        persona = await directorio.persona("telegram", "100")
-        assert persona is not None
-        assert (persona.rol, persona.proposito) == ("administrador", "probar")
-        await directorio.marcar_sensible(persona, True)
-        async with en_espacio(base, persona.espacio_id) as c:
-            fila = await (await c.execute("SELECT sensible FROM espacio")).fetchone()
-        assert fila == (True,)
+        assert await directorio.espacio(uno) == Espacio(None, "", False, None)
+        assert await directorio.confirmar_proposito(uno) is None
+        await directorio.pedir_proposito(uno, "probar")
+        assert await directorio.confirmar_proposito(uno) == "probar"
+        await directorio.marcar_sensible(uno, True)
+        await directorio.elegir_copias(uno, 2)
+        assert await directorio.espacio(uno) == Espacio("probar", None, True, 2)
 
     ejecutar(caso())
 
@@ -47,6 +49,11 @@ def test_rqf39_invitacion_de_un_uso_miembros_y_revocacion(base: str) -> None:
         miembro = await directorio.canjear("telegram", "200", "Beto", "h1", AHORA)
         assert miembro is not None and miembro.espacio_id == admin.espacio_id
         assert miembro.rol == "miembro"
+        async with en_espacio(base, admin.espacio_id) as c:
+            fila = await (
+                await c.execute("SELECT permisos FROM membresia WHERE rol = 'miembro'")
+            ).fetchone()
+        assert fila == (["consultar", "incorporar", "corregir", "exportar"],)  # C08 §2
         assert await directorio.canjear("telegram", "300", "Caro", "h1", AHORA) is None
         await BandejaPostgres(base).registrar(miembro, mensaje("1", "200"), ())
         lista = {m.id_en_canal: m for m in await directorio.miembros(admin)}
@@ -64,9 +71,9 @@ def test_rqf40_el_quinto_fallo_bloquea_24_horas(base: str) -> None:
         directorio = DirectorioPostgres(base)
         await directorio.anotar_desconocido("telegram", "300", AHORA)
         for _ in range(4):
-            await directorio.anotar_fallo("telegram", "300", AHORA)
+            assert not await directorio.anotar_fallo("telegram", "300", AHORA)
         assert not await directorio.bloqueado("telegram", "300", AHORA)
-        await directorio.anotar_fallo("telegram", "300", AHORA)
+        assert await directorio.anotar_fallo("telegram", "300", AHORA)
         assert await directorio.bloqueado("telegram", "300", AHORA)
         assert not await directorio.bloqueado("telegram", "300", AHORA + timedelta(hours=24))
 
@@ -145,5 +152,44 @@ def test_rqf01_otro_bot_que_repite_numeros_no_se_confunde_con_un_reenvio(base: s
         assert await bandeja.registrar(persona, mensaje("1"), (FOTO,)) is True
         despues = replace(mensaje("1"), fecha=AHORA + timedelta(days=1))
         assert await bandeja.registrar(persona, despues, (FOTO,)) is True
+
+    ejecutar(caso())
+
+
+async def _archivo(base: str, espacio_id: object, huella: str) -> object:
+    async with en_espacio(base, espacio_id) as c:  # type: ignore[arg-type]
+        await c.execute(
+            "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
+            " VALUES (%s, %s, %s, 1, 'x', true)",
+            (identificador := uuid7(), espacio_id, huella),
+        )
+    return identificador
+
+
+def test_un_album_comparte_tanda_y_el_catalogo_muestra_lo_guardado(base: str) -> None:
+    async def caso() -> None:
+        directorio = DirectorioPostgres(base)
+        persona = await directorio.crear_administrador("telegram", "100", "Ana")
+        await directorio.elegir_copias(persona, 2)
+        bandeja, catalogo = BandejaPostgres(base), CatalogoPostgres(base)
+        await asyncio.gather(
+            *(bandeja.registrar(persona, mensaje(str(n)), (FOTO,)) for n in range(1, 5))
+        )
+        assert await catalogo.pendientes(persona) == 4
+        tarde = datetime.now(UTC) + timedelta(seconds=5)
+        primera, segunda = await bandeja.tomar(tarde), await bandeja.tomar(tarde)
+        assert primera is not None and segunda is not None
+        assert primera.tanda_id == segunda.tanda_id and primera.copias == 2
+        antes = await bandeja.tanda(primera, hecha=True)
+        assert (antes.aviso, len(antes.guardados), antes.en_curso) == (None, 1, 3)
+        await bandeja.anotar_aviso(primera, "55")
+        await bandeja.terminar(primera, await _archivo(base, persona.espacio_id, "a"))  # type: ignore[arg-type]
+        await bandeja.reintentar(segunda, tarde + timedelta(hours=1), "SinCopias")
+        despues = await bandeja.tanda(primera, hecha=False)
+        assert (despues.aviso, despues.en_curso, despues.con_fallo) == ("55", 2, ("foto.jpg",))
+        [guardado] = await catalogo.listar(persona)
+        assert (guardado.nombre, guardado.tipo, guardado.quien) == ("foto.jpg", "foto", "Ana")
+        otro = Persona(persona.usuario_id, uuid7(), "miembro")
+        assert await catalogo.listar(otro) == [] and await catalogo.pendientes(otro) == 0
 
     ejecutar(caso())

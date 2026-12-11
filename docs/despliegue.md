@@ -21,12 +21,13 @@ Todo esto lo hace la persona en Render; ningún valor pasa por el repositorio ni
    (`pwsh scripts/mi-id-telegram.ps1`, antes de activar el bot), `RAG_CLAVE_MAESTRA` (guardada
    también en el gestor de contraseñas y en papel) y `RAG_RCLONE_CONFIG=/etc/secrets/rclone.conf`.
 3. Guardar y desplegar. Al arrancar, el servicio le indica a Telegram dónde entregar.
-4. Enviar `/start` al bot y luego una foto: debe responder "Recibido".
+4. Enviar `/start` al bot (muestra los botones) y luego una foto: debe responder "✅ Guardado".
 
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
 conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
 `RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250` (hecho el 11-dic-2026).
-Cada archivo se guarda una vez; `RAG_COPIAS=2` activa la doble copia (ADR-022).
+Cada archivo se guarda una vez. La administración puede elegir doble copia en ⚙️ Ajustes; `RAG_COPIAS` es
+solo el valor inicial (ADR-022).
 
 **Páginas públicas:** `/` y `/privacidad` (`src/rag/adaptadores/paginas.py`). Si cambia lo que el
 sistema hace con los datos, se actualizan antes de publicar el cambio.

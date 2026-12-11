@@ -1,0 +1,339 @@
+"""Lo que cada persona ve y puede hacer, según su rol (C07 §6, C08 §2)."""
+
+import hashlib
+import logging
+import secrets
+import tempfile
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import UUID
+
+from rag.aplicacion.almacen import Almacen, NoRecuperable
+from rag.dominio.archivo import Guardado, categoria
+from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
+from rag.dominio.persona import ADMINISTRADOR, Persona
+from rag.puertos.archivos import RepositorioDeArchivos
+from rag.puertos.canal import Canal
+from rag.puertos.catalogo import Catalogo
+from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.directorio import Directorio
+from rag.puertos.reloj import Reloj
+
+registro = logging.getLogger(__name__)
+
+ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Personas"
+AJUSTES, AYUDA = "⚙️ Ajustes", "❓ Ayuda"
+MENU_ADMIN: Menu = ((ARCHIVOS, ESTADO), (PERSONAS, AJUSTES))
+MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (AYUDA,))
+DEL_MENU = {
+    ARCHIVOS: "/archivos",
+    ESTADO: "/estado",
+    PERSONAS: "/personas",
+    AJUSTES: "/ajustes",
+    AYUDA: "/ayuda",
+}
+
+# Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
+SOLO_ADMIN = {"/personas", "/usuarios", "/invitar", "/revocar", "/ajustes", "/sensible"}
+BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "aj", "sens", "copias", "prop"}
+BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego"}
+SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
+
+VIGENCIA_INVITACION = timedelta(hours=24)
+POR_PAGINA = 6
+FILTROS = {"t": "Todo", "f": "🖼 Fotos", "d": "📄 Documentos", "a": "🎧 Audios"}
+CATEGORIAS = {"f": "foto", "d": "documento", "a": "audio"}
+ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
+MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+HORA_LOCAL = timezone(timedelta(hours=-5))  # Colombia, sin cambio de horario
+
+AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
+AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
+AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
+
+
+def huella_de_codigo(codigo: str) -> str:
+    return hashlib.sha256(codigo.encode()).hexdigest()
+
+
+def menu_de(persona: Persona) -> Menu:
+    return MENU_ADMIN if persona.rol == ADMINISTRADOR else MENU_MIEMBRO
+
+
+def _fecha(momento: datetime) -> str:
+    local = momento.astimezone(HORA_LOCAL)
+    return f"{local.day} {MESES[local.month - 1]}"
+
+
+def _gb(octetos: float) -> str:
+    return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"
+
+
+class Pantallas:
+    def __init__(
+        self,
+        directorio: Directorio,
+        catalogo: Catalogo,
+        almacen: Almacen,
+        cuentas: Sequence[CuentaDeAlmacen],
+        repositorio: RepositorioDeArchivos,
+        canal: Canal,
+        reloj: Reloj,
+        copias_por_defecto: int = 1,
+    ) -> None:
+        self._directorio = directorio
+        self._catalogo = catalogo
+        self._almacen = almacen
+        self._cuentas = cuentas
+        self._repositorio = repositorio
+        self._canal = canal
+        self._reloj = reloj
+        self._copias = copias_por_defecto
+
+    async def _decir(
+        self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
+    ) -> None:
+        await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
+
+    async def bienvenida(self, persona: Persona, mensaje: Mensaje) -> None:
+        saludo = f"👋 Hola, {mensaje.nombre}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
+        await self._decir(mensaje, saludo, menu=menu_de(persona))
+        if persona.rol == ADMINISTRADOR:
+            espacio = await self._directorio.espacio(persona)
+            if espacio.proposito is None and espacio.borrador is not None:
+                await self._pedir_proposito(persona, mensaje)
+
+    async def _pedir_proposito(self, persona: Persona, mensaje: Mensaje) -> None:
+        await self._directorio.pedir_proposito(persona, "")
+        await self._decir(
+            mensaje,
+            "¿Para qué es este espacio? Escríbelo en una frase.",
+            ((Boton("Después", "prop_luego"),),),
+        )
+
+    async def texto(self, persona: Persona, mensaje: Mensaje) -> None:
+        """Una orden, un botón del menú o texto libre."""
+        escrito = mensaje.texto.strip()
+        orden, _, resto = DEL_MENU.get(escrito, escrito).partition(" ")
+        if orden == "/start":
+            await self.bienvenida(persona, mensaje)
+        elif orden.startswith("/"):
+            if orden in SOLO_ADMIN and persona.rol != ADMINISTRADOR:
+                await self._decir(mensaje, SOLO_ADMINISTRACION)
+            else:
+                await self._orden(persona, mensaje, orden, resto.strip())
+        else:
+            await self._texto_libre(persona, mensaje, escrito)
+
+    async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
+        if orden == "/archivos":
+            await self._archivos(persona, mensaje, "t", 0)
+        elif orden == "/estado":
+            await self._estado(persona, mensaje)
+        elif orden in ("/personas", "/usuarios"):
+            await self._personas(persona, mensaje)
+        elif orden == "/invitar":
+            await self._invitar(persona, mensaje)
+        elif orden == "/revocar":
+            await self._quitar(persona, mensaje, resto)
+        elif orden == "/ajustes":
+            await self._ajustes(persona, mensaje)
+        elif orden == "/sensible":
+            await self._sensible(persona, mensaje, resto != "no")
+        else:
+            await self._decir(mensaje, AYUDA_TEXTO, menu=menu_de(persona))
+
+    async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if persona.rol == ADMINISTRADOR:
+            espacio = await self._directorio.espacio(persona)
+            if espacio.borrador is not None:
+                await self._directorio.pedir_proposito(persona, escrito)
+                botones = (Boton("✅ Sí", "prop_si"), Boton("✏️ Otro", "prop_otro"))
+                pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
+                await self._decir(mensaje, pregunta, (botones,))
+                return
+        await self._decir(
+            mensaje,
+            "Todavía no respondo preguntas. Puedes enviarme archivos o usar los botones.",
+            menu=menu_de(persona),
+        )
+
+    async def toque(self, persona: Persona, mensaje: Mensaje) -> None:
+        accion, _, resto = mensaje.dato.partition(":")
+        if accion in BOTONES_ADMIN and persona.rol != ADMINISTRADOR:
+            await self._decir(mensaje, SOLO_ADMINISTRACION)
+        elif accion in ("arch", "pag"):
+            filtro, _, pagina = resto.partition(":")
+            if filtro in FILTROS and pagina.isdecimal():
+                await self._archivos(persona, mensaje, filtro, int(pagina))
+        elif accion == "ver":
+            await self._entregar(persona, mensaje, resto)
+        elif accion in BOTONES_ADMIN:
+            await self._toque_de_admin(persona, mensaje, accion, resto)
+
+    async def _toque_de_admin(
+        self, persona: Persona, mensaje: Mensaje, accion: str, resto: str
+    ) -> None:
+        if accion == "per":
+            await self._personas(persona, mensaje)
+        elif accion == "inv":
+            await self._invitar(persona, mensaje)
+        elif accion == "quitar":
+            botones = (Boton("Sí, quitar", f"quitar_si:{resto}"), Boton("No", "per"))
+            await self._decir(mensaje, "¿Seguro que quieres quitar a esta persona?", (botones,))
+        elif accion == "quitar_si":
+            await self._quitar(persona, mensaje, resto)
+        elif accion == "aj":
+            await self._ajustes(persona, mensaje)
+        elif accion == "sens":
+            await self._sensible(persona, mensaje, resto == "1")
+        elif accion == "copias":
+            await self._elegir_copias(persona, mensaje, resto)
+        else:
+            await self._proposito(persona, mensaje, accion)
+
+    async def _proposito(self, persona: Persona, mensaje: Mensaje, accion: str) -> None:
+        if accion in ("prop", "prop_otro"):
+            await self._pedir_proposito(persona, mensaje)
+        elif accion == "prop_luego":
+            await self._directorio.pedir_proposito(persona, None)
+            await self._decir(mensaje, "Está bien. Lo puedes escribir luego en ⚙️ Ajustes.")
+        elif await self._directorio.confirmar_proposito(persona):
+            await self._decir(mensaje, "✅ Propósito guardado.", menu=menu_de(persona))
+
+    async def _archivos(self, persona: Persona, mensaje: Mensaje, filtro: str, pagina: int) -> None:
+        # Se filtra aquí: en el MVP un espacio tiene cientos de archivos, no millones.
+        todos = await self._catalogo.listar(persona)
+        buscada = CATEGORIAS.get(filtro)
+        lista = [g for g in todos if buscada in (None, categoria(g.tipo, g.nombre))]
+        paginas = max(1, -(-len(lista) // POR_PAGINA))
+        pagina = min(pagina, paginas - 1)
+        filtros = tuple(Boton(texto, f"pag:{clave}:0") for clave, texto in FILTROS.items())
+        filas = [filtros[:2], filtros[2:]]
+        for guardado in lista[pagina * POR_PAGINA : (pagina + 1) * POR_PAGINA]:
+            icono = ICONOS[categoria(guardado.tipo, guardado.nombre)]
+            etiqueta = f"{icono} {guardado.nombre[:32]} · {_fecha(guardado.fecha)}"
+            filas.append((Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),))
+        if paginas > 1:
+            filas.append(
+                (
+                    Boton("◀", f"pag:{filtro}:{max(0, pagina - 1)}"),
+                    Boton(f"{pagina + 1} / {paginas}", "nada"),
+                    Boton("▶", f"pag:{filtro}:{min(paginas - 1, pagina + 1)}"),
+                )
+            )
+        titulo = f"📁 {FILTROS[filtro] if buscada else 'Mis archivos'} · {len(lista)}"
+        if not lista:
+            titulo += "\nTodavía no hay nada aquí. Envíame un archivo."
+        if mensaje.toque and mensaje.dato.startswith("pag:"):  # sobre la misma lista
+            await self._canal.editar(mensaje.conversacion, mensaje.id, titulo, tuple(filas))
+        else:
+            await self._decir(mensaje, titulo, tuple(filas))
+
+    async def _buscar(self, persona: Persona, identificador: str) -> Guardado | None:
+        try:
+            buscado = UUID(hex=identificador)
+        except ValueError:
+            return None
+        # Solo lo de su espacio: un identificador ajeno no existe para esta persona.
+        for guardado in await self._catalogo.listar(persona):
+            if guardado.archivo_id == buscado:
+                return guardado
+        return None
+
+    async def _entregar(self, persona: Persona, mensaje: Mensaje, identificador: str) -> None:
+        guardado = await self._buscar(persona, identificador)
+        if guardado is None:
+            return
+        with tempfile.TemporaryDirectory() as temporal:
+            destino = Path(temporal) / "original"
+            try:
+                await self._almacen.recuperar(persona.espacio_id, guardado.archivo_id, destino)
+            except NoRecuperable:
+                registro.warning("no_recuperable", exc_info=True)
+                await self._decir(mensaje, "⚠️ No pude recuperarlo ahora. Intenta más tarde.")
+                return
+            pie = f"📅 {_fecha(guardado.fecha)} · enviado por {guardado.quien}"
+            await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
+
+    async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
+        archivos = len(await self._catalogo.listar(persona))
+        pendientes = await self._catalogo.pendientes(persona)
+        lineas = ["📊 Estado", f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
+        if persona.rol == ADMINISTRADOR:
+            usado = await self._repositorio.usado()
+            lineas.append("")
+            for cuenta in self._cuentas:
+                nombre = cuenta.nombre.removeprefix("rag-").capitalize()
+                ocupado = usado.get(cuenta.nombre, 0)
+                lineas.append(f"☁️ {nombre}: {_gb(ocupado)} de {_gb(cuenta.capacidad)}")
+        await self._decir(mensaje, "\n".join(lineas))
+
+    async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
+        lineas, filas = ["👥 Personas"], []
+        for m in await self._directorio.miembros(persona):
+            if m.rol == ADMINISTRADOR:
+                lineas.append(f"• {m.nombre} · administración")
+                continue
+            actividad = (
+                f"último envío {_fecha(m.ultima_actividad)}" if m.ultima_actividad else "sin envíos"
+            )
+            lineas.append(f"• {m.nombre} ({m.id_en_canal}) · {actividad}")
+            filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))
+        filas.append((Boton("➕ Invitar", "inv"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
+        codigo = secrets.token_urlsafe(9)
+        vence = self._reloj.ahora() + VIGENCIA_INVITACION
+        await self._directorio.invitar(persona, huella_de_codigo(codigo), vence)
+        enlace = await self._canal.enlace_de_invitacion(codigo)
+        await self._decir(
+            mensaje,
+            "Reenvía este enlace a quien invitas. Sirve una vez y vence en 24 horas.\n"
+            "Podrá ver y descargar todos los archivos de este espacio.\n\n" + enlace,
+        )
+
+    async def _quitar(self, persona: Persona, mensaje: Mensaje, remitente: str) -> None:
+        if await self._directorio.revocar(persona, mensaje.canal, remitente):
+            await self._decir(mensaje, "Listo: ya no atiendo a esa persona. Lo que envió se queda.")
+        else:
+            await self._decir(mensaje, "No encontré a esa persona. Mira la lista en 👥 Personas.")
+
+    async def _ajustes(self, persona: Persona, mensaje: Mensaje) -> None:
+        espacio = await self._directorio.espacio(persona)
+        copias = "Doble" if (espacio.copias or self._copias) == 2 else "Simple"
+        texto = (
+            f"⚙️ Ajustes\nPropósito: {espacio.proposito or 'sin escribir'}\n"
+            f"Espacio sensible: {'sí' if espacio.sensible else 'no'}\nCopias: {copias}"
+        )
+        marca = (
+            Boton("🔓 Quitar marca sensible", "sens:0")
+            if espacio.sensible
+            else Boton("🔒 Marcar como sensible", "sens:1")
+        )
+        filas = ((Boton("✏️ Cambiar propósito", "prop"),), (marca,), (Boton("💾 Copias", "copias"),))
+        await self._decir(mensaje, texto, filas)
+
+    async def _sensible(self, persona: Persona, mensaje: Mensaje, sensible: bool) -> None:
+        await self._directorio.marcar_sensible(persona, sensible)
+        await self._decir(mensaje, f"Espacio marcado como {'' if sensible else 'no '}sensible.")
+
+    async def _elegir_copias(self, persona: Persona, mensaje: Mensaje, eleccion: str) -> None:
+        if eleccion in ("1", "2"):
+            await self._directorio.elegir_copias(persona, int(eleccion))
+        elif eleccion:
+            return
+        actual = (await self._directorio.espacio(persona)).copias or self._copias
+        total = sum(c.capacidad for c in self._cuentas)
+        doble = min(total // 2, total - max((c.capacidad for c in self._cuentas), default=0))
+        simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")
+        texto = (
+            "💾 Cómo guardar los archivos\n\n"
+            f"{simple_marca} Simple: una copia. Más espacio (unos {_gb(total)}).\n"
+            f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {_gb(doble)}).\n\n"
+            "El cambio vale para lo que envíes desde ahora."
+        )
+        botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))
+        await self._decir(mensaje, texto, (botones, (Boton("⬅️ Ajustes", "aj"),)))

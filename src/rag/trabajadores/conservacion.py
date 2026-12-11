@@ -1,4 +1,4 @@
-"""Trae cada archivo recibido, lo conserva y avisa "Recibido" (E2, RQF-14)."""
+"""Trae cada archivo recibido, lo conserva y mantiene el aviso de su tanda (E2, RQF-14)."""
 
 import asyncio
 import logging
@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.aviso import aviso_de
 from rag.dominio.tarea import Tarea
 from rag.puertos.bandeja import ColaDeTareas
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -51,23 +52,34 @@ class Trabajador:
             await self._hacer(tarea)
 
     async def _hacer(self, tarea: Tarea) -> None:
-        conservado = False
         try:
+            with suppress(ErrorDeCanal):
+                await self._avisar(tarea, hecha=False)
             with tempfile.TemporaryDirectory() as temporal:
                 original = Path(temporal) / "original"
                 await self._canal.descargar(tarea.adjunto, original)
-                archivo = await self._almacen.conservar(tarea.espacio_id, original, tarea.actor)
-            conservado = True
-            await self._canal.enviar(tarea.conversacion, f"Recibido: {tarea.adjunto.nombre}")
+                archivo = await self._almacen.conservar(
+                    tarea.espacio_id, original, tarea.actor, tarea.copias
+                )
+            # Si no se puede confirmar, la tarea se repite: la persona debe enterarse.
+            await self._avisar(tarea, hecha=True)
             await self._cola.terminar(tarea, archivo.id)
         except Exception as error:
             # Cualquier fallo deja la tarea para después: nada recibido se abandona (RQF-13).
             registro.warning("tarea_fallida", exc_info=True, extra={"tarea": str(tarea.id)})
             espera = ESPERAS[min(tarea.intentos, len(ESPERAS)) - 1]
             await self._cola.reintentar(tarea, self._reloj.ahora() + espera, type(error).__name__)
-            if tarea.intentos == 1 and not conservado:
-                with suppress(ErrorDeCanal):
-                    await self._canal.enviar(
-                        tarea.conversacion,
-                        f"Aún no pude guardar {tarea.adjunto.nombre}; lo voy a reintentar.",
-                    )
+            with suppress(ErrorDeCanal):
+                await self._avisar(tarea, hecha=False)
+
+    async def _avisar(self, tarea: Tarea, hecha: bool) -> None:
+        tanda = await self._cola.tanda(tarea, hecha)
+        texto, botones = aviso_de(tanda)
+        if tanda.aviso:
+            try:
+                await self._canal.editar(tarea.conversacion, tanda.aviso, texto, botones)
+                return
+            except ErrorDeCanal:
+                registro.warning("aviso_sin_editar", exc_info=True)  # quizá lo borraron
+        enviado = await self._canal.enviar(tarea.conversacion, texto, botones)
+        await self._cola.anotar_aviso(tarea, enviado)

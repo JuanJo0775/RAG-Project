@@ -29,8 +29,8 @@ async def _una(
 async def persona(url: str, canal: str, remitente: str) -> tuple[Any, ...] | None:
     return await _una(
         url,
-        "SELECT u.id, m.espacio_id, m.rol, e.proposito FROM usuario u"
-        " JOIN membresia m ON m.usuario_id = u.id JOIN espacio e ON e.id = m.espacio_id"
+        "SELECT u.id, m.espacio_id, m.rol FROM usuario u"
+        " JOIN membresia m ON m.usuario_id = u.id"
         " WHERE u.canal = %s AND u.id_en_canal = %s AND u.estado = 'activo'"
         " ORDER BY m.rol = 'administrador' DESC LIMIT 1",
         (canal, remitente),
@@ -60,15 +60,17 @@ async def anotar_desconocido(url: str, canal: str, remitente: str, ahora: dateti
     )
 
 
-async def anotar_fallo(url: str, canal: str, remitente: str, ahora: datetime) -> None:
-    await _una(
+async def anotar_fallo(url: str, canal: str, remitente: str, ahora: datetime) -> bool:
+    fila = await _una(
         url,
         "INSERT INTO intento AS i (canal, id_en_canal, ultimo, fallos) VALUES (%s, %s, %s, 1)"
         " ON CONFLICT (canal, id_en_canal) DO UPDATE SET ultimo = EXCLUDED.ultimo,"
         " fallos = CASE WHEN i.fallos >= 4 THEN 0 ELSE i.fallos + 1 END,"
-        " bloqueado_hasta = CASE WHEN i.fallos >= 4 THEN %s ELSE i.bloqueado_hasta END",
+        " bloqueado_hasta = CASE WHEN i.fallos >= 4 THEN %s ELSE i.bloqueado_hasta END"
+        " RETURNING fallos = 0",
         (canal, remitente, ahora, ahora + timedelta(hours=24)),
     )
+    return bool(fila and fila[0])
 
 
 async def tomar_tarea(url: str, ahora: datetime) -> tuple[Any, ...] | None:
@@ -79,9 +81,10 @@ async def tomar_tarea(url: str, ahora: datetime) -> tuple[Any, ...] | None:
         " OR (estado = 'en_curso' AND bloqueada_hasta <= %s)"
         " ORDER BY no_antes_de, id FOR UPDATE SKIP LOCKED LIMIT 1)"
         " UPDATE tarea t SET estado = 'en_curso', intentos = t.intentos + 1,"
-        " bloqueada_hasta = %s FROM elegida, recepcion r"
-        " WHERE t.id = elegida.id AND r.id = t.recepcion_id"
-        " RETURNING t.id, t.espacio_id, r.conversacion, r.usuario_id, t.adjunto, t.intentos",
+        " bloqueada_hasta = %s FROM elegida, recepcion r, espacio e"
+        " WHERE t.id = elegida.id AND r.id = t.recepcion_id AND e.id = t.espacio_id"
+        " RETURNING t.id, t.espacio_id, r.conversacion, r.usuario_id, t.adjunto, t.intentos,"
+        " coalesce(t.tanda_id, t.id), e.copias",
         (ahora, ahora, ahora + BLOQUEO_DE_TAREA),
     )
 

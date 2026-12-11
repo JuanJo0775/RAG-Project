@@ -170,3 +170,16 @@ def test_adr022_si_la_primera_cuenta_falla_la_copia_va_a_otra(tmp_path: Path) ->
     origen.write_bytes(b"contenido")
     asyncio.run(almacen.conservar(uuid7(), origen, "prueba"))
     assert [len(cuenta.objetos) for cuenta in cuentas] == [1, 0]
+
+
+def test_si_el_espacio_pide_doble_reenviar_anade_la_segunda_copia(tmp_path: Path) -> None:
+    cuentas = tres()
+    almacen = Almacen(cuentas, CifradorAesGcm(bytes(32)), RepositorioFalso())
+    origen = tmp_path / "origen"
+    origen.write_bytes(CONTENIDO)
+    asyncio.run(almacen.conservar(ESPACIO, origen, "u"))
+    assert len(con_objetos(*cuentas)) == 1
+    asyncio.run(almacen.conservar(ESPACIO, origen, "u", copias=2))
+    assert len(con_objetos(*cuentas)) == 2
+    asyncio.run(almacen.conservar(ESPACIO, origen, "u", copias=1))
+    assert len(con_objetos(*cuentas)) == 2  # pasar a simple no borra

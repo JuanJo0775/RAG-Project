@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
+from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
@@ -21,6 +22,7 @@ from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen
 from rag.puertos.canal import ErrorDeCanal
@@ -92,19 +94,44 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
     bandeja = BandejaPostgres(url)
+    repositorio = RepositorioPostgres(url)
     almacen = Almacen(
         cuentas,
         CifradorAesGcm(datos.almacen.clave_maestra),
-        RepositorioPostgres(url),
+        repositorio,
         datos.almacen.copias,
     )
-    recepcion = Recepcion(DirectorioPostgres(url), bandeja, canal, reloj, datos.admin)
+    directorio = DirectorioPostgres(url)
+    pantallas = Pantallas(
+        directorio,
+        CatalogoPostgres(url),
+        almacen,
+        cuentas,
+        repositorio,
+        canal,
+        reloj,
+        datos.almacen.copias,
+    )
+    recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)
     secreto = secreto_de_webhook(datos.token)
+    toques: set[asyncio.Task[bool]] = set()
+
+    def al_terminar(tarea: asyncio.Task[bool]) -> None:
+        toques.discard(tarea)
+        if not tarea.cancelled() and (error := tarea.exception()):
+            registro.error("toque_fallido", exc_info=error)
 
     async def atender(actualizacion: object) -> None:
         mensaje = traducir(actualizacion)
-        if mensaje is not None and await recepcion.atender(mensaje):
+        if mensaje is None:
+            return
+        if mensaje.toque:
+            # Recuperar un archivo tarda; si Telegram espera, repite el toque.
+            tarea = asyncio.create_task(recepcion.atender(mensaje))
+            toques.add(tarea)
+            tarea.add_done_callback(al_terminar)
+        elif await recepcion.atender(mensaje):
             trabajador.despertar()
 
     @asynccontextmanager
@@ -118,14 +145,16 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         if datos.url_publica:
             try:
                 await canal.registrar_webhook(f"{datos.url_publica}/telegram", secreto)
+                await canal.presentarse(datos.admin)
             except ErrorDeCanal:
                 registro.warning("webhook_sin_registrar", exc_info=True)
         try:
             yield
         finally:
-            tarea.cancel()
-            with suppress(asyncio.CancelledError):
-                await tarea
+            for pendiente in (tarea, *toques):
+                pendiente.cancel()
+                with suppress(asyncio.CancelledError):
+                    await pendiente
             await canal.cerrar()
             carpeta.cleanup()
 

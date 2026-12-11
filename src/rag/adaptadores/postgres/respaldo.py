@@ -17,6 +17,7 @@ TABLAS = (
     "copia",
     "uso_de_cuenta",
     "recepcion",
+    "tanda",
     "tarea",
     "invitacion",
     "intento",

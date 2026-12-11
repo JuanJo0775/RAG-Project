@@ -1,6 +1,6 @@
 # Bot de Telegram: interfaz y «Mis archivos»: diseño
 
-Estado: **propuesto** (11-dic-2026). Requisitos: RQF-14, RQF-15, RQF-38 a RQF-40, RQF-44, RQF-49,
+Estado: aprobado (11-dic-2026). Requisitos: RQF-14, RQF-15, RQF-38 a RQF-40, RQF-44, RQF-49,
 DK-05, DK-06, DS-02. Base: C07 §5 y §6, C08 §2 y §5.
 
 ## Intención

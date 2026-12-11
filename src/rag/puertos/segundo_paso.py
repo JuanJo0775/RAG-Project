@@ -20,12 +20,12 @@ class SegundoPaso(Protocol):
         """None si Control todavía no se activó para esta persona."""
         ...
 
-    async def aceptar(self, usuario_id: UUID, paso: int) -> bool:
-        """Anota el paso usado; falso si otro intento ya lo había usado."""
+    async def aceptar(self, usuario_id: UUID, paso: int, ahora: datetime) -> bool:
+        """Anota el paso usado; falso si ya se usó o si el factor está bloqueado."""
         ...
 
-    async def gastar_respaldo(self, usuario_id: UUID, huella: str) -> bool:
-        """Un código de respaldo sirve una sola vez."""
+    async def gastar_respaldo(self, usuario_id: UUID, huella: str, ahora: datetime) -> bool:
+        """Un código de respaldo sirve una sola vez, y no con el factor bloqueado."""
         ...
 
     async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:

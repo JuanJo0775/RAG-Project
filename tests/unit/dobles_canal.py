@@ -330,17 +330,21 @@ class SegundoPasoFalso:
     async def abrir(self, usuario_id: UUID) -> Factor | None:
         return self.factores.get(usuario_id)
 
-    async def aceptar(self, usuario_id: UUID, paso: int) -> bool:
+    @staticmethod
+    def _bloqueado(factor: Factor, ahora: datetime) -> bool:
+        return factor.bloqueado_hasta is not None and factor.bloqueado_hasta > ahora
+
+    async def aceptar(self, usuario_id: UUID, paso: int, ahora: datetime) -> bool:
         factor = self.factores[usuario_id]
-        if paso <= factor.ultimo_paso:
+        if paso <= factor.ultimo_paso or self._bloqueado(factor, ahora):
             return False
         self.factores[usuario_id] = replace(factor, ultimo_paso=paso, bloqueado_hasta=None)
         self.fallos[usuario_id] = 0
         return True
 
-    async def gastar_respaldo(self, usuario_id: UUID, huella: str) -> bool:
+    async def gastar_respaldo(self, usuario_id: UUID, huella: str, ahora: datetime) -> bool:
         factor = self.factores[usuario_id]
-        if huella not in factor.respaldo:
+        if huella not in factor.respaldo or self._bloqueado(factor, ahora):
             return False
         quedan = tuple(h for h in factor.respaldo if h != huella)
         self.factores[usuario_id] = replace(factor, respaldo=quedan, bloqueado_hasta=None)
@@ -348,6 +352,8 @@ class SegundoPasoFalso:
         return True
 
     async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        if self._bloqueado(self.factores[usuario_id], ahora):
+            return False
         self.fallos[usuario_id] = self.fallos.get(usuario_id, 0) + 1
         if self.fallos[usuario_id] < 5:
             return False

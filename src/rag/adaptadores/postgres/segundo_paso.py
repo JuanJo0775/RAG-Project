@@ -22,11 +22,11 @@ class SegundoPasoPostgres:
         secreto = self._boveda.abrir(bytes(sellado)).decode()
         return Factor(secreto, int(ultimo_paso), tuple(respaldo), bloqueado)
 
-    async def aceptar(self, usuario_id: UUID, paso: int) -> bool:
-        return await sistema.aceptar_paso(self._url, usuario_id, paso)
+    async def aceptar(self, usuario_id: UUID, paso: int, ahora: datetime) -> bool:
+        return await sistema.aceptar_paso(self._url, usuario_id, paso, ahora)
 
-    async def gastar_respaldo(self, usuario_id: UUID, huella: str) -> bool:
-        return await sistema.gastar_respaldo(self._url, usuario_id, huella)
+    async def gastar_respaldo(self, usuario_id: UUID, huella: str, ahora: datetime) -> bool:
+        return await sistema.gastar_respaldo(self._url, usuario_id, huella, ahora)
 
     async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:
         return await sistema.fallar_factor(self._url, usuario_id, ahora)

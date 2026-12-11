@@ -95,10 +95,10 @@ class Control:
         texto = mensaje.texto.strip().lower()
         paso = totp.verificar(factor.secreto, texto, ahora, factor.ultimo_paso)
         if paso is not None:
-            valido = await self._segundo_paso.aceptar(usuario, paso)
+            valido = await self._segundo_paso.aceptar(usuario, paso, ahora)
         elif RESPALDO.fullmatch(texto):
             valido = await self._segundo_paso.gastar_respaldo(
-                usuario, totp.huella(texto, self._clave)
+                usuario, totp.huella(texto, self._clave), ahora
             )
         else:
             valido = False

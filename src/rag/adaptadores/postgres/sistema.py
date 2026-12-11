@@ -304,23 +304,25 @@ async def guardar_factor(url: str, usuario_id: UUID, sellado: bytes, respaldo: l
     )
 
 
-async def aceptar_paso(url: str, usuario_id: UUID, paso: int) -> bool:
+async def aceptar_paso(url: str, usuario_id: UUID, paso: int, ahora: datetime) -> bool:
     """Atómico: de dos intentos con el mismo paso, solo uno entra."""
     fila = await _una(
         url,
         "UPDATE segundo_factor SET ultimo_paso = %s, fallos = 0, bloqueado_hasta = NULL"
-        " WHERE usuario_id = %s AND ultimo_paso < %s RETURNING 1",
-        (paso, usuario_id, paso),
+        " WHERE usuario_id = %s AND ultimo_paso < %s"
+        " AND (bloqueado_hasta IS NULL OR bloqueado_hasta <= %s) RETURNING 1",
+        (paso, usuario_id, paso, ahora),
     )
     return fila is not None
 
 
-async def gastar_respaldo(url: str, usuario_id: UUID, huella: str) -> bool:
+async def gastar_respaldo(url: str, usuario_id: UUID, huella: str, ahora: datetime) -> bool:
     fila = await _una(
         url,
         "UPDATE segundo_factor SET respaldo = array_remove(respaldo, %s), fallos = 0,"
-        " bloqueado_hasta = NULL WHERE usuario_id = %s AND %s = ANY(respaldo) RETURNING 1",
-        (huella, usuario_id, huella),
+        " bloqueado_hasta = NULL WHERE usuario_id = %s AND %s = ANY(respaldo)"
+        " AND (bloqueado_hasta IS NULL OR bloqueado_hasta <= %s) RETURNING 1",
+        (huella, usuario_id, huella, ahora),
     )
     return fila is not None
 
@@ -333,8 +335,9 @@ async def fallar_factor(url: str, usuario_id: UUID, ahora: datetime) -> bool:
         " bloqueado_hasta = CASE WHEN fallos >= 4 THEN %s::timestamptz + interval '24 hours'"
         " ELSE bloqueado_hasta END,"
         " fallos = CASE WHEN fallos >= 4 THEN 0 ELSE fallos + 1 END"
-        " WHERE usuario_id = %s RETURNING fallos = 0",
-        (ahora, usuario_id),
+        " WHERE usuario_id = %s AND (bloqueado_hasta IS NULL OR bloqueado_hasta <= %s)"
+        " RETURNING fallos = 0",
+        (ahora, usuario_id, ahora),
     )
     return bool(fila and fila[0])
 

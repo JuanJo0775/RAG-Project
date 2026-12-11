@@ -47,10 +47,10 @@ def test_rnf50_un_paso_usado_no_vuelve_a_servir_ni_uno_anterior(base: str) -> No
         usuario = await _usuario(base)
         factor = SegundoPasoPostgres(base, CLAVE)
         await factor.guardar(usuario, SECRETO, [])
-        assert await factor.aceptar(usuario, 100) is True
-        assert await factor.aceptar(usuario, 100) is False
-        assert await factor.aceptar(usuario, 99) is False
-        assert await factor.aceptar(usuario, 101) is True
+        assert await factor.aceptar(usuario, 100, AHORA) is True
+        assert await factor.aceptar(usuario, 100, AHORA) is False
+        assert await factor.aceptar(usuario, 99, AHORA) is False
+        assert await factor.aceptar(usuario, 101, AHORA) is True
         abierto = await factor.abrir(usuario)
         assert abierto is not None and abierto.ultimo_paso == 101
 
@@ -63,9 +63,9 @@ def test_rqf67_un_codigo_de_respaldo_sirve_una_vez(base: str) -> None:
         factor = SegundoPasoPostgres(base, CLAVE)
         huella = totp.huella("abcde-fghij", CLAVE)
         await factor.guardar(usuario, SECRETO, [huella, totp.huella("zzzzz-yyyyy", CLAVE)])
-        assert await factor.gastar_respaldo(usuario, "otra") is False
-        assert await factor.gastar_respaldo(usuario, huella) is True
-        assert await factor.gastar_respaldo(usuario, huella) is False
+        assert await factor.gastar_respaldo(usuario, "otra", AHORA) is False
+        assert await factor.gastar_respaldo(usuario, huella, AHORA) is True
+        assert await factor.gastar_respaldo(usuario, huella, AHORA) is False
         abierto = await factor.abrir(usuario)
         assert abierto is not None and len(abierto.respaldo) == 1
 
@@ -78,7 +78,7 @@ def test_rqf67_el_quinto_fallo_bloquea_24_horas_y_un_acierto_reinicia_la_cuenta(
         factor = SegundoPasoPostgres(base, CLAVE)
         await factor.guardar(usuario, SECRETO, [])
         assert [await factor.fallar(usuario, AHORA) for _ in range(4)] == [False] * 4
-        assert await factor.aceptar(usuario, 5) is True
+        assert await factor.aceptar(usuario, 5, AHORA) is True
         assert [await factor.fallar(usuario, AHORA) for _ in range(4)] == [False] * 4
         assert await factor.fallar(usuario, AHORA) is True
         abierto = await factor.abrir(usuario)
@@ -158,3 +158,32 @@ def test_rqf67_totp_admin_muestra_una_vez_el_secreto_y_los_codigos(
     assert main(["totp-admin"]) == 2 and "--reiniciar" in capsys.readouterr().err
     assert main(["totp-admin", "--reiniciar"]) == 0
     assert secreto not in capsys.readouterr().out.split("secret=")[1].split("&")[0]
+
+
+def test_rnf50_el_bloqueo_lo_hace_cumplir_la_base_aunque_otro_intento_ya_lo_leyo(base: str) -> None:
+    """Dos mensajes a la vez: uno lee «sin bloqueo» y el otro bloquea; el primero no debe entrar."""
+
+    async def caso() -> None:
+        usuario = await _usuario(base)
+        factor = SegundoPasoPostgres(base, CLAVE)
+        huella = totp.huella("abcde-fghij", CLAVE)
+        await factor.guardar(usuario, SECRETO, [huella])
+        for _ in range(5):
+            await factor.fallar(usuario, AHORA)
+        # Ya bloqueado: ni un paso nuevo ni un código de respaldo válidos entran.
+        assert await factor.aceptar(usuario, 500, AHORA) is False
+        assert await factor.gastar_respaldo(usuario, huella, AHORA) is False
+        abierto = await factor.abrir(usuario)
+        assert abierto is not None and abierto.bloqueado_hasta == AHORA + timedelta(hours=24)
+        assert abierto.ultimo_paso == 0 and abierto.respaldo == (huella,)  # nada se gastó
+        # Un fallo más no alarga ni reinicia el bloqueo.
+        assert await factor.fallar(usuario, AHORA + timedelta(hours=1)) is False
+        abierto = await factor.abrir(usuario)
+        assert abierto is not None and abierto.bloqueado_hasta == AHORA + timedelta(hours=24)
+        # Pasadas las 24 horas, vuelve a servir y limpia el bloqueo.
+        despues = AHORA + timedelta(hours=25)
+        assert await factor.aceptar(usuario, 500, despues) is True
+        abierto = await factor.abrir(usuario)
+        assert abierto is not None and abierto.bloqueado_hasta is None
+
+    ejecutar(caso())

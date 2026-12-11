@@ -71,6 +71,6 @@ instalar nada.
 
 1. **Excepción a C07 §5:** las solicitudes guardan datos de desconocidos. Hay que actualizar C07 y C08 cuando
    se haga la entrega 2.
-2. **Administración como usuario:** AMP-002 no dice cuánta nube tiene la administración. Propongo la misma
-   asignación por defecto (5 GB), que ella misma puede subir.
+2. **Administración como usuario (decidido 11-dic):** su nube es su espacio privado, de 5 GB por defecto, y la
+   cambia ella misma desde Control.
 3. **Quitar a un miembro y su cuota:** lo que subió sigue contando en la nube del dueño. Se dice en el aviso.

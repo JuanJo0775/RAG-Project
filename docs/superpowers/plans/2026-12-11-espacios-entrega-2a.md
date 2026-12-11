@@ -33,6 +33,10 @@
 
 ---
 
+## Ampliación pedida el 2026-12-11: vaciar el espacio
+
+La persona pidió poder **limpiar su espacio y dejarlo vacío**. Se agrega «🧹 Vaciar este espacio» (solo el dueño, escribiendo el nombre exacto; vale también para su único espacio). La migración 0007 suma `espacio.vaciar_pendiente boolean NOT NULL DEFAULT false`. La Tarea 1 hace que la admisión de archivos rechace mientras esté marcado (motivo `vaciando`, con aviso). La Tarea 3 agrega la acción y la pantalla (`esp:vaciar`, mismo diálogo de nombre con `pendiente="vaciar:<hex>"`) y `Espacios.vaciar(persona, escrito) -> None`. La Tarea 4 hace que el servicio también vacíe los espacios marcados (objetos en nube primero, luego filas de `ajuste_copia`, `tanda`, `tarea`, `recepcion`, `copia`, `archivo`; conserva espacio, miembros, invitaciones y eventos) y baje la marca. Pruebas: `test_rqf65_vaciar_deja_el_espacio_sin_archivos_ni_objetos_y_conserva_miembros`, `test_rqf65_mientras_se_vacia_no_se_admiten_archivos`, `test_rqf65_vaciar_pide_el_nombre_y_vale_con_un_solo_espacio`.
+
 ## Mapa de archivos
 
 - `migraciones/versions/0007_papelera_y_copias.py` (crear): estado y fecha de papelera del espacio, tabla del sistema `ajuste_copia`.

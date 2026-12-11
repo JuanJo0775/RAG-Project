@@ -18,6 +18,9 @@ cuota. La administración sigue sin ver nunca el contenido de un espacio.
 4. Avisar al dueño cuando alguien entra con su enlace y a la administración cuando se usa una
    invitación de persona nueva.
 
+5. Vaciar un espacio (pedido el mismo día): el dueño lo deja sin archivos, escribiendo el nombre,
+   sin borrar el espacio ni sacar a sus miembros; es inmediato (sin papelera) y también depura las nubes.
+
 ## No metas
 
 - Solicitudes de acceso, límite de usuarios del sistema, PIN/TOTP de usuarios (Entrega 2B).

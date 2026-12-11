@@ -12,7 +12,7 @@ import psycopg
 
 from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
 from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
-from rag.dominio.persona import ADMINISTRADOR
+from rag.dominio.persona import ADMINISTRADOR, transicion_valida
 from rag.puertos.espacios import LimiteExcedido
 
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
@@ -440,6 +440,36 @@ async def fijar_limites(url: str, usuario_id: UUID, por: UUID, cambios: dict[str
         ).fetchone()
         if fila is not None:
             await anotar_evento(c, fila[0], por, "limites", usuario_id)
+
+
+ACCION_DE_ESTADO = {"suspendido": "suspender", "activo": "reactivar", "revocado": "revocar"}
+
+
+async def cambiar_estado_usuario(url: str, usuario_id: UUID, estado: str, por: UUID) -> bool:
+    """Cambia el estado si la transición vale y corta su sesión de inmediato (RQF-63)."""
+    if usuario_id == por:
+        return False
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute("SELECT estado FROM usuario WHERE id = %s FOR UPDATE", (usuario_id,))
+        ).fetchone()
+        if fila is None or not transicion_valida(str(fila[0]), estado):
+            return False
+        await c.execute("UPDATE usuario SET estado = %s WHERE id = %s", (estado, usuario_id))
+        await c.execute(
+            "UPDATE sesion SET modo = 'mi_espacio', control_hasta = NULL, pendiente = NULL,"
+            " espacio_activo = NULL WHERE usuario_id = %s",
+            (usuario_id,),
+        )
+        primero = await (
+            await c.execute(
+                "SELECT id FROM espacio WHERE dueno_id = %s ORDER BY creado_en LIMIT 1",
+                (usuario_id,),
+            )
+        ).fetchone()
+        if primero is not None:
+            await anotar_evento(c, primero[0], por, ACCION_DE_ESTADO[estado], usuario_id)
+    return True
 
 
 async def uso_de_nube(url: str) -> tuple[int, int]:

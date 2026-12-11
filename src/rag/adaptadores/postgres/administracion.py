@@ -1,6 +1,7 @@
 """La administración del sistema sobre PostgreSQL: solo cifras de los demás (ADR-020, RNF-45)."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from rag.adaptadores.postgres import sistema
@@ -59,6 +60,11 @@ class AdministracionPostgres:
         await sistema.fijar_limites(
             self._url, usuario_id, por, {k: v for k, v in cambios.items() if v is not None}
         )
+
+    async def cambiar_estado(
+        self, usuario_id: UUID, estado: Literal["activo", "suspendido", "revocado"], *, por: UUID
+    ) -> bool:
+        return await sistema.cambiar_estado_usuario(self._url, usuario_id, estado, por)
 
     async def nube(self, capacidad: int) -> Nube:
         asignado, ocupado = await sistema.uso_de_nube(self._url)

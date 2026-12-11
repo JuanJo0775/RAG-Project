@@ -54,3 +54,18 @@ class Cupo:
     espacios: int
     maximo: int
     doble: bool = True  # si la administración le permite guardar con dos copias
+
+
+# Del estado de un usuario al siguiente (RQF-63). Un revocado no vuelve.
+TRANSICIONES = frozenset(
+    {
+        ("activo", "suspendido"),
+        ("suspendido", "activo"),
+        ("activo", "revocado"),
+        ("suspendido", "revocado"),
+    }
+)
+
+
+def transicion_valida(actual: str, nuevo: str) -> bool:
+    return (actual, nuevo) in TRANSICIONES

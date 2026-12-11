@@ -4,13 +4,14 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
-from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen
+from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen, transicion_valida
 from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
@@ -398,6 +399,7 @@ class AdministracionFalsa:
         self.limites: dict[UUID, dict[str, int | bool]] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.eventos: list[tuple[UUID, UUID, dict[str, object]]] = []
+        self.estados: dict[UUID, str] = {}
 
     def _de(self, usuario_id: UUID) -> dict[str, int | bool]:
         return self.limites.setdefault(
@@ -421,7 +423,7 @@ class AdministracionFalsa:
             vistos[persona.usuario_id] = ResumenUsuario(
                 persona.usuario_id,
                 self.directorio.nombres.get(remitente, ""),
-                "activo",
+                self.estados.get(persona.usuario_id, "activo"),
                 int(lim["asignacion_bytes"]),
                 sum(r.tamano_bytes for r in propios),
                 sum(r.ocupado_bytes for r in propios),
@@ -444,6 +446,16 @@ class AdministracionFalsa:
         hechos = {k: v for k, v in cambios.items() if v is not None}
         self._de(usuario_id).update(hechos)
         self.eventos.append((por, usuario_id, dict(hechos)))
+
+    async def cambiar_estado(
+        self, usuario_id: UUID, estado: Literal["activo", "suspendido", "revocado"], *, por: UUID
+    ) -> bool:
+        if usuario_id == por or not transicion_valida(
+            self.estados.get(usuario_id, "activo"), estado
+        ):
+            return False
+        self.estados[usuario_id] = estado
+        return True
 
     async def nube(self, capacidad: int) -> Nube:
         await self.usuarios()  # que todos tengan sus límites

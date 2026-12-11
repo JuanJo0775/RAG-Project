@@ -31,6 +31,7 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 | ADR-019 | Archivos repetidos: se reconocen solo dentro de un espacio | Aceptado |
 | ADR-020 | Un único módulo de sistema consulta entre espacios | Aceptado |
 | ADR-021 | Respaldo opcional en un disco físico | Aceptado |
+| ADR-022 | Una sola copia por defecto en el MVP | Aceptado |
 
 ## Modelo y datos
 
@@ -188,4 +189,11 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 - **Descartadas:** copia automática (el disco no está siempre conectado); `pg_dump` (otra herramienta, con versión atada al servidor).
 - **Consecuencias:** quien lo usa guarda la clave maestra aparte; una tabla nueva se agrega a la lista del respaldo (una prueba lo exige). Lee entre espacios por `sistema.py` (ADR-020), solo al ejecutarlo la persona dueña.
 - **Origen:** C02, pedido del 08-dic-2026.
+
+### ADR-022 · Una sola copia por defecto en el MVP
+- **Contexto:** hay una cuenta gratuita por proveedor; con dos copias el espacio útil baja de 45 GB a unos 22 GB.
+- **Decisión:** cada original se guarda una vez, verificado, en la cuenta con más espacio libre; `RAG_COPIAS=2` devuelve la doble copia. Reemplaza la doble copia obligatoria de ADR-006 y de RQF-02 mientras dure el MVP.
+- **Descartadas:** mantener dos copias; pagar almacenamiento (D3-O, más adelante).
+- **Consecuencias:** si se pierde o cierran una cuenta, se pierden sus archivos salvo que estén en el respaldo en disco (ADR-021). Subir a 2 después no duplica solo lo ya guardado.
+- **Origen:** decisión del dueño del 11-dic-2026.
 

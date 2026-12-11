@@ -32,7 +32,7 @@ def _codigo(texto: str) -> str | None:
 
 
 def _bienvenida(persona: Persona) -> str:
-    saludo = "Hola. Guardo tus fotos, documentos y audios, cifrados y en dos nubes. "
+    saludo = "Hola. Guardo tus fotos, documentos y audios, cifrados en la nube. "
     saludo += "Envía como archivo las fotos importantes para no perder calidad."
     if persona.proposito is None and persona.rol == ADMINISTRADOR:
         saludo += "\n\nAntes de empezar: ¿para qué es este espacio?"

@@ -107,7 +107,7 @@ def test_rqf13_una_tarea_tomada_vuelve_si_vence_su_bloqueo(base: str) -> None:
         assert vence is not None and vence > ahora
         de_nuevo = await bandeja.tomar(vence)
         assert de_nuevo is not None and de_nuevo.intentos == 2
-        await bandeja.reintentar(de_nuevo, vence + timedelta(minutes=5), "SinDosCopias")
+        await bandeja.reintentar(de_nuevo, vence + timedelta(minutes=5), "SinCopias")
         assert await bandeja.proxima() == vence + timedelta(minutes=5)
         ultima = await bandeja.tomar(vence + timedelta(minutes=5))
         assert ultima is not None

@@ -55,10 +55,8 @@ personas.</p>
 
 <h2>Dónde se guarda</h2>
 <ul>
-  <li>Los archivos originales se cifran antes de salir y se guardan en dos proveedores distintos
-      entre Google Drive, MEGA y Box, en cuentas dedicadas al proyecto. Esos proveedores solo
-      reciben
-      datos cifrados.</li>
+  <li>Los archivos originales se cifran antes de salir y se guardan en Google Drive, MEGA o Box,
+      en cuentas dedicadas al proyecto. Esos proveedores solo reciben datos cifrados.</li>
   <li>El servicio y su base de datos funcionan en Render y Neon, en Estados Unidos.</li>
 </ul>
 

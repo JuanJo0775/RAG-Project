@@ -1,4 +1,4 @@
-"""RQF-02, RQF-13, RQF-14: "Recibido" solo con dos copias, y reintentos sin consultar en bucle."""
+"""RQF-02, RQF-13, RQF-14: "Recibido" solo con las copias hechas, y reintentos sin sondeo."""
 
 import asyncio
 from datetime import datetime, timedelta
@@ -50,7 +50,7 @@ class Escena:
         self.canal = CanalFalso()
         self.canal.archivos["ref"] = b"hola"
         self.cuentas = [CuentaFalsa("a", "uno"), CuentaFalsa("b", "dos")]
-        almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), RepositorioFalso())
+        almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), RepositorioFalso(), copias=2)
         self.cola = ColaFalsa(self.reloj)
         self.trabajador = Trabajador(self.cola, almacen, self.canal, self.reloj)
 

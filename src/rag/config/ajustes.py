@@ -29,6 +29,7 @@ class AjustesAlmacen:
     rclone: Path
     rclone_config: Path  # semilla; la copia viva va cifrada en la base
     cuentas: tuple[CuentaConfigurada, ...]
+    copias: int = 1  # ADR-022
 
 
 @dataclass(frozen=True)
@@ -96,13 +97,17 @@ def cargar_almacen(entorno: Mapping[str, str]) -> AjustesAlmacen:
     clave = clave_maestra(entorno)
     _exigir(entorno, "RAG_RCLONE_CONFIG")
     cuentas = tuple(_cuenta(c) for c in (entorno.get("RAG_CUENTAS") or CUENTAS).split(","))
-    if len({c.proveedor for c in cuentas}) < 2:
-        raise ErrorDeConfiguracion("RAG_CUENTAS necesita al menos dos proveedores distintos")
+    texto = (entorno.get("RAG_COPIAS") or "1").strip()
+    if texto not in ("1", "2"):
+        raise ErrorDeConfiguracion("RAG_COPIAS debe ser 1 o 2")
+    if len({c.proveedor for c in cuentas}) < int(texto):
+        raise ErrorDeConfiguracion("RAG_CUENTAS necesita un proveedor distinto por cada copia")
     return AjustesAlmacen(
         clave_maestra=clave,
         rclone=Path(entorno.get("RAG_RCLONE") or "rclone"),
         rclone_config=Path(entorno["RAG_RCLONE_CONFIG"]),
         cuentas=cuentas,
+        copias=int(texto),
     )
 
 

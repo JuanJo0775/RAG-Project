@@ -29,7 +29,7 @@ from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
-from rag.puertos.espacios import Espacios
+from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ DEL_MENU = {
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
 SOLO_ADMIN = {"/personas", "/usuarios", "/invitar", "/revocar", "/ajustes", "/sensible"}
-BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "aj", "sens", "copias", "prop"}
+BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "aj", "sens", "copias", "copias_si", "prop"}
 BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego"}
 SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 
@@ -81,7 +81,7 @@ class Pantallas:
         reloj: Reloj,
         copias_por_defecto: int = 1,
         espacios: Espacios | None = None,
-        al_vaciar: Callable[[], None] | None = None,
+        despertar: Callable[[], None] | None = None,
         control: Control | None = None,
     ) -> None:
         self._directorio = directorio
@@ -93,8 +93,9 @@ class Pantallas:
         self._reloj = reloj
         self._copias = copias_por_defecto
         self._control = control
+        self._despertar = despertar
         self._espacios = (
-            PantallasDeEspacios(espacios, canal, reloj, al_vaciar) if espacios else None
+            PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
 
     async def esperando_codigo(self, persona: Persona) -> bool:
@@ -221,8 +222,8 @@ class Pantallas:
             await self._ajustes(persona, mensaje)
         elif accion == "sens":
             await self._sensible(persona, mensaje, resto == "1")
-        elif accion == "copias":
-            await self._elegir_copias(persona, mensaje, resto)
+        elif accion in ("copias", "copias_si"):
+            await self._elegir_copias(persona, mensaje, resto, accion == "copias_si")
         else:
             await self._proposito(persona, mensaje, accion)
 
@@ -353,13 +354,50 @@ class Pantallas:
     async def _permite_doble(self, persona: Persona) -> bool:
         return await self._espacios.permite_doble(persona) if self._espacios else True
 
-    async def _elegir_copias(self, persona: Persona, mensaje: Mensaje, eleccion: str) -> None:
+    async def _cambiar_copias(
+        self, persona: Persona, mensaje: Mensaje, nuevas: int, confirmado: bool
+    ) -> bool:
+        """Lo que ya está guardado también cambia: avisa antes y, si cabe, lo encola (RQF-61)."""
+        actual = (await self._directorio.espacio(persona)).copias or self._copias
+        pendientes = await self._directorio.archivos_por_ajustar(persona, nuevas)
+        if nuevas != actual and pendientes and not confirmado:
+            cuantos = f"{pendientes} archivo{'' if pendientes == 1 else 's'}"
+            if nuevas == 2:
+                texto = (
+                    f"Para dejar {cuantos} con doble copia se usa el doble de espacio de tu "
+                    "espacio en esos archivos. Se copian en segundo plano."
+                )
+            else:
+                texto = (
+                    f"Para dejar {cuantos} con una sola copia se borra la copia sobrante. "
+                    "Si esa nube falla o se cierra la cuenta, puedes perder el archivo."
+                )
+            botones = (Boton("Sí, cambiar", f"copias_si:{nuevas}"), Boton("No", "copias"))
+            await self._decir(mensaje, f"{texto}\n\n¿Cambiar?", (botones,))
+            return False
+        try:
+            await self._directorio.elegir_copias(persona, nuevas)
+        except LimiteExcedido:
+            await self._decir(
+                mensaje,
+                "El doble no cabe en el tamaño de este espacio. "
+                "Pídele a la administración más espacio, o libera archivos.",
+            )
+            return False
+        if pendientes and self._despertar is not None:
+            self._despertar()  # que la reposición o el retiro empiece ya
+        return True
+
+    async def _elegir_copias(
+        self, persona: Persona, mensaje: Mensaje, eleccion: str, confirmado: bool = False
+    ) -> None:
         permitida = await self._permite_doble(persona)
         if eleccion == "2" and not permitida:
             await self._decir(mensaje, "La administración no te permite guardar con doble copia.")
             return
         if eleccion in ("1", "2"):
-            await self._directorio.elegir_copias(persona, int(eleccion))
+            if not await self._cambiar_copias(persona, mensaje, int(eleccion), confirmado):
+                return
         elif eleccion:
             return
         actual = (await self._directorio.espacio(persona)).copias or self._copias

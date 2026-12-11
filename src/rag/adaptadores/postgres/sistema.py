@@ -339,6 +339,110 @@ async def vaciar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, escrito: 
     return None
 
 
+async def archivos_por_ajustar(url: str, espacio_id: UUID, copias: int) -> int:
+    """Archivos con menos copias que las pedidas (si son 2) o con más (si es 1)."""
+    comparacion = "< 2" if copias == 2 else "> 1"
+    fila = await _una(
+        url,
+        "SELECT count(*) FROM archivo a WHERE a.espacio_id = %s"  # noqa: S608 - constante
+        f" AND (SELECT count(*) FROM copia k WHERE k.archivo_id = a.id) {comparacion}"
+        " AND EXISTS (SELECT 1 FROM copia k WHERE k.archivo_id = a.id)",
+        (espacio_id,),
+    )
+    return int(fila[0]) if fila else 0
+
+
+async def elegir_copias(url: str, espacio_id: UUID, usuario_id: UUID, copias: int) -> None:
+    """Cambia las copias del espacio y encola una reposición o un retiro por archivo (RQF-61)."""
+    contrario = "retirar" if copias == 2 else "reponer"
+    accion = "reponer" if copias == 2 else "retirar"
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "SELECT tamano_bytes FROM espacio WHERE id = %s FOR UPDATE", (espacio_id,)
+            )
+        ).fetchone()
+        if fila is None:
+            return
+        if copias == 2:
+            falta = await (
+                await c.execute(
+                    "SELECT coalesce(sum(k.tamano), 0) FROM copia k WHERE k.espacio_id = %s"
+                    " AND (SELECT count(*) FROM copia o WHERE o.archivo_id = k.archivo_id) = 1",
+                    (espacio_id,),
+                )
+            ).fetchone()
+            fisico = await (
+                await c.execute(
+                    "SELECT (SELECT coalesce(sum(tamano), 0) FROM copia WHERE espacio_id = %s)"
+                    " + (SELECT coalesce(sum(reservado), 0) FROM tarea WHERE espacio_id = %s"
+                    " AND estado NOT IN ('hecha', 'rechazada'))",
+                    (espacio_id, espacio_id),
+                )
+            ).fetchone()
+            if fisico and falta and int(fisico[0]) + int(falta[0]) > int(fila[0]):
+                raise LimiteExcedido("ocupado")
+        await c.execute("UPDATE espacio SET copias = %s WHERE id = %s", (copias, espacio_id))
+        await c.execute(
+            "DELETE FROM ajuste_copia WHERE espacio_id = %s AND accion = %s"
+            " AND estado = 'pendiente'",
+            (espacio_id, contrario),
+        )
+        comparacion = "< 2" if copias == 2 else "> 1"
+        await c.execute(
+            "INSERT INTO ajuste_copia (id, espacio_id, archivo_id, accion)"  # noqa: S608 - constante
+            " SELECT gen_random_uuid(), a.espacio_id, a.id, %s FROM archivo a"
+            f" WHERE a.espacio_id = %s AND (SELECT count(*) FROM copia k WHERE k.archivo_id = a.id)"
+            f" {comparacion} AND EXISTS (SELECT 1 FROM copia k WHERE k.archivo_id = a.id)"
+            " ON CONFLICT (archivo_id, accion) DO UPDATE SET estado = 'pendiente', intentos = 0,"
+            " error = NULL, no_antes_de = now()",
+            (accion, espacio_id),
+        )
+        await anotar_evento(c, espacio_id, usuario_id, f"copias_{copias}", espacio_id)
+
+
+async def ajustes_pendientes(url: str, ahora: datetime) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT j.id, j.espacio_id, j.archivo_id, j.accion, j.intentos FROM ajuste_copia j"
+            " JOIN espacio e ON e.id = j.espacio_id WHERE j.estado = 'pendiente'"
+            " AND j.no_antes_de <= %s AND e.estado = 'activo' ORDER BY j.no_antes_de LIMIT 50",
+            (ahora,),
+        )
+        return await cursor.fetchall()
+
+
+async def cerrar_ajuste(url: str, ajuste_id: UUID) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        await c.execute("UPDATE ajuste_copia SET estado = 'hecha' WHERE id = %s", (ajuste_id,))
+
+
+async def fallar_ajuste(url: str, ajuste_id: UUID, error: str, no_antes_de: datetime) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        await c.execute(
+            "UPDATE ajuste_copia SET intentos = intentos + 1, error = %s, no_antes_de = %s"
+            " WHERE id = %s",
+            (error, no_antes_de, ajuste_id),
+        )
+
+
+async def quitar_copia(url: str, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
+    """Quita la fila de la copia y devuelve su tamaño a la cuenta (el objeto ya se borró)."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "DELETE FROM copia WHERE espacio_id = %s AND archivo_id = %s AND cuenta = %s"
+                " RETURNING tamano",
+                (espacio_id, archivo_id, cuenta),
+            )
+        ).fetchone()
+        if fila:
+            await c.execute(
+                "UPDATE uso_de_cuenta SET usado = greatest(usado - %s, 0) WHERE cuenta = %s",
+                (fila[0], cuenta),
+            )
+
+
 async def espacios_vencidos(url: str, ahora: datetime) -> list[tuple[Any, ...]]:
     """Lo que ya se puede depurar: papeleras vencidas y espacios que piden vaciarse."""
     async with await psycopg.AsyncConnection.connect(url) as c:
@@ -391,6 +495,12 @@ async def borrar_filas_del_espacio(
         }
         if guardando is not None or not actuales <= objetos:
             return False
+        await c.execute(
+            "UPDATE uso_de_cuenta u SET usado = greatest(u.usado - d.total, 0) FROM"
+            " (SELECT cuenta, sum(tamano) AS total FROM copia WHERE espacio_id = %s"
+            " GROUP BY cuenta) d WHERE u.cuenta = d.cuenta",
+            (espacio_id,),
+        )
         for tabla in CONTENIDO:
             await c.execute(BORRAR.format(sql.Identifier(tabla)), (espacio_id,))
         if not entero:
@@ -414,7 +524,8 @@ async def proxima_depuracion(url: str) -> datetime | None:
         url,
         "SELECT min(cuando) FROM (SELECT borrar_en AS cuando FROM espacio"
         " WHERE estado = 'en_papelera' UNION ALL SELECT 'epoch'::timestamptz FROM espacio"
-        " WHERE estado = 'activo' AND vaciar_pendiente) x",
+        " WHERE estado = 'activo' AND vaciar_pendiente"
+        " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente') x",
         (),
     )
     return fila[0] if fila else None

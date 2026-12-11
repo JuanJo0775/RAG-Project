@@ -29,6 +29,7 @@ class TrabajadorDeMantenimiento:
             espera: float = ESPERA_TRAS_FALLO_S
             try:
                 await self._servicio.depurar()
+                await self._servicio.ajustar_copias()
                 proxima = await self._servicio.proxima()
                 if proxima is None:
                     espera = ESPERA_MAXIMA_S

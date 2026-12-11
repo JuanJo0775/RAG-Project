@@ -184,3 +184,16 @@ def test_rqf65_proxima_es_la_fecha_mas_cercana_o_ahora_si_hay_un_vaciado(base: s
         assert proxima is not None and proxima < AHORA  # un vaciado pendiente es para ya
 
     ejecutar(caso())
+
+
+def test_rqf65_depurar_y_vaciar_devuelven_su_espacio_a_las_cuentas(base: str) -> None:
+    async def caso() -> None:
+        ana, repositorio = await _admin(base, "100", "Ana"), MantenimientoPostgres(base)
+        await _llenar(base, ana)  # dos copias de 10 bytes, en las cuentas a y b
+        await _sql(base, "INSERT INTO uso_de_cuenta VALUES ('a', 25), ('b', 40)")
+        objetos = await repositorio.objetos_de(ana.espacio_id)
+        assert await repositorio.borrar_filas(ana.espacio_id, False, objetos)
+        usos = await _sql(base, "SELECT cuenta, usado FROM uso_de_cuenta ORDER BY cuenta")
+        assert usos == [("a", 15), ("b", 30)]  # lo de otros espacios se queda
+
+    ejecutar(caso())

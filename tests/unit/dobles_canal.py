@@ -103,6 +103,8 @@ class DirectorioFalso:
         self.fallos: dict[str, int] = {}
         self.bloqueos: dict[str, datetime] = {}
         self.desconocidos: list[str] = []
+        self.por_ajustar = 0
+        self.no_cabe = False
 
     async def persona(self, canal: str, remitente: str) -> Persona | None:
         return self.personas.get(remitente)
@@ -132,7 +134,12 @@ class DirectorioFalso:
     async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
         self._cambiar(persona, sensible=sensible)
 
+    async def archivos_por_ajustar(self, persona: Persona, copias: int) -> int:
+        return self.por_ajustar
+
     async def elegir_copias(self, persona: Persona, copias: int) -> None:
+        if self.no_cabe and copias == 2:
+            raise LimiteExcedido("ocupado")
         self._cambiar(persona, copias=copias)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:

@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from rag.adaptadores.postgres import sistema
-from rag.puertos.mantenimiento import Vencido
+from rag.puertos.mantenimiento import Ajuste, Vencido
 
 
 class MantenimientoPostgres:
@@ -25,3 +25,15 @@ class MantenimientoPostgres:
 
     async def proxima(self) -> datetime | None:
         return await sistema.proxima_depuracion(self._url)
+
+    async def ajustes_pendientes(self, ahora: datetime) -> list[Ajuste]:
+        return [Ajuste(*fila) for fila in await sistema.ajustes_pendientes(self._url, ahora)]
+
+    async def cerrar_ajuste(self, ajuste_id: UUID) -> None:
+        await sistema.cerrar_ajuste(self._url, ajuste_id)
+
+    async def fallar_ajuste(self, ajuste_id: UUID, error: str, no_antes_de: datetime) -> None:
+        await sistema.fallar_ajuste(self._url, ajuste_id, error, no_antes_de)
+
+    async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
+        await sistema.quitar_copia(self._url, espacio_id, archivo_id, cuenta)

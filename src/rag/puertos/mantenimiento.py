@@ -13,6 +13,17 @@ class Vencido:
     cuando: datetime
 
 
+@dataclass(frozen=True)
+class Ajuste:
+    """Una copia por reponer o retirar de un archivo, tras cambiar las copias del espacio."""
+
+    id: UUID
+    espacio_id: UUID
+    archivo_id: UUID
+    accion: str  # reponer o retirar
+    intentos: int
+
+
 class RepositorioDeMantenimiento(Protocol):
     async def vencidos(self, ahora: datetime) -> list[Vencido]: ...
 
@@ -29,4 +40,14 @@ class RepositorioDeMantenimiento(Protocol):
 
     async def proxima(self) -> datetime | None:
         """La fecha más cercana en que algo vence; una fecha pasada si ya hay algo por vaciar."""
+        ...
+
+    async def ajustes_pendientes(self, ahora: datetime) -> list[Ajuste]: ...
+
+    async def cerrar_ajuste(self, ajuste_id: UUID) -> None: ...
+
+    async def fallar_ajuste(self, ajuste_id: UUID, error: str, no_antes_de: datetime) -> None: ...
+
+    async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
+        """Borra la fila de la copia y devuelve su tamaño a la cuenta; el objeto ya se borró."""
         ...

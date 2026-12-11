@@ -112,7 +112,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     directorio = DirectorioPostgres(url)
     administracion = AdministracionPostgres(url)
     mantenimiento = TrabajadorDeMantenimiento(
-        Mantenimiento(MantenimientoPostgres(url), cuentas, reloj), reloj
+        Mantenimiento(MantenimientoPostgres(url), cuentas, reloj, almacen, repositorio), reloj
     )
     pantallas = Pantallas(
         directorio,
@@ -124,7 +124,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         reloj,
         datos.almacen.copias,
         espacios=EspaciosPostgres(url),
-        al_vaciar=mantenimiento.despertar,
+        despertar=mantenimiento.despertar,
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),

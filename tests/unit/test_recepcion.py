@@ -59,7 +59,7 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
-            al_vaciar=lambda: self.despertares.append("mantenimiento"),
+            despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
                 self.sesiones,
@@ -414,3 +414,45 @@ def test_si_no_se_puede_responder_el_envio_igual_queda_registrado() -> None:
     escena.canal.caido = True
     assert escena.enviar(ADMIN, "📊 Estado") is False
     assert escena.enviar(ADMIN, "", foto()) is True
+
+
+def test_rqf61_pasar_a_dos_con_archivos_muestra_el_aviso_y_pide_confirmar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.directorio.por_ajustar = 3
+    escena.tocar(ADMIN, "copias:2")
+    assert "doble de espacio" in escena.ultimo(ADMIN) and "3 archivos" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]  # aún no cambió
+    assert "copias_si:2" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "copias_si:2")
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+    assert escena.despertares == ["mantenimiento"]  # que la reposición empiece ya
+
+
+def test_rqf61_pasar_a_una_avisa_del_riesgo_de_perder_el_archivo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias:2")
+    escena.directorio.por_ajustar = 2
+    escena.tocar(ADMIN, "copias:1")
+    assert "perder" in escena.ultimo(ADMIN) and "2 archivos" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+    escena.tocar(ADMIN, "copias_si:1")
+    assert escena.espacio().copias == 1  # type: ignore[attr-defined]
+
+
+def test_rqf61_si_no_cabe_el_doble_lo_dice_y_no_cambia() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.directorio.por_ajustar = 3
+    escena.directorio.no_cabe = True
+    escena.tocar(ADMIN, "copias_si:2")
+    assert "no cabe" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]
+
+
+def test_rqf61_sin_archivos_el_cambio_vale_de_inmediato() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias:2")
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]

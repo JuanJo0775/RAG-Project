@@ -44,10 +44,10 @@ class PantallasDeEspacios:
         espacios: Espacios,
         canal: Canal,
         reloj: Reloj,
-        al_vaciar: Callable[[], None] | None = None,
+        despertar: Callable[[], None] | None = None,
     ) -> None:
         self._espacios = espacios
-        self._al_vaciar = al_vaciar
+        self._despertar = despertar
         self._canal = canal
         self._reloj = reloj
 
@@ -338,8 +338,8 @@ class PantallasDeEspacios:
             await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["nombre"]))
             return
         if accion == "vaciar":
-            if self._al_vaciar is not None:
-                self._al_vaciar()  # que el mantenimiento empiece ya
+            if self._despertar is not None:
+                self._despertar()  # que el mantenimiento empiece ya
             await self._decir(
                 mensaje, "🧹 Estoy vaciando el espacio. Mientras tanto no recibe archivos."
             )

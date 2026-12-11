@@ -128,6 +128,37 @@ class Almacen:
             vuelta.unlink(missing_ok=True)
         return False
 
+    async def reponer(self, espacio_id: UUID, archivo_id: UUID) -> None:
+        """Crea la segunda copia a partir de una buena, sin descifrar ni usar la clave (RQF-61)."""
+        hechas = await self._repositorio.copias(espacio_id, archivo_id)
+        proveedores = {
+            self._cuentas[c.cuenta].proveedor for c in hechas if c.cuenta in self._cuentas
+        }
+        if len(proveedores) >= 2:
+            return
+        for origen in hechas:
+            cuenta = self._cuentas.get(origen.cuenta)
+            if cuenta is None:
+                continue
+            with tempfile.TemporaryDirectory() as temporal:
+                cifrado = Path(temporal) / "cifrado"
+                try:
+                    await cuenta.bajar(origen.objeto, cifrado)
+                except ErrorDeCuenta:
+                    continue
+                if await _huella(cifrado) != origen.huella_cifrada:
+                    continue  # esa copia está dañada: no se copia lo dañado
+                molde = Copia("", origen.objeto, origen.huella_cifrada, origen.tamano)
+                for destino in await self._candidatas(molde.tamano):
+                    if destino.proveedor in proveedores:
+                        continue
+                    if await self._subir_y_verificar(destino, cifrado, molde):
+                        await self._repositorio.anotar_copia(
+                            espacio_id, archivo_id, replace(molde, cuenta=destino.nombre)
+                        )
+                        return
+        raise SinCopias("no se pudo reponer la segunda copia")
+
     async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
         archivo = await self._repositorio.buscar(espacio_id, archivo_id)
         if archivo is None:

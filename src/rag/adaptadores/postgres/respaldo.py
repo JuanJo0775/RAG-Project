@@ -19,6 +19,7 @@ TABLAS = (
     "recepcion",
     "tanda",
     "tarea",
+    "ajuste_copia",
     "invitacion",
     "intento",
     "credencial",

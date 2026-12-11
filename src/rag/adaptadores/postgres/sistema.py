@@ -23,6 +23,12 @@ async def _todas(url: str, consulta: LiteralString) -> list[tuple[Any, ...]]:
         return await (await c.execute(consulta)).fetchall()
 
 
+# Entra a un espacio quien es miembro, si el espacio no está en la papelera y su dueño no fue
+# revocado. Un dueño suspendido no entra, pero sus invitados siguen (RQF-63, RQF-65).
+DUENO = " LEFT JOIN usuario d ON d.id = e.dueno_id"
+ACCESO = " AND e.estado = 'activo' AND coalesce(d.estado, 'activo') <> 'revocado'"
+
+
 async def _una(
     url: str, consulta: LiteralString, datos: tuple[object, ...]
 ) -> tuple[Any, ...] | None:
@@ -34,11 +40,14 @@ async def _una(
 async def persona(url: str, canal: str, remitente: str) -> tuple[Any, ...] | None:
     return await _una(
         url,
-        "SELECT u.id, m.espacio_id, m.rol FROM usuario u"
+        "SELECT u.id, m.espacio_id, m.rol FROM usuario u"  # noqa: S608 - DUENO y ACCESO son constantes, sin datos
         " JOIN membresia m ON m.usuario_id = u.id AND m.baja IS NULL"
-        " LEFT JOIN sesion s ON s.usuario_id = u.id"
+        " JOIN espacio e ON e.id = m.espacio_id"
+        + DUENO
+        + " LEFT JOIN sesion s ON s.usuario_id = u.id"
         " WHERE u.canal = %s AND u.id_en_canal = %s AND u.estado = 'activo'"
-        " ORDER BY (m.espacio_id = s.espacio_activo) DESC NULLS LAST,"
+        + ACCESO
+        + " ORDER BY (m.espacio_id = s.espacio_activo) DESC NULLS LAST,"
         " m.rol = 'administrador' DESC, m.alta LIMIT 1",
         (canal, remitente),
     )
@@ -155,7 +164,10 @@ async def espacios_de(url: str, usuario_id: UUID) -> list[tuple[Any, ...]]:
             "SELECT e.id, e.nombre, e.tipo, m.rol, e.tamano_bytes, " + OCUPADO + ","  # noqa: S608 - OCUPADO es una constante, sin datos
             " (SELECT count(*) FROM membresia x WHERE x.espacio_id = e.id AND x.baja IS NULL)"
             " FROM membresia m JOIN espacio e ON e.id = m.espacio_id"
-            " WHERE m.usuario_id = %s AND m.baja IS NULL ORDER BY m.alta, e.creado_en",
+            + DUENO
+            + " WHERE m.usuario_id = %s AND m.baja IS NULL"
+            + ACCESO
+            + " ORDER BY m.alta, e.creado_en",
             (usuario_id,),
         )
         return await cursor.fetchall()
@@ -233,9 +245,12 @@ async def activar_espacio(url: str, usuario_id: UUID, espacio_id: UUID) -> str |
     """El rol de la persona en ese espacio, o None si no es miembro; lo deja como activo."""
     fila = await _una(
         url,
-        "WITH miembro AS (SELECT m.rol FROM membresia m JOIN usuario u ON u.id = m.usuario_id"
-        " WHERE m.usuario_id = %s AND m.espacio_id = %s AND m.baja IS NULL"
-        " AND u.estado = 'activo'),"
+        "WITH miembro AS (SELECT m.rol FROM membresia m JOIN usuario u ON u.id = m.usuario_id"  # noqa: S608 - DUENO y ACCESO son constantes, sin datos
+        " JOIN espacio e ON e.id = m.espacio_id"
+        + DUENO
+        + " WHERE m.usuario_id = %s AND m.espacio_id = %s AND m.baja IS NULL"
+        + ACCESO
+        + " AND u.estado = 'activo'),"
         " activo AS (INSERT INTO sesion (usuario_id, espacio_activo)"
         " SELECT %s, %s WHERE EXISTS (SELECT 1 FROM miembro)"
         " ON CONFLICT (usuario_id) DO UPDATE SET espacio_activo = EXCLUDED.espacio_activo"

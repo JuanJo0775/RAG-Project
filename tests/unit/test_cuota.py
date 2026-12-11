@@ -52,6 +52,12 @@ def test_rqf54_decidir_admite_en_orden_hasta_que_no_cabe() -> None:
     assert fisico(4 * MB, 2) == 8 * MB
 
 
+def test_rqf65_mientras_se_vacia_no_se_admite_nada() -> None:
+    limites = Limites(10 * MB, 1, None, 50 * MB, vaciando=True)
+    admitidos, rechazos = decidir(limites, 0, [foto("a.jpg", 1), foto("b.jpg", 1)])
+    assert admitidos == [] and {r.motivo for r in rechazos} == {"vaciando"}
+
+
 def test_rqf54_lo_ya_ocupado_cuenta() -> None:
     limites = Limites(10 * MB, 1, None, 50 * MB)
     admitidos, rechazos = decidir(limites, 8 * MB, [foto("a.jpg", 4 * MB)])

@@ -86,3 +86,22 @@ def test_migracion_conserva_lo_existente(base_vacia: str) -> None:
     assert fila == (usuario, "privado", 5_000_000_000)
     assert alta is not None and alta[0] is not None and alta[1] is None
     assert isinstance(fila[0], UUID)
+
+
+def test_rqf65_el_espacio_tiene_estado_papelera_y_marca_de_vaciado(base: str) -> None:
+    with psycopg.connect(base) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (%s, 'e')", (uuid7(),))
+        fila = c.execute("SELECT estado, borrar_en, vaciar_pendiente FROM espacio").fetchone()
+        assert fila == ("activo", None, False)
+        c.execute("UPDATE espacio SET estado = 'en_papelera'")
+        with pytest.raises(errors.CheckViolation):
+            c.execute("UPDATE espacio SET estado = 'x'")
+
+
+def test_rqf61_la_tabla_de_ajustes_de_copias_es_del_sistema(base: str) -> None:
+    with psycopg.connect(base) as c:
+        assert c.execute("SELECT count(*) FROM ajuste_copia").fetchone() == (0,)
+        permitido = c.execute(
+            "SELECT has_table_privilege('rag_app', 'ajuste_copia', 'SELECT')"
+        ).fetchone()
+        assert permitido == (False,)

@@ -7,23 +7,9 @@ from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 import psycopg
 
 from rag.adaptadores.postgres import sistema
+from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Espacio, Miembro, Persona
-
-PERMISOS = {
-    ADMINISTRADOR: ["consultar", "incorporar", "corregir", "exportar", "depurar", "administrar"],
-    MIEMBRO: ["consultar", "incorporar", "corregir", "exportar"],
-}
-
-
-async def _anotar_evento(
-    c: psycopg.AsyncConnection, espacio_id: UUID, actor: UUID, accion: str, objetivo: UUID
-) -> None:
-    await c.execute(
-        "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo, objetivo_id,"
-        " operacion) VALUES (%s, %s, now(), %s, %s, 'usuario', %s, %s)",
-        (uuid7(), espacio_id, f"usuario:{actor}", accion, objetivo, f"{accion}:{uuid7()}"),
-    )
 
 
 async def _alta(
@@ -107,7 +93,7 @@ class DirectorioPostgres:
             await c.execute(
                 "UPDATE espacio SET copias = %s WHERE id = %s", (copias, persona.espacio_id)
             )
-            await _anotar_evento(
+            await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, f"copias_{copias}", persona.espacio_id
             )
 
@@ -117,7 +103,7 @@ class DirectorioPostgres:
                 "INSERT INTO invitacion (huella, espacio_id, vence) VALUES (%s, %s, %s)",
                 (huella, persona.espacio_id, vence),
             )
-            await _anotar_evento(
+            await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id
             )
 
@@ -136,7 +122,7 @@ class DirectorioPostgres:
             if not gastada.rowcount:
                 return None
             usuario_id = await _alta(c, espacio_id, canal, remitente, nombre, MIEMBRO)
-            await _anotar_evento(c, espacio_id, usuario_id, "unirse", usuario_id)
+            await anotar_evento(c, espacio_id, usuario_id, "unirse", usuario_id)
         return await self.persona(canal, remitente)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
@@ -170,7 +156,7 @@ class DirectorioPostgres:
             fila = await cursor.fetchone()
             if fila is None:
                 return False
-            await _anotar_evento(c, persona.espacio_id, persona.usuario_id, "revocar", fila[0])
+            await anotar_evento(c, persona.espacio_id, persona.usuario_id, "revocar", fila[0])
         return True
 
     async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
@@ -180,6 +166,6 @@ class DirectorioPostgres:
                 (sensible, persona.espacio_id),
             )
             accion = "marcar_sensible" if sensible else "quitar_sensible"
-            await _anotar_evento(
+            await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, accion, persona.espacio_id
             )

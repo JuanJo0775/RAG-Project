@@ -55,7 +55,8 @@ SUBIR = (
       usuario_id uuid PRIMARY KEY REFERENCES usuario,
       espacio_activo uuid REFERENCES espacio,
       modo text NOT NULL DEFAULT 'mi_espacio' CHECK (modo IN ('mi_espacio', 'control')),
-      control_hasta timestamptz
+      control_hasta timestamptz,
+      pendiente text
     )
     """,
     """

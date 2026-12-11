@@ -6,9 +6,14 @@ revisa como un cambio de seguridad.
 
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import psycopg
+
+from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
+from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
+from rag.dominio.persona import ADMINISTRADOR
+from rag.puertos.espacios import LimiteExcedido
 
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
 
@@ -30,9 +35,11 @@ async def persona(url: str, canal: str, remitente: str) -> tuple[Any, ...] | Non
     return await _una(
         url,
         "SELECT u.id, m.espacio_id, m.rol FROM usuario u"
-        " JOIN membresia m ON m.usuario_id = u.id"
+        " JOIN membresia m ON m.usuario_id = u.id AND m.baja IS NULL"
+        " LEFT JOIN sesion s ON s.usuario_id = u.id"
         " WHERE u.canal = %s AND u.id_en_canal = %s AND u.estado = 'activo'"
-        " ORDER BY m.rol = 'administrador' DESC LIMIT 1",
+        " ORDER BY (m.espacio_id = s.espacio_activo) DESC NULLS LAST,"
+        " m.rol = 'administrador' DESC, m.alta LIMIT 1",
         (canal, remitente),
     )
 
@@ -131,3 +138,122 @@ async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
         "SELECT a.espacio_id, a.id, (SELECT t.adjunto ->> 'nombre' FROM tarea t"
         " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado ORDER BY a.id",
     )
+
+
+# --- Espacios de un usuario: la asignación se reparte entre varios, por eso va aquí (ADR-020).
+
+OCUPADO = (
+    "(SELECT coalesce(sum(c.tamano), 0) FROM copia c WHERE c.espacio_id = e.id)"
+    " + (SELECT coalesce(sum(t.reservado), 0) FROM tarea t WHERE t.espacio_id = e.id"
+    " AND t.estado NOT IN ('hecha', 'rechazada'))"
+)
+
+
+async def espacios_de(url: str, usuario_id: UUID) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT e.id, e.nombre, e.tipo, m.rol, e.tamano_bytes, " + OCUPADO + ","  # noqa: S608 - OCUPADO es una constante, sin datos
+            " (SELECT count(*) FROM membresia x WHERE x.espacio_id = e.id AND x.baja IS NULL)"
+            " FROM membresia m JOIN espacio e ON e.id = m.espacio_id"
+            " WHERE m.usuario_id = %s AND m.baja IS NULL ORDER BY m.alta, e.creado_en",
+            (usuario_id,),
+        )
+        return await cursor.fetchall()
+
+
+async def _bloquear_usuario(c: psycopg.AsyncConnection, usuario_id: UUID) -> tuple[int, int]:
+    """Bloquea al usuario: dos repartos a la vez no pasan de su asignación."""
+    cursor = await c.execute(
+        "SELECT asignacion_bytes, max_espacios FROM usuario WHERE id = %s FOR UPDATE",
+        (usuario_id,),
+    )
+    fila = await cursor.fetchone()
+    assert fila is not None  # noqa: S101 - el usuario existe: acaba de hablar
+    return int(fila[0]), int(fila[1])
+
+
+async def cupo_de(url: str, usuario_id: UUID) -> tuple[int, int, int, int]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT u.asignacion_bytes, coalesce(sum(e.tamano_bytes), 0), count(e.id),"
+            " u.max_espacios FROM usuario u LEFT JOIN espacio e ON e.dueno_id = u.id"
+            " WHERE u.id = %s GROUP BY u.id",
+            (usuario_id,),
+        )
+        fila = await cursor.fetchone()
+    assert fila is not None  # noqa: S101
+    return int(fila[0]), int(fila[1]), int(fila[2]), int(fila[3])
+
+
+async def crear_espacio(url: str, usuario_id: UUID, nombre: str, tamano: int) -> UUID:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        asignacion, maximo = await _bloquear_usuario(c, usuario_id)
+        cursor = await c.execute(
+            "SELECT tamano_bytes FROM espacio WHERE dueno_id = %s", (usuario_id,)
+        )
+        tamanos = [int(fila[0]) for fila in await cursor.fetchall()]
+        if motivo := motivo_de_creacion(asignacion, maximo, tamanos, tamano):
+            raise LimiteExcedido(motivo)
+        espacio_id = uuid7()
+        await c.execute(
+            "INSERT INTO espacio (id, nombre, tamano_bytes, dueno_id) VALUES (%s, %s, %s, %s)",
+            (espacio_id, nombre, tamano, usuario_id),
+        )
+        await c.execute(
+            "INSERT INTO membresia (espacio_id, usuario_id, rol, permisos) VALUES (%s, %s, %s, %s)",
+            (espacio_id, usuario_id, ADMINISTRADOR, PERMISOS[ADMINISTRADOR]),
+        )
+        await anotar_evento(c, espacio_id, usuario_id, "crear_espacio", espacio_id, "espacio")
+    return espacio_id
+
+
+async def redimensionar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, tamano: int) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        asignacion, _ = await _bloquear_usuario(c, usuario_id)
+        cursor = await c.execute(
+            "SELECT e.dueno_id, " + OCUPADO + " FROM espacio e WHERE e.id = %s FOR UPDATE",  # noqa: S608 - OCUPADO es una constante, sin datos
+            (espacio_id,),
+        )
+        fila = await cursor.fetchone()
+        if fila is None or fila[0] != usuario_id:
+            raise LimiteExcedido("dueno")
+        cursor = await c.execute(
+            "SELECT coalesce(sum(tamano_bytes), 0) FROM espacio WHERE dueno_id = %s AND id <> %s",
+            (usuario_id, espacio_id),
+        )
+        otros = await cursor.fetchone()
+        assert otros is not None  # noqa: S101 - un SUM siempre devuelve fila
+        if motivo := motivo_de_tamano(asignacion, int(otros[0]), int(fila[1]), tamano):
+            raise LimiteExcedido(motivo)
+        await c.execute("UPDATE espacio SET tamano_bytes = %s WHERE id = %s", (tamano, espacio_id))
+        await anotar_evento(c, espacio_id, usuario_id, "redimensionar", espacio_id, "espacio")
+
+
+async def activar_espacio(url: str, usuario_id: UUID, espacio_id: UUID) -> str | None:
+    """El rol de la persona en ese espacio, o None si no es miembro; lo deja como activo."""
+    fila = await _una(
+        url,
+        "WITH miembro AS (SELECT m.rol FROM membresia m JOIN usuario u ON u.id = m.usuario_id"
+        " WHERE m.usuario_id = %s AND m.espacio_id = %s AND m.baja IS NULL"
+        " AND u.estado = 'activo'),"
+        " activo AS (INSERT INTO sesion (usuario_id, espacio_activo)"
+        " SELECT %s, %s WHERE EXISTS (SELECT 1 FROM miembro)"
+        " ON CONFLICT (usuario_id) DO UPDATE SET espacio_activo = EXCLUDED.espacio_activo"
+        " RETURNING 1) SELECT rol FROM miembro",
+        (usuario_id, espacio_id, usuario_id, espacio_id),
+    )
+    return str(fila[0]) if fila else None
+
+
+async def anotar_pendiente(url: str, usuario_id: UUID, pendiente: str | None) -> None:
+    await _una(
+        url,
+        "INSERT INTO sesion (usuario_id, pendiente) VALUES (%s, %s)"
+        " ON CONFLICT (usuario_id) DO UPDATE SET pendiente = EXCLUDED.pendiente",
+        (usuario_id, pendiente),
+    )
+
+
+async def leer_pendiente(url: str, usuario_id: UUID) -> str | None:
+    fila = await _una(url, "SELECT pendiente FROM sesion WHERE usuario_id = %s", (usuario_id,))
+    return fila[0] if fila else None

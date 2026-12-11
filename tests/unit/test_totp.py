@@ -70,7 +70,8 @@ def test_rnf49_respaldo_son_10_distintos() -> None:
 def test_rnf49_la_huella_del_respaldo_depende_de_la_clave_maestra() -> None:
     codigo_ = codigos_de_respaldo()[0]
     uno, otra = bytes(32), bytes([1]) * 32
-    assert huella(codigo_, uno) == huella(codigo_, uno)
+    primera, segunda = huella(codigo_, uno), huella(codigo_, bytes(32))
+    assert primera == segunda  # determinista: con la misma clave sale lo mismo
     assert huella(codigo_, uno) != huella(codigo_, otra)  # sin la clave no se puede adivinar
     assert huella(codigo_, uno) != codigo_ and len(huella(codigo_, uno)) == 64
 

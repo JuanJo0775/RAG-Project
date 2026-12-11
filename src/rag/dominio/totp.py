@@ -23,7 +23,9 @@ def paso_de(momento: datetime) -> int:
 
 def codigo(secreto: str, paso: int) -> str:
     clave = base64.b32decode(secreto)
-    resumen = hmac.new(clave, struct.pack(">Q", paso), hashlib.sha1).digest()
+    resumen = hmac.new(
+        clave, struct.pack(">Q", paso), hashlib.sha1
+    ).digest()  # NOSONAR - RFC 4226/6238: lo exigen las apps
     desplazamiento = resumen[-1] & 0x0F
     numero = struct.unpack(">I", resumen[desplazamiento : desplazamiento + 4])[0] & 0x7FFFFFFF
     return str(numero % 10**DIGITOS).zfill(DIGITOS)

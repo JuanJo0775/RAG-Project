@@ -7,6 +7,7 @@ from uuid import uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Guardado
@@ -20,9 +21,12 @@ from tests.unit.dobles_canal import (
     DirectorioFalso,
     EspaciosFalso,
     RelojFalso,
+    SegundoPasoFalso,
+    SesionesFalso,
 )
 
 ADMIN = "100"
+CLAVE = bytes(range(32))
 _ids = itertools.count(1)
 
 
@@ -34,6 +38,8 @@ class Escena:
         self.catalogo = CatalogoFalso()
         self.reloj = RelojFalso()
         self.espacios = EspaciosFalso(self.directorio)
+        self.segundo_paso = SegundoPasoFalso()
+        self.sesiones = SesionesFalso()
         self.cuentas = [
             CuentaFalsa("rag-gmail", "google", 15 * 10**9, 10**9),
             CuentaFalsa("rag-mega", "mega", 20 * 10**9, 10**9),
@@ -49,6 +55,7 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
+            control=Control(self.segundo_paso, self.sesiones, self.canal, self.reloj, CLAVE),
         )
         self.recepcion = Recepcion(
             self.directorio, self.bandeja, self.canal, self.reloj, ADMIN, pantallas

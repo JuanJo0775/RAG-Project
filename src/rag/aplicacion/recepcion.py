@@ -1,11 +1,13 @@
 """Quién entra, qué se registra y a quién se le pasa cada cosa (C07)."""
 
 import logging
+from dataclasses import replace
 
 from rag.aplicacion.pantallas import Pantallas
 from rag.dominio.cuota import Rechazo, gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Mensaje
+from rag.dominio.persona import Persona
 from rag.puertos.bandeja import Admision, BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.directorio import Directorio
@@ -67,7 +69,11 @@ class Recepcion:
         if persona is None:
             return
         await self._canal.atender_toque(mensaje.toque)
-        await self._pantallas.toque(persona, mensaje)
+        await self._pantallas.toque(self._con_rol_de_sistema(persona, mensaje), mensaje)
+
+    def _con_rol_de_sistema(self, persona: Persona, mensaje: Mensaje) -> Persona:
+        """La administración del sistema es quien la configuración nombra, no quien lo diga."""
+        return replace(persona, sistema=mensaje.remitente == self._admin)
 
     async def _mensaje(self, mensaje: Mensaje) -> bool:
         persona = await self._directorio.persona(mensaje.canal, mensaje.remitente)
@@ -78,7 +84,11 @@ class Recepcion:
             persona = await self._directorio.crear_administrador(
                 mensaje.canal, mensaje.remitente, mensaje.nombre
             )
-        admision = await self._bandeja.registrar(persona, mensaje, mensaje.adjuntos)
+        persona = self._con_rol_de_sistema(persona, mensaje)
+        guardable = mensaje
+        if mensaje.texto and await self._pantallas.esperando_codigo(persona):
+            guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
+        admision = await self._bandeja.registrar(persona, guardable, mensaje.adjuntos)
         if not admision.nuevo:
             return False
         try:

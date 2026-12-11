@@ -273,3 +273,109 @@ async def etiqueta_de(url: str, usuario_id: UUID, espacio_id: UUID) -> str:
         (usuario_id, espacio_id),
     )
     return f"📂 {fila[0]}\n" if fila and fila[1] > 1 else ""
+
+
+# --- Segundo factor y sesiones de la administración (tablas del sistema, sin grants a rag_app).
+
+
+async def usuario_de(url: str, canal: str, remitente: str) -> UUID | None:
+    fila = await _una(
+        url, "SELECT id FROM usuario WHERE canal = %s AND id_en_canal = %s", (canal, remitente)
+    )
+    return fila[0] if fila else None
+
+
+async def leer_factor(url: str, usuario_id: UUID) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        "SELECT secreto, ultimo_paso, respaldo, bloqueado_hasta FROM segundo_factor"
+        " WHERE usuario_id = %s",
+        (usuario_id,),
+    )
+
+
+async def guardar_factor(url: str, usuario_id: UUID, sellado: bytes, respaldo: list[str]) -> None:
+    await _una(
+        url,
+        "INSERT INTO segundo_factor (usuario_id, secreto, respaldo) VALUES (%s, %s, %s)"
+        " ON CONFLICT (usuario_id) DO UPDATE SET secreto = EXCLUDED.secreto,"
+        " respaldo = EXCLUDED.respaldo, ultimo_paso = 0, fallos = 0, bloqueado_hasta = NULL",
+        (usuario_id, sellado, respaldo),
+    )
+
+
+async def aceptar_paso(url: str, usuario_id: UUID, paso: int) -> bool:
+    """Atómico: de dos intentos con el mismo paso, solo uno entra."""
+    fila = await _una(
+        url,
+        "UPDATE segundo_factor SET ultimo_paso = %s, fallos = 0, bloqueado_hasta = NULL"
+        " WHERE usuario_id = %s AND ultimo_paso < %s RETURNING 1",
+        (paso, usuario_id, paso),
+    )
+    return fila is not None
+
+
+async def gastar_respaldo(url: str, usuario_id: UUID, huella: str) -> bool:
+    fila = await _una(
+        url,
+        "UPDATE segundo_factor SET respaldo = array_remove(respaldo, %s), fallos = 0,"
+        " bloqueado_hasta = NULL WHERE usuario_id = %s AND %s = ANY(respaldo) RETURNING 1",
+        (huella, usuario_id, huella),
+    )
+    return fila is not None
+
+
+async def fallar_factor(url: str, usuario_id: UUID, ahora: datetime) -> bool:
+    """Cuenta el fallo; al quinto bloquea 24 horas y vuelve a contar desde cero."""
+    fila = await _una(
+        url,
+        "UPDATE segundo_factor SET"
+        " bloqueado_hasta = CASE WHEN fallos >= 4 THEN %s::timestamptz + interval '24 hours'"
+        " ELSE bloqueado_hasta END,"
+        " fallos = CASE WHEN fallos >= 4 THEN 0 ELSE fallos + 1 END"
+        " WHERE usuario_id = %s RETURNING fallos = 0",
+        (ahora, usuario_id),
+    )
+    return bool(fila and fila[0])
+
+
+async def leer_modo(url: str, usuario_id: UUID) -> tuple[str, datetime | None]:
+    fila = await _una(
+        url, "SELECT modo, control_hasta FROM sesion WHERE usuario_id = %s", (usuario_id,)
+    )
+    return (str(fila[0]), fila[1]) if fila else ("mi_espacio", None)
+
+
+async def entrar_control(url: str, usuario_id: UUID, hasta: datetime) -> None:
+    await _una(
+        url,
+        "INSERT INTO sesion (usuario_id, modo, control_hasta) VALUES (%s, 'control', %s)"
+        " ON CONFLICT (usuario_id) DO UPDATE SET modo = 'control',"
+        " control_hasta = EXCLUDED.control_hasta, pendiente = NULL",
+        (usuario_id, hasta),
+    )
+
+
+async def tocar_control(url: str, usuario_id: UUID, ahora: datetime, hasta: datetime) -> bool:
+    """Renueva la sesión vigente; si venció, la cierra y devuelve falso."""
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "UPDATE sesion SET control_hasta = %s WHERE usuario_id = %s AND modo = 'control'"
+            " AND control_hasta > %s",
+            (hasta, usuario_id, ahora),
+        )
+        if cursor.rowcount:
+            return True
+        await c.execute(
+            "UPDATE sesion SET modo = 'mi_espacio', control_hasta = NULL WHERE usuario_id = %s",
+            (usuario_id,),
+        )
+        return False
+
+
+async def salir_de_control(url: str, usuario_id: UUID) -> None:
+    await _una(
+        url,
+        "UPDATE sesion SET modo = 'mi_espacio', control_hasta = NULL WHERE usuario_id = %s",
+        (usuario_id,),
+    )

@@ -25,6 +25,10 @@ class Canal(Protocol):
         self, conversacion: str, ruta: Path, nombre: str, pie: str
     ) -> None: ...
 
+    async def borrar(self, conversacion: str, mensaje_id: str) -> None:
+        """Quita un mensaje del chat (p. ej. el que trae un código); falla con ErrorDeCanal."""
+        ...
+
     async def atender_toque(self, toque: str) -> None:
         """Avisa al canal que el toque llegó, para que deje de esperar."""
         ...

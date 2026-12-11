@@ -17,11 +17,15 @@ from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
+from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
+from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen
@@ -111,6 +115,14 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         canal,
         reloj,
         datos.almacen.copias,
+        espacios=EspaciosPostgres(url),
+        control=Control(
+            SegundoPasoPostgres(url, datos.almacen.clave_maestra),
+            SesionesPostgres(url),
+            canal,
+            reloj,
+            datos.almacen.clave_maestra,
+        ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)

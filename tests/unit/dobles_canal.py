@@ -1,5 +1,6 @@
 """Canal, directorio y bandeja en memoria para probar la recepción sin red ni base."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,8 @@ from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
 from rag.puertos.espacios import LimiteExcedido
+from rag.puertos.segundo_paso import Factor
+from rag.puertos.sesiones import CONTROL, MI_ESPACIO
 
 
 class RelojFalso:
@@ -36,6 +39,8 @@ class CanalFalso:
         self.toques: list[str] = []
         self.archivos: dict[str, bytes] = {}
         self.caido = False
+        self.borrados: list[tuple[str, str]] = []
+        self.no_borra = False
 
     def _comprobar(self) -> None:
         if self.caido:
@@ -61,6 +66,12 @@ class CanalFalso:
     async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
         self._comprobar()
         self.entregados.append((conversacion, nombre, ruta.read_bytes()))
+
+    async def borrar(self, conversacion: str, mensaje_id: str) -> None:
+        self._comprobar()
+        if self.no_borra:
+            raise ErrorDeCanal("sin permiso para borrar")
+        self.borrados.append((conversacion, mensaje_id))
 
     async def atender_toque(self, toque: str) -> None:
         self.toques.append(toque)
@@ -307,3 +318,72 @@ class EspaciosFalso:
             return False
         lista.remove(propio)
         return True
+
+
+class SegundoPasoFalso:
+    """El factor en memoria, con las mismas reglas que la base."""
+
+    def __init__(self) -> None:
+        self.factores: dict[UUID, Factor] = {}
+        self.fallos: dict[UUID, int] = {}
+
+    async def abrir(self, usuario_id: UUID) -> Factor | None:
+        return self.factores.get(usuario_id)
+
+    async def aceptar(self, usuario_id: UUID, paso: int) -> bool:
+        factor = self.factores[usuario_id]
+        if paso <= factor.ultimo_paso:
+            return False
+        self.factores[usuario_id] = replace(factor, ultimo_paso=paso, bloqueado_hasta=None)
+        self.fallos[usuario_id] = 0
+        return True
+
+    async def gastar_respaldo(self, usuario_id: UUID, huella: str) -> bool:
+        factor = self.factores[usuario_id]
+        if huella not in factor.respaldo:
+            return False
+        quedan = tuple(h for h in factor.respaldo if h != huella)
+        self.factores[usuario_id] = replace(factor, respaldo=quedan, bloqueado_hasta=None)
+        self.fallos[usuario_id] = 0
+        return True
+
+    async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        self.fallos[usuario_id] = self.fallos.get(usuario_id, 0) + 1
+        if self.fallos[usuario_id] < 5:
+            return False
+        self.fallos[usuario_id] = 0
+        factor = self.factores[usuario_id]
+        self.factores[usuario_id] = replace(factor, bloqueado_hasta=ahora + timedelta(hours=24))
+        return True
+
+    async def guardar(self, usuario_id: UUID, secreto: str, respaldo: Sequence[str]) -> None:
+        self.factores[usuario_id] = Factor(secreto, 0, tuple(respaldo), None)
+
+
+class SesionesFalso:
+    def __init__(self) -> None:
+        self.modos: dict[UUID, tuple[str, datetime | None]] = {}
+        self.codigo: set[UUID] = set()
+
+    async def modo(self, usuario_id: UUID) -> tuple[str, datetime | None]:
+        return self.modos.get(usuario_id, (MI_ESPACIO, None))
+
+    async def entrar_control(self, usuario_id: UUID, hasta: datetime) -> None:
+        self.modos[usuario_id] = (CONTROL, hasta)
+
+    async def tocar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        modo, hasta = await self.modo(usuario_id)
+        if modo == CONTROL and hasta is not None and hasta > ahora:
+            self.modos[usuario_id] = (CONTROL, ahora + timedelta(minutes=15))
+            return True
+        self.modos[usuario_id] = (MI_ESPACIO, None)
+        return False
+
+    async def salir(self, usuario_id: UUID) -> None:
+        self.modos[usuario_id] = (MI_ESPACIO, None)
+
+    async def esperar_codigo(self, usuario_id: UUID, esperando: bool) -> None:
+        (self.codigo.add if esperando else self.codigo.discard)(usuario_id)
+
+    async def esperando_codigo(self, usuario_id: UUID) -> bool:
+        return usuario_id in self.codigo

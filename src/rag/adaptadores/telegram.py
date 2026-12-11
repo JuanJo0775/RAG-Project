@@ -150,6 +150,11 @@ class CanalTelegram:
         # Como documento: vuelve tal cual se guardó, sin que el canal lo recomprima.
         await self._llamar("sendDocument", datos, {"document": (nombre, contenido)})
 
+    async def borrar(self, conversacion: str, mensaje_id: str) -> None:
+        await self._llamar(
+            "deleteMessage", {"chat_id": conversacion, "message_id": int(mensaje_id)}
+        )
+
     async def atender_toque(self, toque: str) -> None:
         try:
             await self._llamar("answerCallbackQuery", {"callback_query_id": toque})

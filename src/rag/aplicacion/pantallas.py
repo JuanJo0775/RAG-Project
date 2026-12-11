@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from rag.aplicacion.almacen import Almacen, NoRecuperable
+from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
@@ -27,6 +28,7 @@ registro = logging.getLogger(__name__)
 
 ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Personas"
 AJUSTES, AYUDA, ESPACIOS = "⚙️ Ajustes", "❓ Ayuda", "📂 Espacios"
+CONTROL = "🛠 Control"
 MENU_ADMIN: Menu = ((ARCHIVOS, ESTADO), (PERSONAS, AJUSTES))
 MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (AYUDA,))
 DEL_MENU = {
@@ -36,6 +38,7 @@ DEL_MENU = {
     AJUSTES: "/ajustes",
     AYUDA: "/ayuda",
     ESPACIOS: "/espacio",
+    CONTROL: "/control",
 }
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
@@ -78,6 +81,7 @@ class Pantallas:
         reloj: Reloj,
         copias_por_defecto: int = 1,
         espacios: Espacios | None = None,
+        control: Control | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -87,7 +91,11 @@ class Pantallas:
         self._canal = canal
         self._reloj = reloj
         self._copias = copias_por_defecto
+        self._control = control
         self._espacios = PantallasDeEspacios(espacios, canal, reloj) if espacios else None
+
+    async def esperando_codigo(self, persona: Persona) -> bool:
+        return await self._control.esperando(persona) if self._control else False
 
     async def etiqueta(self, persona: Persona) -> str:
         """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
@@ -117,6 +125,12 @@ class Pantallas:
     async def texto(self, persona: Persona, mensaje: Mensaje) -> None:
         """Una orden, un botón del menú o texto libre."""
         escrito = mensaje.texto.strip()
+        if self._control and await self._control.esperando(persona):
+            if escrito.startswith("/") or escrito in DEL_MENU:
+                await self._control.cancelar(persona)  # cambió de idea: no era un código
+            else:
+                await self._control.codigo(persona, mensaje)
+                return
         orden, _, resto = DEL_MENU.get(escrito, escrito).partition(" ")
         if orden == "/start" and resto and self._espacios:
             await self._espacios.canjear(persona, mensaje, resto.strip())
@@ -135,6 +149,9 @@ class Pantallas:
             await self._archivos(persona, mensaje, "t", 0)
         elif orden == "/estado":
             await self._estado(persona, mensaje)
+        elif orden == "/control":
+            if self._control:
+                await self._control.abrir(persona, mensaje)
         elif orden == "/espacio" and self._espacios:
             await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
@@ -177,6 +194,9 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "ctl":
+            if self._control:
+                await self._control.toque(persona, mensaje, resto)
         elif accion == "esp" and self._espacios:
             await self._espacios.toque(persona, mensaje, resto)
         elif accion in BOTONES_ADMIN:

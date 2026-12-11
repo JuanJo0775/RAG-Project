@@ -1,6 +1,7 @@
 """Arranque: `python -m rag [servir|migrar]`.
 
 Opcional, a mano: `respaldar <disco>` y `restaurar <disco> <salida>`.
+Una vez, en tu equipo: `totp-admin [--reiniciar]` activa Control con tu app autenticadora.
 """
 
 import argparse
@@ -14,23 +15,27 @@ from typing import cast
 
 import uvicorn
 
+from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.migrar import migrar
+from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.registro import configurar_registro
 from rag.composicion import crear_aplicacion, cuentas_para_respaldo
 from rag.config.ajustes import (
     Ajustes,
     AjustesAlmacen,
     ErrorDeConfiguracion,
+    admin_telegram,
     cargar,
     cargar_almacen,
     clave_maestra,
 )
+from rag.dominio import totp
 from rag.respaldo import BaseNoVacia, RestauracionIncompleta, Resumen, respaldar, restaurar
 
 registro = logging.getLogger("rag")
 
 # orden -> cuántas carpetas recibe
-ORDENES = {"servir": 0, "migrar": 0, "respaldar": 1, "restaurar": 2}
+ORDENES = {"servir": 0, "migrar": 0, "respaldar": 1, "restaurar": 2, "totp-admin": 0}
 
 
 def _servir(ajustes: Ajustes) -> None:
@@ -52,12 +57,43 @@ async def _respaldar(url: str, almacen: AjustesAlmacen, disco: Path) -> Resumen:
         return await respaldar(url, almacen.clave_maestra, cuentas, disco)
 
 
-def _ejecutar(orden: str, carpetas: list[Path], ajustes: Ajustes) -> int:
+async def _activar_control(
+    url: str, clave: bytes, admin: str, reiniciar: bool
+) -> tuple[str, str, list[str]]:
+    usuario = await sistema.usuario_de(url, "telegram", admin)
+    if usuario is None:
+        raise ErrorDeConfiguracion("la administración aún no le escribió al bot: envía /start")
+    segundo_paso = SegundoPasoPostgres(url, clave)
+    if await segundo_paso.abrir(usuario) is not None and not reiniciar:
+        raise ErrorDeConfiguracion("Control ya está activado; usa --reiniciar para cambiarlo")
+    secreto, codigos = totp.nuevo_secreto(), totp.codigos_de_respaldo()
+    await segundo_paso.guardar(usuario, secreto, [totp.huella(c, clave) for c in codigos])
+    return secreto, totp.uri(secreto, "administracion"), codigos
+
+
+def _totp_admin(url: str, reiniciar: bool) -> int:
+    clave, admin = clave_maestra(os.environ), admin_telegram(os.environ)
+    secreto, enlace, codigos = asyncio.run(
+        _activar_control(url, clave, admin, reiniciar), loop_factory=asyncio.SelectorEventLoop
+    )
+    # Solo aquí, una vez: en la base queda el secreto sellado y las huellas de los códigos.
+    print("Agrega esta cuenta en tu app autenticadora (escribe el secreto o abre el enlace):")
+    print(f"  Secreto: {secreto}")
+    print(f"  Enlace: {enlace}")
+    print("Códigos de respaldo: cada uno sirve una sola vez. Guárdalos fuera de este equipo.")
+    for codigo in codigos:
+        print(f"  {codigo}")
+    return 0
+
+
+def _ejecutar(orden: str, carpetas: list[Path], ajustes: Ajustes, reiniciar: bool) -> int:
     url = cast(str, ajustes.database_url)  # comprobado para todo lo que no es servir
     if orden == "servir":
         _servir(ajustes)
     elif orden == "migrar":
         migrar(url)
+    elif orden == "totp-admin":
+        return _totp_admin(url, reiniciar)
     elif orden == "respaldar":
         resumen = asyncio.run(
             _respaldar(url, cargar_almacen(os.environ), carpetas[0]),
@@ -78,6 +114,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     analizador = argparse.ArgumentParser(prog="rag")
     analizador.add_argument("orden", nargs="?", choices=list(ORDENES), default="servir")
     analizador.add_argument("carpetas", nargs="*", type=Path)
+    analizador.add_argument("--reiniciar", action="store_true", help="solo para totp-admin")
     argumentos = analizador.parse_args(argv)
     orden, carpetas = argumentos.orden, argumentos.carpetas
     try:
@@ -87,7 +124,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if orden != "servir" and not ajustes.database_url:
             raise ErrorDeConfiguracion("falta RAG_DATABASE_URL")
         configurar_registro(ajustes.nivel_log)
-        return _ejecutar(orden, carpetas, ajustes)
+        return _ejecutar(orden, carpetas, ajustes, argumentos.reiniciar)
     except (ErrorDeConfiguracion, BaseNoVacia, RestauracionIncompleta) as error:
         print(f"rag: {error}", file=sys.stderr)
         return 2

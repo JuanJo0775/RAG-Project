@@ -105,3 +105,22 @@ def test_rqf61_la_tabla_de_ajustes_de_copias_es_del_sistema(base: str) -> None:
             "SELECT has_table_privilege('rag_app', 'ajuste_copia', 'SELECT')"
         ).fetchone()
         assert permitido == (False,)
+
+
+def test_rqf65_los_eventos_solo_se_borran_dentro_de_una_depuracion(base: str) -> None:
+    espacio = uuid7()
+    with psycopg.connect(base) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (%s, 'e')", (espacio,))
+        c.execute(
+            "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo, objetivo_id,"
+            " operacion) VALUES (%s, %s, now(), 'a', 'x', 'espacio', %s, 'x:1')",
+            (uuid7(), espacio, espacio),
+        )
+    with psycopg.connect(base) as c, pytest.raises(errors.RaiseException):
+        c.execute("DELETE FROM evento")
+    with psycopg.connect(base) as c, pytest.raises(errors.RaiseException):
+        c.execute("SET LOCAL rag.depuracion = 'on'")
+        c.execute("UPDATE evento SET accion = 'y'")  # cambiar nunca se puede
+    with psycopg.connect(base) as c:
+        c.execute("SET LOCAL rag.depuracion = 'on'")
+        c.execute("DELETE FROM evento")

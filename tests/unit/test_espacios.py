@@ -280,6 +280,7 @@ def test_rqf65_el_unico_espacio_no_se_borra_pero_si_se_vacia() -> None:
     assert "Mi espacio" in escena.ultimo(ADMIN) and "escribe" in escena.ultimo(ADMIN).lower()
     escena.enviar(ADMIN, "Mi espacio")
     assert escena.espacios.vaciados == [_persona(escena).espacio_id]
+    assert escena.despertares == ["mantenimiento"]  # el mantenimiento empieza ya
     assert "vac" in escena.ultimo(ADMIN).lower()
 
 

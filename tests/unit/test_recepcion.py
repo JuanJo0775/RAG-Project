@@ -48,6 +48,7 @@ class Escena:
             CuentaFalsa("rag-mega", "mega", 20 * 10**9, 10**9),
         ]
         self.repositorio = RepositorioFalso()
+        self.despertares: list[str] = []
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
         pantallas = Pantallas(
             self.directorio,
@@ -58,6 +59,7 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
+            al_vaciar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
                 self.sesiones,

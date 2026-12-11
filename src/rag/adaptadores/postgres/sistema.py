@@ -338,6 +338,86 @@ async def vaciar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, escrito: 
     return None
 
 
+async def espacios_vencidos(url: str, ahora: datetime) -> list[tuple[Any, ...]]:
+    """Lo que ya se puede depurar: papeleras vencidas y espacios que piden vaciarse."""
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT id, true, borrar_en FROM espacio WHERE estado = 'en_papelera'"
+            " AND borrar_en <= %s UNION ALL SELECT id, false, 'epoch'::timestamptz FROM espacio"
+            " WHERE estado = 'activo' AND vaciar_pendiente",
+            (ahora,),
+        )
+        return await cursor.fetchall()
+
+
+async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT DISTINCT cuenta, objeto FROM copia WHERE espacio_id = %s ORDER BY 1, 2",
+            (espacio_id,),
+        )
+        return await cursor.fetchall()
+
+
+CONTENIDO = ("ajuste_copia", "tarea", "tanda", "recepcion", "copia", "archivo")
+RESTO = ("evento", "invitacion", "membresia")
+
+
+async def borrar_filas_del_espacio(
+    url: str, espacio_id: UUID, entero: bool, objetos: set[tuple[str, str]]
+) -> bool:
+    """Falso, sin tocar nada, si el espacio cambió desde que se listaron sus objetos."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        existe = await (
+            await c.execute("SELECT 1 FROM espacio WHERE id = %s FOR UPDATE", (espacio_id,))
+        ).fetchone()
+        if existe is None:
+            return True
+        guardando = await (
+            await c.execute(
+                "SELECT 1 FROM tarea WHERE espacio_id = %s AND estado = 'en_curso' LIMIT 1",
+                (espacio_id,),
+            )
+        ).fetchone()
+        actuales = {
+            (str(f[0]), str(f[1]))
+            for f in await (
+                await c.execute(
+                    "SELECT cuenta, objeto FROM copia WHERE espacio_id = %s", (espacio_id,)
+                )
+            ).fetchall()
+        }
+        if guardando is not None or not actuales <= objetos:
+            return False
+        for tabla in CONTENIDO:
+            await c.execute(f"DELETE FROM {tabla} WHERE espacio_id = %s", (espacio_id,))  # noqa: S608 - tabla de una lista fija
+        if not entero:
+            await c.execute(
+                "UPDATE espacio SET vaciar_pendiente = false WHERE id = %s", (espacio_id,)
+            )
+            return True
+        # Los eventos son de solo inserción salvo en la depuración de un espacio entero (AC-15).
+        await c.execute("SET LOCAL rag.depuracion = 'on'")
+        for tabla in RESTO:
+            await c.execute(f"DELETE FROM {tabla} WHERE espacio_id = %s", (espacio_id,))  # noqa: S608 - tabla de una lista fija
+        await c.execute(
+            "UPDATE sesion SET espacio_activo = NULL WHERE espacio_activo = %s", (espacio_id,)
+        )
+        await c.execute("DELETE FROM espacio WHERE id = %s", (espacio_id,))
+    return True
+
+
+async def proxima_depuracion(url: str) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(cuando) FROM (SELECT borrar_en AS cuando FROM espacio"
+        " WHERE estado = 'en_papelera' UNION ALL SELECT 'epoch'::timestamptz FROM espacio"
+        " WHERE estado = 'activo' AND vaciar_pendiente) x",
+        (),
+    )
+    return fila[0] if fila else None
+
+
 async def activar_espacio(url: str, usuario_id: UUID, espacio_id: UUID) -> str | None:
     """El rol de la persona en ese espacio, o None si no es miembro; lo deja como activo."""
     fila = await _una(

@@ -2,7 +2,7 @@
 
 import logging
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -81,6 +81,7 @@ class Pantallas:
         reloj: Reloj,
         copias_por_defecto: int = 1,
         espacios: Espacios | None = None,
+        al_vaciar: Callable[[], None] | None = None,
         control: Control | None = None,
     ) -> None:
         self._directorio = directorio
@@ -92,7 +93,9 @@ class Pantallas:
         self._reloj = reloj
         self._copias = copias_por_defecto
         self._control = control
-        self._espacios = PantallasDeEspacios(espacios, canal, reloj) if espacios else None
+        self._espacios = (
+            PantallasDeEspacios(espacios, canal, reloj, al_vaciar) if espacios else None
+        )
 
     async def esperando_codigo(self, persona: Persona) -> bool:
         return await self._control.esperando(persona) if self._control else False

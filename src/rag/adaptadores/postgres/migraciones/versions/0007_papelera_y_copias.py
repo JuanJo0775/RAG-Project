@@ -27,6 +27,17 @@ SUBIR = (
     )
     """,
     "CREATE INDEX ON ajuste_copia (no_antes_de) WHERE estado = 'pendiente'",
+    # Los eventos siguen siendo de solo inserción; solo la depuración de un espacio (AC-15)
+    # puede borrarlos, y rag_app no tiene permiso de borrado sobre ellos.
+    """
+    CREATE OR REPLACE FUNCTION rag_evento_inmutable() RETURNS trigger LANGUAGE plpgsql
+    AS $$ BEGIN
+      IF TG_OP = 'DELETE' AND current_setting('rag.depuracion', true) = 'on' THEN
+        RETURN OLD;
+      END IF;
+      RAISE EXCEPTION 'evento es de solo inserción';
+    END $$
+    """,
 )
 
 
@@ -36,5 +47,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION rag_evento_inmutable() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RAISE EXCEPTION 'evento es de solo inserción'; END $$
+        """
+    )
     op.execute("DROP TABLE ajuste_copia")
     op.execute("ALTER TABLE espacio DROP estado, DROP borrar_en, DROP vaciar_pendiente")

@@ -61,3 +61,21 @@ def test_un_programa_que_no_existe_es_un_fallo_de_la_cuenta(tmp_path: Path) -> N
     rota = cuenta(tmp_path, tmp_path / "no-hay-rclone")
     with pytest.raises(ErrorDeCuenta):
         asyncio.run(rota.borrar("abc"))
+
+
+def test_rqf65_borrar_un_objeto_que_ya_no_esta_no_es_un_fallo(
+    tmp_path: Path, ejecutable: Path
+) -> None:
+    destino = cuenta(tmp_path, ejecutable)
+
+    async def caso() -> None:
+        await destino.borrar("nunca-existio")  # la depuración se puede repetir sin trabarse
+        await destino.borrar("nunca-existio")
+
+    asyncio.run(caso())
+
+
+def test_rqf65_borrar_en_una_cuenta_rota_si_es_un_fallo(tmp_path: Path, ejecutable: Path) -> None:
+    rota = cuenta(tmp_path, ejecutable, remoto="no-existe")
+    with pytest.raises(ErrorDeCuenta):
+        asyncio.run(rota.borrar("abc"))

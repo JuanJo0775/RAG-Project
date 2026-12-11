@@ -1,6 +1,7 @@
 """Elegir, crear y cambiar de tamaño los espacios de una persona (AMP-002 §3)."""
 
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Literal
 from uuid import UUID
@@ -38,8 +39,15 @@ def _entero(texto: str) -> int | None:
 
 
 class PantallasDeEspacios:
-    def __init__(self, espacios: Espacios, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        espacios: Espacios,
+        canal: Canal,
+        reloj: Reloj,
+        al_vaciar: Callable[[], None] | None = None,
+    ) -> None:
         self._espacios = espacios
+        self._al_vaciar = al_vaciar
         self._canal = canal
         self._reloj = reloj
 
@@ -330,6 +338,8 @@ class PantallasDeEspacios:
             await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["nombre"]))
             return
         if accion == "vaciar":
+            if self._al_vaciar is not None:
+                self._al_vaciar()  # que el mantenimiento empiece ya
             await self._decir(
                 mensaje, "🧹 Estoy vaciando el espacio. Mientras tanto no recibe archivos."
             )

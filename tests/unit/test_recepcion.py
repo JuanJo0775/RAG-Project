@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid7
@@ -366,6 +367,17 @@ def test_estado_muestra_las_nubes_solo_a_la_administracion() -> None:
     assert "Gmail" in escena.ultimo(ADMIN) and "2 pendientes" in escena.ultimo(ADMIN)
     escena.enviar("200", "/estado")
     assert "Gmail" not in escena.ultimo("200") and "pendientes" in escena.ultimo("200")
+
+
+def test_rqf63_un_dueno_comun_no_ve_las_nubes_de_todo_el_sistema() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    sistema = escena.directorio.personas[ADMIN]
+    escena.directorio.personas["300"] = replace(sistema, sistema=False)
+    escena.enviar("300", "/estado")
+    assert "Gmail" not in escena.ultimo("300") and "☁️" not in escena.ultimo("300")
+    escena.enviar(ADMIN, "/estado")
+    assert "Gmail" in escena.ultimo(ADMIN)
 
 
 def test_rqf01_un_mensaje_repetido_no_hace_nada() -> None:

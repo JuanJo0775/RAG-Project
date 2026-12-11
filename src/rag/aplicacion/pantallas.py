@@ -303,7 +303,7 @@ class Pantallas:
                 lineas.append(
                     f"Con doble copia caben unos {gb(actual.tamano_bytes // 2)} de archivos."
                 )
-        if persona.rol == ADMINISTRADOR:
+        if persona.sistema:  # las nubes son de todo el sistema, no del espacio de quien pregunta
             usado = await self._repositorio.usado()
             lineas.append("")
             for cuenta in self._cuentas:

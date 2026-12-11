@@ -2,8 +2,9 @@
 
 import logging
 
-from rag.aplicacion.pantallas import Pantallas, huella_de_codigo
+from rag.aplicacion.pantallas import Pantallas
 from rag.dominio.cuota import Rechazo, gb
+from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Mensaje
 from rag.puertos.bandeja import Admision, BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal

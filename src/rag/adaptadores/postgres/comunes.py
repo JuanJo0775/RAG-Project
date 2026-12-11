@@ -25,3 +25,13 @@ async def anotar_evento(
         " operacion) VALUES (%s, %s, now(), %s, %s, %s, %s, %s)",
         (uuid7(), espacio_id, f"usuario:{actor}", accion, tipo, objetivo, f"{accion}:{uuid7()}"),
     )
+
+
+async def ajustar_tipo(c: psycopg.AsyncConnection, espacio_id: UUID) -> None:
+    """Compartido mientras haya más de una persona; privado si queda solo el dueño."""
+    await c.execute(
+        "UPDATE espacio SET tipo = CASE WHEN (SELECT count(*) FROM membresia"
+        " WHERE espacio_id = %s AND baja IS NULL) > 1 THEN 'compartido' ELSE 'privado' END"
+        " WHERE id = %s",
+        (espacio_id, espacio_id),
+    )

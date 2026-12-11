@@ -128,3 +128,93 @@ def test_rqf53_un_invitado_no_cambia_el_tamano_de_un_espacio_ajeno() -> None:
 
 def _resumen(espacio_id: UUID, rol: str) -> Resumen:
     return Resumen(espacio_id, "Compartido", "compartido", rol, 5 * GB, 0, 2)
+
+
+def _otro_usuario(escena: Escena, remitente: str = "200") -> Persona:
+    """Alguien que ya usa el sistema, con su propio espacio."""
+    escena.directorio.personas[remitente] = Persona(uuid7(), uuid7(), "administrador")
+    return escena.directorio.personas[remitente]
+
+
+def _codigo_de_invitacion(escena: Escena) -> str:
+    escena.tocar(ADMIN, "esp:inv")
+    escena.tocar(ADMIN, "esp:inv_si")
+    return escena.ultimo(ADMIN).split("start=")[1].split()[0]
+
+
+AVISO = (
+    "Quien entre verá TODO lo que ya hay en este espacio, también lo anterior. "
+    "Lo recomendado es crear otro espacio para compartir. ¿Continuar?"
+)
+
+
+def test_rqf66_invitar_pide_confirmacion_y_avisa_que_vera_todo() -> None:
+    escena = _admin()
+    escena.tocar(ADMIN, "esp:inv")
+    assert escena.ultimo(ADMIN) == AVISO
+    assert escena.canal.botones[ADMIN] == ["esp:inv_si", "esp:ver"]
+    assert escena.espacios.invitaciones == {}  # todavía no se emitió nada
+    escena.tocar(ADMIN, "esp:inv_si")
+    assert "start=" in escena.ultimo(ADMIN) and len(escena.espacios.invitaciones) == 1
+
+
+def test_rqf66_un_usuario_activo_entra_con_el_codigo_y_queda_trabajando_ahi() -> None:
+    escena = _admin()
+    beto = _otro_usuario(escena)
+    escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
+    assert "Entraste a" in escena.ultimo("200")
+    assert escena.directorio.personas["200"].espacio_id == _persona(escena).espacio_id
+    assert escena.directorio.personas["200"].rol == "miembro"
+    assert beto.usuario_id in escena.espacios.todos
+
+
+def test_rqf66_solo_un_usuario_activo_entra_a_un_espacio() -> None:
+    escena = _admin()
+    codigo = _codigo_de_invitacion(escena)
+    escena.enviar("999", f"/start {codigo}")  # no es nadie en el sistema
+    assert "999" not in escena.directorio.personas
+    assert escena.ultimo("999") == "Invitación no válida o vencida."
+
+
+def test_rqf66_un_codigo_invalido_o_vencido_se_dice_a_quien_ya_usa_el_sistema() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    codigo = _codigo_de_invitacion(escena)
+    escena.reloj.avanzar(hours=25)
+    escena.enviar("200", f"/start {codigo}")
+    assert "no es válida" in escena.ultimo("200")
+    escena.enviar("200", "/start inventado")
+    assert "no es válida" in escena.ultimo("200")
+
+
+def test_rqf66_maximo_de_personas() -> None:
+    escena = _admin()
+    escena.espacios.max_personas = 1
+    escena.tocar(ADMIN, "esp:inv")
+    escena.tocar(ADMIN, "esp:inv_si")
+    assert "máximo de personas" in escena.ultimo(ADMIN)
+    assert escena.espacios.invitaciones == {}
+
+
+def test_rqf66_un_miembro_puede_salir_y_el_dueno_no() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
+    escena.tocar("200", "esp:salir")
+    assert "Lo que subiste se queda" in escena.ultimo("200")
+    escena.tocar("200", "esp:salir_si")
+    assert "saliste" in escena.ultimo("200").lower()
+    assert escena.directorio.personas["200"].rol == "administrador"  # vuelve a su espacio
+    escena.tocar(ADMIN, "esp:salir_si")
+    assert "dueño" in escena.ultimo(ADMIN)
+
+
+def test_rqf66_un_invitado_no_ve_el_boton_de_invitar() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
+    escena.enviar("200", "/espacio")
+    assert "esp:inv" not in escena.canal.botones["200"]
+    assert "esp:salir" in escena.canal.botones["200"]
+    escena.tocar("200", "esp:inv_si")
+    assert escena.espacios.invitaciones == {}

@@ -35,6 +35,7 @@ SUBIR = (
     WHERE m.espacio_id = e.id AND m.rol = 'administrador'
     """,
     "ALTER TABLE membresia ADD alta timestamptz NOT NULL DEFAULT now(), ADD baja timestamptz",
+    "ALTER TABLE invitacion ADD compartida boolean NOT NULL DEFAULT false",
     "ALTER TABLE tarea ADD reservado bigint NOT NULL DEFAULT 0, ADD copias smallint",
     "ALTER TABLE tarea DROP CONSTRAINT tarea_estado_check",
     """
@@ -86,6 +87,7 @@ def downgrade() -> None:
         " CHECK (estado IN ('pendiente', 'en_curso', 'reintentar', 'hecha'))"
     )
     op.execute("ALTER TABLE tarea DROP reservado, DROP copias")
+    op.execute("ALTER TABLE invitacion DROP compartida")
     op.execute("ALTER TABLE membresia DROP alta, DROP baja")
     op.execute(
         "ALTER TABLE espacio DROP dueno_id, DROP tipo, DROP tamano_bytes, DROP tipos,"

@@ -1,21 +1,31 @@
 """Elegir, crear y cambiar de tamaño los espacios de una persona (AMP-002 §3)."""
 
+import secrets
+from datetime import timedelta
 from uuid import UUID
 
 from rag.dominio.cuota import gb
+from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.canal import Canal
 from rag.puertos.espacios import Espacios, LimiteExcedido
+from rag.puertos.reloj import Reloj
 
 GB = 10**9
 TAMANOS = (1 * GB, 2 * GB, 5 * GB, 10 * GB)
 MAXIMO_NOMBRE = 40
+VIGENCIA_INVITACION = timedelta(hours=24)
+AVISO_DE_COMPARTIR = (
+    "Quien entre verá TODO lo que ya hay en este espacio, también lo anterior. "
+    "Lo recomendado es crear otro espacio para compartir. ¿Continuar?"
+)
 EXPLICACION = {
     "espacios": "Ya tienes el máximo de espacios que te permite la administración.",
     "asignacion": "Eso no cabe en tu nube: la suma de tus espacios no puede pasar de lo asignado.",
     "ocupado": "No puedo dejarlo más pequeño de lo que ya ocupa. Nada se borra.",
-    "dueno": "Solo el dueño del espacio puede cambiarle el tamaño.",
+    "dueno": "Eso solo lo hace el dueño del espacio.",
+    "personas": "Este espacio ya tiene el máximo de personas que permite la administración.",
 }
 
 
@@ -24,9 +34,10 @@ def _entero(texto: str) -> int | None:
 
 
 class PantallasDeEspacios:
-    def __init__(self, espacios: Espacios, canal: Canal) -> None:
+    def __init__(self, espacios: Espacios, canal: Canal, reloj: Reloj) -> None:
         self._espacios = espacios
         self._canal = canal
+        self._reloj = reloj
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
         await self._canal.enviar(mensaje.conversacion, texto, botones)
@@ -51,6 +62,10 @@ class PantallasDeEspacios:
             if r.espacio_id != persona.espacio_id:
                 filas.append((Boton(f"Cambiar a {r.nombre[:30]}", f"esp:act:{r.espacio_id.hex}"),))
         filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
+        if persona.rol == ADMINISTRADOR:
+            filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
+        else:
+            filas.append((Boton("🚪 Salir de este espacio", "esp:salir"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
@@ -67,6 +82,73 @@ class PantallasDeEspacios:
             await self._ofrecer_tamano(persona, mensaje)
         elif accion == "t":
             await self._redimensionar(persona, mensaje, _entero(dato))
+        elif accion == "inv":
+            await self._confirmar_compartir(persona, mensaje)
+        elif accion == "inv_si":
+            await self._invitar(persona, mensaje)
+        elif accion == "salir":
+            await self._confirmar_salida(persona, mensaje)
+        elif accion == "salir_si":
+            await self._salir(persona, mensaje)
+
+    async def _confirmar_compartir(self, persona: Persona, mensaje: Mensaje) -> None:
+        if persona.rol != ADMINISTRADOR:
+            await self._decir(mensaje, EXPLICACION["dueno"])
+            return
+        botones = (Boton("Sí, invitar", "esp:inv_si"), Boton("No", "esp:ver"))
+        await self._decir(mensaje, AVISO_DE_COMPARTIR, (botones,))
+
+    async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
+        codigo = secrets.token_urlsafe(9)
+        try:
+            await self._espacios.invitar(
+                persona, huella_de_codigo(codigo), self._reloj.ahora() + VIGENCIA_INVITACION
+            )
+        except LimiteExcedido as error:
+            await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["dueno"]))
+            return
+        enlace = await self._canal.enlace_de_invitacion(codigo)
+        await self._decir(
+            mensaje,
+            "Reenvía este enlace a quien quieras que entre. Solo sirve para alguien que ya usa "
+            "el sistema, una vez, y vence en 24 horas.\n\n" + enlace,
+        )
+
+    async def canjear(self, persona: Persona, mensaje: Mensaje, codigo: str) -> None:
+        """Una persona que ya usa el sistema abre el enlace de un espacio compartido."""
+        espacio_id = await self._espacios.canjear(
+            persona.usuario_id, huella_de_codigo(codigo), self._reloj.ahora()
+        )
+        if espacio_id is None:
+            await self._decir(mensaje, "Esa invitación no es válida o ya venció.")
+            return
+        nueva = await self._espacios.activar(persona, espacio_id)
+        nombre = next(
+            (r.nombre for r in await self._espacios.listar(persona) if r.espacio_id == espacio_id),
+            "el espacio",
+        )
+        if nueva is not None:
+            await self._decir(mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.")
+
+    async def _confirmar_salida(self, persona: Persona, mensaje: Mensaje) -> None:
+        if persona.rol == ADMINISTRADOR:
+            await self._decir(mensaje, EXPLICACION["dueno"])
+            return
+        botones = (Boton("Sí, salir", "esp:salir_si"), Boton("No", "esp:ver"))
+        await self._decir(
+            mensaje, "¿Salir de este espacio? Lo que subiste se queda en el espacio.", (botones,)
+        )
+
+    async def _salir(self, persona: Persona, mensaje: Mensaje) -> None:
+        if not await self._espacios.salir(persona):
+            await self._decir(mensaje, EXPLICACION["dueno"])
+            return
+        propio = next(
+            (r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR), None
+        )
+        if propio is not None:
+            await self._espacios.activar(persona, propio.espacio_id)
+        await self._decir(mensaje, "Saliste del espacio. Vuelves a tu espacio.")
 
     async def _activar(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
         try:

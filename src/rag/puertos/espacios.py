@@ -1,5 +1,6 @@
 """Los espacios de una persona: crearlos, repartirles nube y elegir en cuál trabaja (AMP-002 §3)."""
 
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -7,7 +8,7 @@ from rag.dominio.persona import Cupo, Persona, Resumen
 
 
 class LimiteExcedido(Exception):  # noqa: N818 - es una regla de negocio, no un fallo
-    """`motivo`: espacios, asignacion, ocupado o dueno."""
+    """`motivo`: espacios, asignacion, ocupado, dueno o personas."""
 
     def __init__(self, motivo: str) -> None:
         super().__init__(motivo)
@@ -36,3 +37,15 @@ class Espacios(Protocol):
         ...
 
     async def pendiente(self, persona: Persona) -> int | None: ...
+
+    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
+        """Solo el dueño, y solo si caben más personas (`LimiteExcedido("personas")`)."""
+        ...
+
+    async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
+        """El espacio al que entró, o None si no sirve: solo entra un usuario activo."""
+        ...
+
+    async def salir(self, persona: Persona) -> bool:
+        """Falso para el dueño o si ya no es miembro; lo que subió se queda."""
+        ...

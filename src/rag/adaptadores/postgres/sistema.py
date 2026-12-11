@@ -44,8 +44,13 @@ async def persona(url: str, canal: str, remitente: str) -> tuple[Any, ...] | Non
     )
 
 
-async def espacio_de_invitacion(url: str, huella: str) -> UUID | None:
-    fila = await _una(url, "SELECT espacio_id FROM invitacion WHERE huella = %s", (huella,))
+async def espacio_de_invitacion(url: str, huella: str, compartida: bool) -> UUID | None:
+    """`compartida`: la emitió un dueño para un usuario activo, no para una persona nueva."""
+    fila = await _una(
+        url,
+        "SELECT espacio_id FROM invitacion WHERE huella = %s AND compartida = %s",
+        (huella, compartida),
+    )
     return fila[0] if fila else None
 
 

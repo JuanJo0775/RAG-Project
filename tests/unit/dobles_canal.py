@@ -202,6 +202,8 @@ class EspaciosFalso:
         self.maximo = 2
         self.todos: dict[UUID, list[Resumen]] = {}
         self.nombre_pendiente: dict[UUID, int | None] = {}
+        self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
+        self.max_personas = 3
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -263,3 +265,45 @@ class EspaciosFalso:
 
     async def pendiente(self, persona: Persona) -> int | None:
         return self.nombre_pendiente.get(persona.usuario_id)
+
+    def _personas(self, espacio_id: UUID) -> int:
+        return sum(any(r.espacio_id == espacio_id for r in lista) for lista in self.todos.values())
+
+    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
+        self._de(persona)
+        if persona.rol != "administrador":
+            raise LimiteExcedido("dueno")
+        if self._personas(persona.espacio_id) >= self.max_personas:
+            raise LimiteExcedido("personas")
+        self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
+        invitacion = self.invitaciones.get(huella)
+        conocida = next(
+            (p for p in self.directorio.personas.values() if p.usuario_id == usuario_id), None
+        )
+        if invitacion is None or invitacion[1] <= ahora or conocida is None:
+            return None
+        self._de(conocida)
+        espacio_id = invitacion[0]
+        del self.invitaciones[huella]
+        dueno = next(
+            r
+            for lista in self.todos.values()
+            for r in lista
+            if r.espacio_id == espacio_id and r.rol == "administrador"
+        )
+        self.todos[usuario_id].append(
+            replace(
+                dueno, rol="miembro", tipo="compartido", miembros=self._personas(espacio_id) + 1
+            )
+        )
+        return espacio_id
+
+    async def salir(self, persona: Persona) -> bool:
+        lista = self._de(persona)
+        propio = next((r for r in lista if r.espacio_id == persona.espacio_id), None)
+        if propio is None or propio.rol == "administrador":
+            return False
+        lista.remove(propio)
+        return True

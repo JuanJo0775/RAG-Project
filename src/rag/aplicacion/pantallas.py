@@ -1,6 +1,5 @@
 """Lo que cada persona ve y puede hacer, según su rol (C07 §6, C08 §2)."""
 
-import hashlib
 import logging
 import secrets
 import tempfile
@@ -13,6 +12,7 @@ from rag.aplicacion.almacen import Almacen, NoRecuperable
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
+from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -57,10 +57,6 @@ AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
 
 
-def huella_de_codigo(codigo: str) -> str:
-    return hashlib.sha256(codigo.encode()).hexdigest()
-
-
 def menu_de(persona: Persona) -> Menu:
     return MENU_ADMIN if persona.rol == ADMINISTRADOR else MENU_MIEMBRO
 
@@ -91,7 +87,7 @@ class Pantallas:
         self._canal = canal
         self._reloj = reloj
         self._copias = copias_por_defecto
-        self._espacios = PantallasDeEspacios(espacios, canal) if espacios else None
+        self._espacios = PantallasDeEspacios(espacios, canal, reloj) if espacios else None
 
     async def etiqueta(self, persona: Persona) -> str:
         """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
@@ -122,7 +118,9 @@ class Pantallas:
         """Una orden, un botón del menú o texto libre."""
         escrito = mensaje.texto.strip()
         orden, _, resto = DEL_MENU.get(escrito, escrito).partition(" ")
-        if orden == "/start":
+        if orden == "/start" and resto and self._espacios:
+            await self._espacios.canjear(persona, mensaje, resto.strip())
+        elif orden == "/start":
             await self.bienvenida(persona, mensaje)
         elif orden.startswith("/"):
             if orden in SOLO_ADMIN and persona.rol != ADMINISTRADOR:

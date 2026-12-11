@@ -1,5 +1,6 @@
 """Reglas para repartir la asignación de un usuario en espacios (AMP-002 §3.1)."""
 
+import hashlib
 from collections.abc import Sequence
 from typing import Literal
 
@@ -24,3 +25,8 @@ def motivo_de_tamano(
     if otros + nuevo > asignacion:
         return "asignacion"
     return None
+
+
+def huella_de_codigo(codigo: str) -> str:
+    """Lo único que se guarda de un código de invitación: ya no se puede leer."""
+    return hashlib.sha256(codigo.encode()).hexdigest()

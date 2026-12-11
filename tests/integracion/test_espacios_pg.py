@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
+from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
@@ -19,8 +20,8 @@ GB = 10**9
 AHORA = datetime(2026, 12, 8, 12, tzinfo=UTC)
 
 
-async def _admin(base: str, remitente: str = "100") -> Persona:
-    return await DirectorioPostgres(base).crear_administrador("telegram", remitente, "Ana")
+async def _admin(base: str, remitente: str = "100", nombre: str = "Ana") -> Persona:
+    return await DirectorioPostgres(base).crear_administrador("telegram", remitente, nombre)
 
 
 def test_rqf65_crear_dentro_de_la_asignacion_y_del_maximo(base: str) -> None:
@@ -175,5 +176,161 @@ def test_rqf53_la_tanda_lleva_el_nombre_del_espacio_solo_si_hay_mas_de_uno(base:
         await espacios.redimensionar(persona, 3 * GB)
         await espacios.crear(persona, "Estudio", 2 * GB)
         assert (await bandeja.tanda(tarea, hecha=False)).etiqueta == "📂 Ana\n"
+
+    ejecutar(caso())
+
+
+async def _compartir(base: str, dueno: Persona, huella: str = "h1") -> EspaciosPostgres:
+    espacios = EspaciosPostgres(base)
+    await espacios.invitar(dueno, huella, AHORA + timedelta(hours=24))
+    return espacios
+
+
+def test_rqf66_solo_un_usuario_activo_entra_y_el_espacio_pasa_a_compartido(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200")
+        espacios = await _compartir(base, dueno)
+        # Un desconocido con el código no entra: la entrada de personas nuevas es otra (ADR-024).
+        directorio = DirectorioPostgres(base)
+        assert await directorio.canjear("telegram", "300", "Caro", "h1", AHORA) is None
+        assert await directorio.persona("telegram", "300") is None
+        # Un usuario suspendido tampoco, y el código no se gasta.
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute(
+                "UPDATE usuario SET estado = 'suspendido' WHERE id = %s", (beto.usuario_id,)
+            )
+        assert await espacios.canjear(beto.usuario_id, "h1", AHORA) is None
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute("UPDATE usuario SET estado = 'activo'")
+        assert await espacios.canjear(beto.usuario_id, "h1", AHORA) == dueno.espacio_id
+        assert await espacios.canjear(beto.usuario_id, "h1", AHORA) is None  # un solo uso
+        resumen = next(r for r in await espacios.listar(beto) if r.espacio_id == dueno.espacio_id)
+        assert (resumen.tipo, resumen.rol, resumen.miembros) == ("compartido", "miembro", 2)
+
+    ejecutar(caso())
+
+
+def test_rqf66_una_invitacion_vencida_no_sirve(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200")
+        espacios = await _compartir(base, dueno)
+        assert await espacios.canjear(beto.usuario_id, "h1", AHORA + timedelta(hours=25)) is None
+        assert await espacios.canjear(beto.usuario_id, "otra", AHORA) is None
+
+    ejecutar(caso())
+
+
+def test_rqf66_maximo_de_personas(base: str) -> None:
+    async def caso() -> None:
+        dueno = await _admin(base, "100")
+        espacios = EspaciosPostgres(base)
+        otros = [await _admin(base, str(n)) for n in (200, 300, 400)]
+        for n, otro in enumerate(otros[:2]):  # el dueño y dos más: las 3 personas del máximo
+            await espacios.invitar(dueno, f"h{n}", AHORA + timedelta(hours=1))
+            assert await espacios.canjear(otro.usuario_id, f"h{n}", AHORA) == dueno.espacio_id
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.invitar(dueno, "h9", AHORA + timedelta(hours=1))
+        assert error.value.motivo == "personas"
+
+    ejecutar(caso())
+
+
+def test_rqf66_un_invitado_no_puede_invitar_a_otros(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200")
+        espacios = await _compartir(base, dueno)
+        await espacios.canjear(beto.usuario_id, "h1", AHORA)
+        como_miembro = Persona(beto.usuario_id, dueno.espacio_id, "miembro")
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.invitar(como_miembro, "h2", AHORA + timedelta(hours=1))
+        assert error.value.motivo == "dueno"
+
+    ejecutar(caso())
+
+
+async def _guardar_como(base: str, quien: Persona, n: int, tamano: int) -> None:
+    """Deja un archivo ya guardado por `quien` en el espacio de `quien`."""
+    await BandejaPostgres(base).registrar(quien, *_mensaje(n))
+    tarea = await BandejaPostgres(base).tomar(AHORA + timedelta(days=3650))
+    assert tarea is not None
+    archivo = uuid7()
+    async with en_espacio(base, quien.espacio_id) as c:
+        await c.execute(
+            "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
+            " VALUES (%s, %s, %s, %s, '\\x00', true)",
+            (archivo, quien.espacio_id, f"h{n}", tamano),
+        )
+        await c.execute(
+            "INSERT INTO copia (espacio_id, archivo_id, cuenta, objeto, huella_cifrada, tamano)"
+            " VALUES (%s, %s, 'a', %s, 'x', %s)",
+            (quien.espacio_id, archivo, f"o{n}", tamano),
+        )
+        await c.execute(
+            "UPDATE tarea SET estado = 'hecha', archivo_id = %s, reservado = 0 WHERE id = %s",
+            (archivo, tarea.id),
+        )
+
+
+def test_rnf48_quitar_es_inmediato_y_conserva_lo_subido_a_nombre_de_quien_lo_subio(
+    base: str,
+) -> None:
+    async def caso() -> None:
+        directorio, catalogo = DirectorioPostgres(base), CatalogoPostgres(base)
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200", "Beto")
+        espacios = await _compartir(base, dueno)
+        await espacios.canjear(beto.usuario_id, "h1", AHORA)
+        como_beto = Persona(beto.usuario_id, dueno.espacio_id, "miembro")
+        await _guardar_como(base, como_beto, 1, 40)
+        assert [g.quien for g in await catalogo.listar(dueno)] == ["Beto"]
+        assert await directorio.revocar(dueno, "telegram", "200") is True
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            fila = await (
+                await c.execute("SELECT count(*) FROM membresia WHERE baja IS NOT NULL")
+            ).fetchone()
+        assert fila == (1,)  # la fila sigue: solo tiene baja
+        # Sus botones viejos ya no lo llevan al espacio, ni puede volver a elegirlo.
+        ahora = await directorio.persona("telegram", "200")
+        assert ahora is not None and ahora.espacio_id == beto.espacio_id
+        assert await espacios.activar(beto, dueno.espacio_id) is None
+        # Lo que subió se queda, con su nombre, y sigue contando en la cuota del dueño.
+        assert len(await catalogo.listar(dueno)) == 1
+        resumen = next(r for r in await espacios.listar(dueno) if r.espacio_id == dueno.espacio_id)
+        assert resumen.ocupado_bytes == 40 and (resumen.tipo, resumen.miembros) == ("privado", 1)
+        assert [m.id_en_canal for m in await directorio.miembros(dueno)] == ["100"]
+
+    ejecutar(caso())
+
+
+def test_rqf66_un_miembro_puede_salir_y_el_dueno_no(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200")
+        espacios = await _compartir(base, dueno)
+        await espacios.canjear(beto.usuario_id, "h1", AHORA)
+        como_beto = Persona(beto.usuario_id, dueno.espacio_id, "miembro")
+        assert await espacios.salir(dueno) is False
+        assert await espacios.salir(como_beto) is True
+        assert await espacios.salir(como_beto) is False  # ya no es miembro
+        assert await espacios.activar(beto, dueno.espacio_id) is None
+        async with en_espacio(base, dueno.espacio_id) as c:
+            acciones = {
+                fila[0] for fila in await (await c.execute("SELECT accion FROM evento")).fetchall()
+            }
+        assert {"invitar", "unirse", "salir"} <= acciones
+
+    ejecutar(caso())
+
+
+def test_rqf66_quien_vuelve_a_entrar_recupera_su_lugar(base: str) -> None:
+    async def caso() -> None:
+        dueno, beto = await _admin(base, "100"), await _admin(base, "200")
+        espacios = EspaciosPostgres(base)
+        for huella in ("h1", "h2"):
+            await espacios.invitar(dueno, huella, AHORA + timedelta(hours=1))
+        await espacios.canjear(beto.usuario_id, "h1", AHORA)
+        await espacios.salir(Persona(beto.usuario_id, dueno.espacio_id, "miembro"))
+        assert await espacios.canjear(beto.usuario_id, "h2", AHORA) == dueno.espacio_id
+        assert [
+            r.miembros for r in await espacios.listar(beto) if r.espacio_id == dueno.espacio_id
+        ] == [2]
 
     ejecutar(caso())

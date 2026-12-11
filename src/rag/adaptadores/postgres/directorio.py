@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 import psycopg
 
 from rag.adaptadores.postgres import sistema
-from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
+from rag.adaptadores.postgres.comunes import PERMISOS, ajustar_tipo, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Espacio, Miembro, Persona
 
@@ -110,7 +110,7 @@ class DirectorioPostgres:
     async def canjear(
         self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
     ) -> Persona | None:
-        espacio_id = await sistema.espacio_de_invitacion(self._url, huella)
+        espacio_id = await sistema.espacio_de_invitacion(self._url, huella, compartida=False)
         if espacio_id is None:
             return None
         async with en_espacio(self._url, espacio_id) as c:
@@ -140,7 +140,7 @@ class DirectorioPostgres:
                 "SELECT u.id_en_canal, coalesce(u.nombre, ''), m.rol, max(r.fecha)"
                 " FROM membresia m JOIN usuario u ON u.id = m.usuario_id"
                 " LEFT JOIN recepcion r ON r.usuario_id = u.id"
-                " GROUP BY u.id, m.rol ORDER BY u.creado_en"
+                " WHERE m.baja IS NULL GROUP BY u.id, m.rol ORDER BY u.creado_en"
             )
             filas = await cursor.fetchall()
         return [Miembro(*fila) for fila in filas]
@@ -148,15 +148,16 @@ class DirectorioPostgres:
     async def revocar(self, persona: Persona, canal: str, remitente: str) -> bool:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "DELETE FROM membresia m USING usuario u WHERE u.id = m.usuario_id"
+                "UPDATE membresia m SET baja = now() FROM usuario u WHERE u.id = m.usuario_id"
                 " AND u.canal = %s AND u.id_en_canal = %s AND m.rol = 'miembro'"
-                " RETURNING m.usuario_id",
+                " AND m.baja IS NULL RETURNING m.usuario_id",
                 (canal, remitente),
             )
             fila = await cursor.fetchone()
             if fila is None:
                 return False
-            await anotar_evento(c, persona.espacio_id, persona.usuario_id, "revocar", fila[0])
+            await anotar_evento(c, persona.espacio_id, persona.usuario_id, "quitar", fila[0])
+            await ajustar_tipo(c, persona.espacio_id)
         return True
 
     async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:

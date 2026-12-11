@@ -52,25 +52,32 @@ class Almacen:
         self._repositorio = repositorio
         self._copias = copias
 
-    async def conservar(self, espacio_id: UUID, origen: Path, actor: str) -> Archivo:
+    async def conservar(
+        self, espacio_id: UUID, origen: Path, actor: str, copias: int | None = None
+    ) -> Archivo:
         huella = await _huella(origen)
         contexto = _contexto(espacio_id, huella)
         archivo = await self._repositorio.registrar(
             espacio_id, huella, origen.stat().st_size, self._cifrador.nueva_clave(contexto)
         )
-        if archivo.conservado:
-            return archivo
-        copias = await self._repositorio.copias(espacio_id, archivo.id)
+        pedidas = copias or self._copias
+        hechas = await self._repositorio.copias(espacio_id, archivo.id)
         proveedores = {
-            self._cuentas[c.cuenta].proveedor for c in copias if c.cuenta in self._cuentas
+            self._cuentas[c.cuenta].proveedor for c in hechas if c.cuenta in self._cuentas
         }
-        if len(proveedores) < self._copias:
-            await self._copiar(espacio_id, archivo, origen, proveedores)
-        await self._repositorio.marcar_conservado(espacio_id, archivo.id, actor)
+        if len(proveedores) < pedidas:
+            await self._copiar(espacio_id, archivo, origen, proveedores, pedidas)
+        if not archivo.conservado:
+            await self._repositorio.marcar_conservado(espacio_id, archivo.id, actor)
         return replace(archivo, conservado=True)
 
     async def _copiar(
-        self, espacio_id: UUID, archivo: Archivo, origen: Path, proveedores: set[str]
+        self,
+        espacio_id: UUID,
+        archivo: Archivo,
+        origen: Path,
+        proveedores: set[str],
+        pedidas: int,
     ) -> None:
         contexto = _contexto(espacio_id, archivo.huella)
         with tempfile.TemporaryDirectory() as temporal:
@@ -81,7 +88,7 @@ class Almacen:
             objeto = f"{self._cifrador.nombre_de_objeto(contexto)}-{huella[:16]}"
             copia = Copia("", objeto, huella, cifrado.stat().st_size)
             for cuenta in await self._candidatas(copia.tamano):
-                if len(proveedores) >= self._copias:
+                if len(proveedores) >= pedidas:
                     break
                 if cuenta.proveedor in proveedores:
                     continue
@@ -90,8 +97,8 @@ class Almacen:
                         espacio_id, archivo.id, replace(copia, cuenta=cuenta.nombre)
                     )
                     proveedores.add(cuenta.proveedor)
-        if len(proveedores) < self._copias:
-            raise SinCopias(f"{len(proveedores)} de {self._copias} copias")
+        if len(proveedores) < pedidas:
+            raise SinCopias(f"{len(proveedores)} de {pedidas} copias")
 
     async def _candidatas(self, tamano: int) -> list[CuentaDeAlmacen]:
         """Cuentas donde cabe, de la que tiene más espacio libre a la que menos."""

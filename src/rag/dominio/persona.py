@@ -13,7 +13,14 @@ class Persona:
     usuario_id: UUID
     espacio_id: UUID
     rol: str
-    proposito: str | None  # el de su espacio (AC-01)
+
+
+@dataclass(frozen=True)
+class Espacio:
+    proposito: str | None  # AC-01
+    borrador: str | None  # None: no se está pidiendo; "": se espera; texto: por confirmar
+    sensible: bool
+    copias: int | None  # None: las de la instalación
 
 
 @dataclass(frozen=True)

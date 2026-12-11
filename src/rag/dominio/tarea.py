@@ -14,3 +14,15 @@ class Tarea:
     actor: str
     adjunto: Adjunto
     intentos: int
+    tanda_id: UUID
+    copias: int | None = None  # las que pide su espacio
+
+
+@dataclass(frozen=True)
+class Tanda:
+    """Archivos enviados seguidos, que comparten un solo aviso."""
+
+    aviso: str | None  # mensaje del aviso, si ya se envió
+    guardados: tuple[tuple[str, str], ...]  # (tipo, nombre)
+    en_curso: int
+    con_fallo: tuple[str, ...]  # nombres que esperan reintento

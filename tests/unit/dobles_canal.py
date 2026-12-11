@@ -5,8 +5,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid7
 
-from rag.dominio.mensaje import Adjunto, Mensaje
-from rag.dominio.persona import Miembro, Persona
+from rag.dominio.archivo import Guardado
+from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
+from rag.dominio.persona import Espacio, Miembro, Persona
 from rag.puertos.canal import ErrorDeCanal
 
 
@@ -24,17 +25,47 @@ class RelojFalso:
 class CanalFalso:
     def __init__(self) -> None:
         self.enviados: list[tuple[str, str]] = []
+        self.botones: dict[str, list[str]] = {}
+        self.menus: dict[str, list[str]] = {}
+        self.editados: list[tuple[str, str]] = []
+        self.entregados: list[tuple[str, str, bytes]] = []
+        self.toques: list[str] = []
         self.archivos: dict[str, bytes] = {}
         self.caido = False
 
-    async def enviar(self, conversacion: str, texto: str) -> None:
+    def _comprobar(self) -> None:
         if self.caido:
             raise ErrorDeCanal("sin canal")
+
+    async def enviar(
+        self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
+    ) -> str:
+        self._comprobar()
         self.enviados.append((conversacion, texto))
+        self.botones[conversacion] = [b.dato for fila in botones for b in fila]
+        if menu:
+            self.menus[conversacion] = [opcion for fila in menu for opcion in fila]
+        return str(len(self.enviados))
+
+    async def editar(
+        self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
+    ) -> None:
+        self._comprobar()
+        self.editados.append((mensaje_id, texto))
+        self.botones[conversacion] = [b.dato for fila in botones for b in fila]
+
+    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
+        self._comprobar()
+        self.entregados.append((conversacion, nombre, ruta.read_bytes()))
+
+    async def atender_toque(self, toque: str) -> None:
+        self.toques.append(toque)
+
+    async def enlace_de_invitacion(self, codigo: str) -> str:
+        return f"https://t.me/mi_bot?start={codigo}"
 
     async def descargar(self, adjunto: Adjunto, destino: Path) -> None:
-        if self.caido:
-            raise ErrorDeCanal("sin canal")
+        self._comprobar()
         destino.write_bytes(self.archivos[adjunto.referencia])
 
     def textos(self, conversacion: str) -> list[str]:
@@ -45,24 +76,42 @@ class DirectorioFalso:
     def __init__(self) -> None:
         self.personas: dict[str, Persona] = {}
         self.nombres: dict[str, str] = {}
+        self.espacios: dict[UUID, Espacio] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.fallos: dict[str, int] = {}
         self.bloqueos: dict[str, datetime] = {}
         self.desconocidos: list[str] = []
-        self.sensibles: set[UUID] = set()
 
     async def persona(self, canal: str, remitente: str) -> Persona | None:
         return self.personas.get(remitente)
 
     async def crear_administrador(self, canal: str, remitente: str, nombre: str) -> Persona:
-        persona = Persona(uuid7(), uuid7(), "administrador", None)
+        persona = self.personas.setdefault(remitente, Persona(uuid7(), uuid7(), "administrador"))
         self.nombres[remitente] = nombre
-        return self.personas.setdefault(remitente, persona)
+        self.espacios.setdefault(persona.espacio_id, Espacio(None, "", False, None))
+        return persona
 
-    async def guardar_proposito(self, persona: Persona, proposito: str) -> None:
-        for remitente, otra in self.personas.items():
-            if otra.espacio_id == persona.espacio_id:
-                self.personas[remitente] = replace(otra, proposito=proposito)
+    async def espacio(self, persona: Persona) -> Espacio:
+        return self.espacios[persona.espacio_id]
+
+    def _cambiar(self, persona: Persona, **cambios: object) -> None:
+        actual = self.espacios[persona.espacio_id]
+        self.espacios[persona.espacio_id] = replace(actual, **cambios)  # type: ignore[arg-type]
+
+    async def pedir_proposito(self, persona: Persona, borrador: str | None) -> None:
+        self._cambiar(persona, borrador=borrador)
+
+    async def confirmar_proposito(self, persona: Persona) -> str | None:
+        borrador = self.espacios[persona.espacio_id].borrador
+        if borrador:
+            self._cambiar(persona, proposito=borrador, borrador=None)
+        return borrador or None
+
+    async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
+        self._cambiar(persona, sensible=sensible)
+
+    async def elegir_copias(self, persona: Persona, copias: int) -> None:
+        self._cambiar(persona, copias=copias)
 
     async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
         self.invitaciones[huella] = (persona.espacio_id, vence)
@@ -75,17 +124,19 @@ class DirectorioFalso:
             return None
         del self.invitaciones[huella]
         self.nombres[remitente] = nombre
-        self.personas[remitente] = Persona(uuid7(), invitacion[0], "miembro", "algo")
+        self.personas[remitente] = Persona(uuid7(), invitacion[0], "miembro")
         return self.personas[remitente]
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return self.bloqueos.get(remitente, ahora) > ahora
 
-    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> None:
+    async def anotar_fallo(self, canal: str, remitente: str, ahora: datetime) -> bool:
         self.fallos[remitente] = self.fallos.get(remitente, 0) + 1
-        if self.fallos[remitente] >= 5:
-            self.fallos[remitente] = 0
-            self.bloqueos[remitente] = ahora + timedelta(hours=24)
+        if self.fallos[remitente] < 5:
+            return False
+        self.fallos[remitente] = 0
+        self.bloqueos[remitente] = ahora + timedelta(hours=24)
+        return True
 
     async def anotar_desconocido(self, canal: str, remitente: str, ahora: datetime) -> None:
         self.desconocidos.append(remitente)
@@ -104,8 +155,17 @@ class DirectorioFalso:
         del self.personas[remitente]
         return True
 
-    async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
-        (self.sensibles.add if sensible else self.sensibles.discard)(persona.espacio_id)
+
+class CatalogoFalso:
+    def __init__(self) -> None:
+        self.guardados: dict[UUID, list[Guardado]] = {}
+        self.en_espera = 0
+
+    async def listar(self, persona: Persona) -> list[Guardado]:
+        return list(self.guardados.get(persona.espacio_id, []))
+
+    async def pendientes(self, persona: Persona) -> int:
+        return self.en_espera
 
 
 class BandejaDeEntradaFalsa:

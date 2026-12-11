@@ -1,4 +1,4 @@
-"""Conservar y recuperar originales: cifrados y en dos proveedores (C02, ADR-006, ADR-007)."""
+"""Conservar y recuperar originales cifrados en el grupo de cuentas (C02, ADR-007, ADR-022)."""
 
 import asyncio
 import hashlib
@@ -18,8 +18,8 @@ from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
 registro = logging.getLogger(__name__)
 
 
-class SinDosCopias(Exception):
-    """No se lograron dos copias verificadas; el archivo queda pendiente y se puede repetir."""
+class SinCopias(Exception):
+    """Faltan copias verificadas; el archivo queda pendiente y se puede repetir."""
 
 
 class NoRecuperable(Exception):
@@ -45,10 +45,12 @@ class Almacen:
         cuentas: Sequence[CuentaDeAlmacen],
         cifrador: Cifrador,
         repositorio: RepositorioDeArchivos,
+        copias: int = COPIAS,
     ) -> None:
         self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
         self._cifrador = cifrador
         self._repositorio = repositorio
+        self._copias = copias
 
     async def conservar(self, espacio_id: UUID, origen: Path, actor: str) -> Archivo:
         huella = await _huella(origen)
@@ -62,7 +64,7 @@ class Almacen:
         proveedores = {
             self._cuentas[c.cuenta].proveedor for c in copias if c.cuenta in self._cuentas
         }
-        if len(proveedores) < COPIAS:
+        if len(proveedores) < self._copias:
             await self._copiar(espacio_id, archivo, origen, proveedores)
         await self._repositorio.marcar_conservado(espacio_id, archivo.id, actor)
         return replace(archivo, conservado=True)
@@ -79,7 +81,7 @@ class Almacen:
             objeto = f"{self._cifrador.nombre_de_objeto(contexto)}-{huella[:16]}"
             copia = Copia("", objeto, huella, cifrado.stat().st_size)
             for cuenta in await self._candidatas(copia.tamano):
-                if len(proveedores) >= COPIAS:
+                if len(proveedores) >= self._copias:
                     break
                 if cuenta.proveedor in proveedores:
                     continue
@@ -88,8 +90,8 @@ class Almacen:
                         espacio_id, archivo.id, replace(copia, cuenta=cuenta.nombre)
                     )
                     proveedores.add(cuenta.proveedor)
-        if len(proveedores) < COPIAS:
-            raise SinDosCopias(f"{len(proveedores)} de {COPIAS} copias")
+        if len(proveedores) < self._copias:
+            raise SinCopias(f"{len(proveedores)} de {self._copias} copias")
 
     async def _candidatas(self, tamano: int) -> list[CuentaDeAlmacen]:
         """Cuentas donde cabe, de la que tiene más espacio libre a la que menos."""

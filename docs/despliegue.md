@@ -25,7 +25,8 @@ Todo esto lo hace la persona en Render; ningún valor pasa por el repositorio ni
 
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
 conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
-`RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250`.
+`RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250` (hecho el 11-dic-2026).
+Cada archivo se guarda una vez; `RAG_COPIAS=2` activa la doble copia (ADR-022).
 
 **Páginas públicas:** `/` y `/privacidad` (`src/rag/adaptadores/paginas.py`). Si cambia lo que el
 sistema hace con los datos, se actualizan antes de publicar el cambio.

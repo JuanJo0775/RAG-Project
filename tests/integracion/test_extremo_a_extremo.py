@@ -57,6 +57,7 @@ def test_un_envio_queda_cifrado_en_dos_cuentas_y_confirmado(
             "RAG_RCLONE_CONFIG": str(semilla),
             "RAG_RCLONE": str(ejecutable),
             "RAG_CUENTAS": "uno:uno:1,dos:dos:1",
+            "RAG_COPIAS": "2",
             "RAG_URL_PUBLICA": "https://ejemplo.test",
         }
     )

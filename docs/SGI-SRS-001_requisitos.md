@@ -17,7 +17,7 @@ Estado: aprobado (06-dic-2026). Deriva de SGI-SDD-001 y SGI-ADR.
 | Id | Requisito | Prio. | Verif. | Origen |
 | --- | --- | --- | --- | --- |
 | RQF-01 | Registrar cada mensaje autorizado con clave de idempotencia; un reenvío no crea registros | P1 | I, E | DI-01, RF-08 |
-| RQF-02 | Conservar cada archivo en dos cuentas de proveedores distintos, verificadas por huella, antes de "recibido" | P1 | I, E | DA-05, DI-07 |
+| RQF-02 | Conservar cada archivo en las copias configuradas (1 en el MVP, ADR-022; 2 en proveedores distintos), verificadas por huella, antes de "recibido" | P1 | I, E | DA-05, DI-07 |
 | RQF-03 | No volver a subir un archivo cuya huella existe | P1 | I | ADR-001 |
 | RQF-04 | Cifrar cada archivo antes de subirlo con clave propia protegida por la clave maestra | P1 | I, S | ADR-007 |
 | RQF-05 | Clasificar la intención (incorporar, consultar, responder, corregir, instruir); solo incorporar crea elementos | P1 | U, C | DM-12 |

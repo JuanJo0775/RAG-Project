@@ -1,4 +1,4 @@
-"""RQF-02, RQF-03, RNF-22, RNF-25: dos copias verificadas en proveedores distintos."""
+"""RQF-02, RQF-03, RNF-22, RNF-25, ADR-022: copias verificadas en proveedores distintos."""
 
 import asyncio
 import hashlib
@@ -8,7 +8,7 @@ from uuid import UUID, uuid7
 import pytest
 
 from rag.adaptadores.cifrado import CifradorAesGcm
-from rag.aplicacion.almacen import Almacen, NoRecuperable, SinDosCopias
+from rag.aplicacion.almacen import Almacen, NoRecuperable, SinCopias
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 
 ESPACIO = uuid7()
@@ -17,7 +17,7 @@ CONTENIDO = b"acta del taller" * 4
 
 def montar(*cuentas: CuentaFalsa) -> tuple[Almacen, RepositorioFalso]:
     repositorio = RepositorioFalso()
-    return Almacen(cuentas, CifradorAesGcm(bytes(32)), repositorio), repositorio
+    return Almacen(cuentas, CifradorAesGcm(bytes(32)), repositorio, copias=2), repositorio
 
 
 def guardar(almacen: Almacen, tmp: Path, espacio: UUID = ESPACIO) -> UUID:
@@ -50,7 +50,7 @@ def test_rqf02_dos_proveedores_con_mas_espacio_y_cifrado(tmp_path: Path) -> None
 def test_rqf02_nunca_dos_copias_en_el_mismo_proveedor(tmp_path: Path) -> None:
     uno, dos = CuentaFalsa("mega-1", "mega"), CuentaFalsa("mega-2", "mega")
     almacen, repositorio = montar(uno, dos)
-    with pytest.raises(SinDosCopias):
+    with pytest.raises(SinCopias):
         guardar(almacen, tmp_path)
     assert repositorio.conservados == []
 
@@ -80,7 +80,7 @@ def test_sin_dos_proveedores_queda_pendiente_y_se_completa_al_repetir(tmp_path: 
     gmail, mega, box = tres()
     gmail.caida = box.caida = True
     almacen, repositorio = montar(gmail, mega, box)
-    with pytest.raises(SinDosCopias):
+    with pytest.raises(SinCopias):
         guardar(almacen, tmp_path)
     assert repositorio.conservados == []
     box.caida = False
@@ -149,3 +149,24 @@ def test_rnf22_dos_envios_a_la_vez_no_se_borran_las_copias(tmp_path: Path) -> No
     for copia in copias:
         datos = por_nombre[copia.cuenta].objetos[copia.objeto]
         assert hashlib.sha256(datos).hexdigest() == copia.huella_cifrada
+
+
+def test_adr022_por_defecto_una_sola_copia_en_la_cuenta_con_mas_espacio(tmp_path: Path) -> None:
+    cuentas = [CuentaFalsa("a", "uno", 1000), CuentaFalsa("b", "dos", 3000)]
+    repositorio = RepositorioFalso()
+    almacen = Almacen(cuentas, CifradorAesGcm(bytes(32)), repositorio)
+    origen = tmp_path / "original"
+    origen.write_bytes(b"contenido")
+    archivo = asyncio.run(almacen.conservar(uuid7(), origen, "prueba"))
+    assert archivo.conservado
+    assert [len(cuenta.objetos) for cuenta in cuentas] == [0, 1]
+
+
+def test_adr022_si_la_primera_cuenta_falla_la_copia_va_a_otra(tmp_path: Path) -> None:
+    cuentas = [CuentaFalsa("a", "uno", 1000), CuentaFalsa("b", "dos", 3000)]
+    cuentas[1].caida = True
+    almacen = Almacen(cuentas, CifradorAesGcm(bytes(32)), RepositorioFalso())
+    origen = tmp_path / "original"
+    origen.write_bytes(b"contenido")
+    asyncio.run(almacen.conservar(uuid7(), origen, "prueba"))
+    assert [len(cuenta.objetos) for cuenta in cuentas] == [1, 0]

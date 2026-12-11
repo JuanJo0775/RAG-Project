@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from uuid import UUID
 
-COPIAS = 2  # en proveedores distintos (DA-05)
+COPIAS = 1  # por defecto; con 2, van en proveedores distintos (ADR-022)
 
 
 @dataclass(frozen=True)

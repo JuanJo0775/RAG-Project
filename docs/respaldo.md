@@ -2,7 +2,8 @@
 
 No hace falta para que el sistema funcione y no queda nada instalado ni programado: es un comando
 que se ejecuta a mano, en el PC que se quiera, cuando se quiera. Sirve para el caso de perder las
-nubes o la base.
+nubes o la base. Mientras cada archivo se guarde una sola vez en la nube
+(ADR-022), este disco es su única segunda copia: conviene hacerlo con cierta frecuencia.
 
 ## Preparar un PC (una sola vez, solo si se va a usar)
 

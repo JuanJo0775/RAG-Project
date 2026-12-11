@@ -93,7 +93,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     canal = CanalTelegram(datos.token, cliente)
     bandeja = BandejaPostgres(url)
     almacen = Almacen(
-        cuentas, CifradorAesGcm(datos.almacen.clave_maestra), RepositorioPostgres(url)
+        cuentas,
+        CifradorAesGcm(datos.almacen.clave_maestra),
+        RepositorioPostgres(url),
+        datos.almacen.copias,
     )
     recepcion = Recepcion(DirectorioPostgres(url), bandeja, canal, reloj, datos.admin)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)

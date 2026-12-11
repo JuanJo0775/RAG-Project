@@ -2,10 +2,10 @@
 
 import logging
 
-from rag.aplicacion.pantallas import Pantallas, huella_de_codigo
-from rag.dominio.cuota import LIMITE_DEL_CANAL
-from rag.dominio.mensaje import Adjunto, Mensaje
-from rag.puertos.bandeja import BandejaDeEntrada
+from rag.aplicacion.pantallas import Pantallas, gb, huella_de_codigo
+from rag.dominio.cuota import Rechazo
+from rag.dominio.mensaje import Mensaje
+from rag.puertos.bandeja import Admision, BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.directorio import Directorio
 from rag.puertos.reloj import Reloj
@@ -18,16 +18,15 @@ def _codigo(texto: str) -> str | None:
     return partes[1] if len(partes) == 2 and partes[0] == "/start" else None
 
 
-def _revisar(adjuntos: tuple[Adjunto, ...]) -> tuple[tuple[Adjunto, ...], list[str]]:
-    admitidos, avisos = [], []
-    for adjunto in adjuntos:
-        if adjunto.tipo == "video":
-            avisos.append("El video no se admite; no lo guardé.")
-        elif adjunto.tamano > LIMITE_DEL_CANAL:
-            avisos.append(f"{adjunto.nombre} pasa de 20 MB; no lo pude recibir.")
-        else:
-            admitidos.append(adjunto)
-    return tuple(admitidos), avisos
+def _aviso(rechazo: Rechazo, admision: Admision) -> str:
+    nombre = rechazo.adjunto.nombre
+    if rechazo.motivo == "video":
+        return "El video no se admite; no lo guardé."
+    if rechazo.motivo == "tamano":
+        return f"{nombre} pasa de {admision.maximo // (1024 * 1024)} MB; no lo recibí."
+    if rechazo.motivo == "tipo":
+        return f"{nombre}: ese tipo de archivo no está permitido en este espacio."
+    return f"{nombre}: no cabe. Usado {gb(admision.ocupado)} de {gb(admision.tamano)}."
 
 
 class Recepcion:
@@ -78,17 +77,17 @@ class Recepcion:
             persona = await self._directorio.crear_administrador(
                 mensaje.canal, mensaje.remitente, mensaje.nombre
             )
-        admitidos, avisos = _revisar(mensaje.adjuntos)
-        if not await self._bandeja.registrar(persona, mensaje, admitidos):
+        admision = await self._bandeja.registrar(persona, mensaje, mensaje.adjuntos)
+        if not admision.nuevo:
             return False
         try:
-            for aviso in avisos:
-                await self._canal.enviar(mensaje.conversacion, aviso)
+            for rechazo in admision.rechazos:
+                await self._canal.enviar(mensaje.conversacion, _aviso(rechazo, admision))
             if not mensaje.adjuntos and mensaje.texto:
                 await self._pantallas.texto(persona, mensaje)
         except ErrorDeCanal:
             registro.warning("respuesta_fallida", exc_info=True)
-        return bool(admitidos)
+        return bool(admision.admitidos)
 
     async def _desconocido(self, mensaje: Mensaje) -> None:
         """A un desconocido solo se le contesta si trae un código (RQF-38)."""

@@ -93,7 +93,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
-    bandeja = BandejaPostgres(url)
+    bandeja = BandejaPostgres(url, datos.almacen.copias)
     repositorio = RepositorioPostgres(url)
     almacen = Almacen(
         cuentas,

@@ -6,8 +6,10 @@ from pathlib import Path
 from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Guardado
+from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
 from rag.dominio.persona import Espacio, Miembro, Persona
+from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
 
 
@@ -169,14 +171,21 @@ class CatalogoFalso:
 
 
 class BandejaDeEntradaFalsa:
-    def __init__(self) -> None:
+    def __init__(self, limites: Limites | None = None) -> None:
+        self.limites = limites or Limites(5 * 10**9, 1, None, 50 * 1024 * 1024)
+        self.ocupado = 0
         self.recibidos: dict[tuple[str, str], tuple[Mensaje, tuple[Adjunto, ...]]] = {}
 
     async def registrar(
-        self, persona: Persona, mensaje: Mensaje, por_conservar: tuple[Adjunto, ...]
-    ) -> bool:
+        self, persona: Persona, mensaje: Mensaje, adjuntos: tuple[Adjunto, ...]
+    ) -> Admision:
         clave = (mensaje.conversacion, mensaje.id)
         if clave in self.recibidos:
-            return False
-        self.recibidos[clave] = (mensaje, por_conservar)
-        return True
+            return Admision(False, (), ())
+        admitidos, rechazos = decidir(self.limites, self.ocupado, adjuntos)
+        self.ocupado += sum(fisico(a.tamano, self.limites.copias) for a in admitidos)
+        self.recibidos[clave] = (mensaje, tuple(admitidos))
+        maximo = min(self.limites.tamano_max, LIMITE_DEL_CANAL)
+        return Admision(
+            True, tuple(admitidos), tuple(rechazos), self.ocupado, self.limites.tamano_bytes, maximo
+        )

@@ -5,6 +5,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
+import psycopg
+
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
@@ -86,8 +88,8 @@ def test_rqf01_un_reenvio_no_crea_otra_tarea_y_la_cola_sobrevive_a_un_proceso_ca
     async def caso() -> None:
         persona = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
         bandeja = BandejaPostgres(base)
-        assert await bandeja.registrar(persona, mensaje("1"), (FOTO,)) is True
-        assert await bandeja.registrar(persona, mensaje("1"), (FOTO,)) is False
+        assert (await bandeja.registrar(persona, mensaje("1"), (FOTO,))).nuevo
+        assert not (await bandeja.registrar(persona, mensaje("1"), (FOTO,))).nuevo
         tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
         assert tarea is not None
         assert (tarea.espacio_id, tarea.conversacion, tarea.intentos) == (
@@ -149,9 +151,9 @@ def test_rqf01_otro_bot_que_repite_numeros_no_se_confunde_con_un_reenvio(base: s
     async def caso() -> None:
         persona = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
         bandeja = BandejaPostgres(base)
-        assert await bandeja.registrar(persona, mensaje("1"), (FOTO,)) is True
+        assert (await bandeja.registrar(persona, mensaje("1"), (FOTO,))).nuevo
         despues = replace(mensaje("1"), fecha=AHORA + timedelta(days=1))
-        assert await bandeja.registrar(persona, despues, (FOTO,)) is True
+        assert (await bandeja.registrar(persona, despues, (FOTO,))).nuevo
 
     ejecutar(caso())
 
@@ -191,5 +193,76 @@ def test_un_album_comparte_tanda_y_el_catalogo_muestra_lo_guardado(base: str) ->
         assert (guardado.nombre, guardado.tipo, guardado.quien) == ("foto.jpg", "foto", "Ana")
         otro = Persona(persona.usuario_id, uuid7(), "miembro")
         assert await catalogo.listar(otro) == [] and await catalogo.pendientes(otro) == 0
+
+    ejecutar(caso())
+
+
+MB = 1024 * 1024
+
+
+def _de(n: int, tamano: int = 4 * MB) -> tuple[Mensaje, tuple[Adjunto, ...]]:
+    foto = Adjunto("foto", f"r{n}", f"f{n}.jpg", tamano, True)
+    return Mensaje("telegram", "100", str(n), "100", "Ana", True, "", AHORA, (foto,)), (foto,)
+
+
+async def _espacio_de(base: str, tamano: int, copias: int | None = None) -> Persona:
+    persona = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+    async with en_espacio(base, persona.espacio_id) as c:
+        await c.execute(
+            "UPDATE espacio SET tamano_bytes = %s, copias = %s WHERE id = %s",
+            (tamano, copias, persona.espacio_id),
+        )
+    return persona
+
+
+def test_rqf56_un_album_en_paralelo_no_pasa_la_cuota(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 10 * MB)
+        bandeja = BandejaPostgres(base)
+        resultados = await asyncio.gather(
+            *(bandeja.registrar(persona, *_de(n)) for n in range(1, 6))
+        )
+        assert sum(len(r.admitidos) for r in resultados) == 2
+        assert sorted(r.rechazos[0].motivo for r in resultados if r.rechazos) == ["cuota"] * 3
+        async with en_espacio(base, persona.espacio_id) as c:
+            fila = await (await c.execute("SELECT count(*), sum(reservado) FROM tarea")).fetchone()
+        assert fila == (2, 8 * MB)
+
+    ejecutar(caso())
+
+
+def test_rqf56_la_reserva_cuenta_con_dos_copias(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 10 * MB, copias=2)
+        bandeja = BandejaPostgres(base)
+        resultados = await asyncio.gather(
+            *(bandeja.registrar(persona, *_de(n)) for n in range(1, 4))
+        )
+        assert sum(len(r.admitidos) for r in resultados) == 1
+        assert resultados[0].tamano == 10 * MB
+
+    ejecutar(caso())
+
+
+def test_rqf64_los_limites_del_usuario_mandan_sobre_el_espacio(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 100 * MB)
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute("UPDATE usuario SET tamano_max = %s, tipos = %s", (MB, ["pdf"]))
+        resultado = await BandejaPostgres(base).registrar(persona, *_de(1, 2 * MB))
+        assert resultado.admitidos == () and resultado.rechazos[0].motivo == "tamano"
+        resultado = await BandejaPostgres(base).registrar(persona, *_de(2, 100))
+        assert resultado.rechazos[0].motivo == "tipo"
+
+    ejecutar(caso())
+
+
+def test_rqf54_un_mensaje_repetido_no_reserva_dos_veces(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 10 * MB)
+        bandeja = BandejaPostgres(base)
+        primero = await bandeja.registrar(persona, *_de(1))
+        segundo = await bandeja.registrar(persona, *_de(1))
+        assert primero.nuevo and not segundo.nuevo and segundo.admitidos == ()
 
     ejecutar(caso())

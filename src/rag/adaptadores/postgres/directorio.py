@@ -66,7 +66,11 @@ class DirectorioPostgres:
                 " ON CONFLICT DO NOTHING",
                 (espacio_id, nombre),
             )
-            await _alta(c, espacio_id, canal, remitente, nombre, ADMINISTRADOR)
+            usuario_id = await _alta(c, espacio_id, canal, remitente, nombre, ADMINISTRADOR)
+            await c.execute(
+                "UPDATE espacio SET dueno_id = %s WHERE id = %s AND dueno_id IS NULL",
+                (usuario_id, espacio_id),
+            )
         persona = await self.persona(canal, remitente)
         assert persona is not None  # noqa: S101 - se acaba de crear
         return persona

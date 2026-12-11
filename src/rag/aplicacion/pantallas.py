@@ -66,7 +66,7 @@ def _fecha(momento: datetime) -> str:
     return f"{local.day} {MESES[local.month - 1]}"
 
 
-def _gb(octetos: float) -> str:
+def gb(octetos: float) -> str:
     return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"
 
 
@@ -267,7 +267,7 @@ class Pantallas:
             for cuenta in self._cuentas:
                 nombre = cuenta.nombre.removeprefix("rag-").capitalize()
                 ocupado = usado.get(cuenta.nombre, 0)
-                lineas.append(f"☁️ {nombre}: {_gb(ocupado)} de {_gb(cuenta.capacidad)}")
+                lineas.append(f"☁️ {nombre}: {gb(ocupado)} de {gb(cuenta.capacidad)}")
         await self._decir(mensaje, "\n".join(lineas))
 
     async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
@@ -331,8 +331,8 @@ class Pantallas:
         simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")
         texto = (
             "💾 Cómo guardar los archivos\n\n"
-            f"{simple_marca} Simple: una copia. Más espacio (unos {_gb(total)}).\n"
-            f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {_gb(doble)}).\n\n"
+            f"{simple_marca} Simple: una copia. Más espacio (unos {gb(total)}).\n"
+            f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {gb(doble)}).\n\n"
             "El cambio vale para lo que envíes desde ahora."
         )
         botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))

@@ -10,7 +10,7 @@ from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Guardado
-from rag.dominio.cuota import LIMITE_DEL_CANAL
+from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
@@ -295,6 +295,27 @@ def test_rqf09_videos_y_archivos_grandes_se_rechazan_con_aviso() -> None:
     assert escena.enviar(ADMIN, "", foto(LIMITE_DEL_CANAL + 1)) is False
     assert "20 MB" in escena.ultimo(ADMIN)
     assert all(pendientes == () for _, pendientes in escena.bandeja.recibidos.values())
+
+
+def test_rqf54_el_rechazo_no_afecta_al_resto_del_mensaje() -> None:
+    escena = Escena()
+    escena.bandeja.limites = Limites(5 * 10**9, 1, frozenset({"imagen"}), 50 * 1024 * 1024)
+    escena.enviar(ADMIN, "/start")
+    acta = Adjunto("documento", "ref-2", "acta.pdf", 10)
+    assert escena.enviar(ADMIN, "", foto(), acta, id_="9") is True
+    _, admitidos = escena.bandeja.recibidos[(ADMIN, "9")]
+    assert [a.nombre for a in admitidos] == ["foto.jpg"]
+    assert "acta.pdf: ese tipo de archivo no está permitido" in escena.ultimo(ADMIN)
+
+
+def test_rqf54_el_aviso_de_cuota_dice_el_motivo_y_el_uso() -> None:
+    escena = Escena()
+    escena.bandeja.limites = Limites(10**9, 1, None, 50 * 1024 * 1024)
+    escena.bandeja.ocupado = 995 * 10**6
+    escena.enviar(ADMIN, "/start")
+    assert escena.enviar(ADMIN, "", foto(10 * 1024 * 1024), id_="9") is False
+    assert "foto.jpg: no cabe. Usado" in escena.ultimo(ADMIN)
+    assert "GB" in escena.ultimo(ADMIN)
 
 
 def test_si_no_se_puede_responder_el_envio_igual_queda_registrado() -> None:

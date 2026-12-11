@@ -53,3 +53,4 @@ class Cupo:
     repartido: int
     espacios: int
     maximo: int
+    doble: bool = True  # si la administración le permite guardar con dos copias

@@ -201,6 +201,7 @@ class EspaciosFalso:
         self.nombre_pendiente: dict[UUID, int | None] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.max_personas = 3
+        self.doble = True
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -225,7 +226,11 @@ class EspaciosFalso:
     async def cupo(self, persona: Persona) -> Cupo:
         propios = [r for r in self._de(persona) if r.rol == "administrador"]
         return Cupo(
-            self.asignacion, sum(r.tamano_bytes for r in propios), len(propios), self.maximo
+            self.asignacion,
+            sum(r.tamano_bytes for r in propios),
+            len(propios),
+            self.maximo,
+            self.doble,
         )
 
     async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:

@@ -172,17 +172,17 @@ async def _bloquear_usuario(c: psycopg.AsyncConnection, usuario_id: UUID) -> tup
     return int(fila[0]), int(fila[1])
 
 
-async def cupo_de(url: str, usuario_id: UUID) -> tuple[int, int, int, int]:
+async def cupo_de(url: str, usuario_id: UUID) -> tuple[int, int, int, int, bool]:
     async with await psycopg.AsyncConnection.connect(url) as c:
         cursor = await c.execute(
             "SELECT u.asignacion_bytes, coalesce(sum(e.tamano_bytes), 0), count(e.id),"
-            " u.max_espacios FROM usuario u LEFT JOIN espacio e ON e.dueno_id = u.id"
-            " WHERE u.id = %s GROUP BY u.id",
+            " u.max_espacios, u.permite_2_copias FROM usuario u"
+            " LEFT JOIN espacio e ON e.dueno_id = u.id WHERE u.id = %s GROUP BY u.id",
             (usuario_id,),
         )
         fila = await cursor.fetchone()
     assert fila is not None  # noqa: S101
-    return int(fila[0]), int(fila[1]), int(fila[2]), int(fila[3])
+    return int(fila[0]), int(fila[1]), int(fila[2]), int(fila[3]), bool(fila[4])
 
 
 async def crear_espacio(url: str, usuario_id: UUID, nombre: str, tamano: int) -> UUID:

@@ -92,13 +92,15 @@ def _teclado(botones: Filas, menu: Menu) -> dict[str, object]:
 ORDENES = [
     ("archivos", "Ver y recuperar lo guardado"),
     ("estado", "Cuántos archivos hay"),
+    ("espacio", "Tus espacios: cambiar, crear o compartir"),
     ("ayuda", "Cómo usar el bot"),
 ]
 ORDENES_ADMIN = [
-    *ORDENES[:2],
-    ("personas", "Invitar o quitar personas"),
+    *ORDENES[:3],
+    ("personas", "Compartir o quitar personas"),
     ("ajustes", "Propósito, privacidad y copias"),
-    ORDENES[2],
+    ORDENES[3],
+    ("control", "Control: usuarios y nubes (con tu código)"),
 ]
 DESCRIPCION = "Tu archivo personal: envíame fotos, documentos o audios y los guardo cifrados."
 

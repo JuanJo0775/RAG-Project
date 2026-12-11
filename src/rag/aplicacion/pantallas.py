@@ -9,6 +9,16 @@ from uuid import UUID
 
 from rag.aplicacion.almacen import Almacen, NoRecuperable
 from rag.aplicacion.control import Control
+from rag.aplicacion.menus import (
+    AJUSTES,
+    ARCHIVOS,
+    AYUDA,
+    CONTROL,
+    ESPACIOS,
+    ESTADO,
+    PERSONAS,
+    menu_de,
+)
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
@@ -24,15 +34,11 @@ from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
 
-ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Personas"
-AJUSTES, AYUDA, ESPACIOS = "⚙️ Ajustes", "❓ Ayuda", "📂 Espacios"
-CONTROL = "🛠 Control"
-MENU_ADMIN: Menu = ((ARCHIVOS, ESTADO), (PERSONAS, AJUSTES))
-MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (AYUDA,))
 DEL_MENU = {
     ARCHIVOS: "/archivos",
     ESTADO: "/estado",
     PERSONAS: "/personas",
+    "👥 Personas": "/personas",  # teclados que ya estaban en los chats
     AJUSTES: "/ajustes",
     AYUDA: "/ayuda",
     ESPACIOS: "/espacio",
@@ -56,10 +62,6 @@ HORA_LOCAL = timezone(timedelta(hours=-5))  # Colombia, sin cambio de horario
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
-
-
-def menu_de(persona: Persona) -> Menu:
-    return MENU_ADMIN if persona.rol == ADMINISTRADOR else MENU_MIEMBRO
 
 
 def _fecha(momento: datetime) -> str:
@@ -289,6 +291,14 @@ class Pantallas:
         archivos = len(await self._catalogo.listar(persona))
         pendientes = await self._catalogo.pendientes(persona)
         lineas = ["📊 Estado", f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
+        actual = await self._espacios.actual(persona) if self._espacios else None
+        if actual is not None:
+            lineas.append(f"💾 {gb(actual.ocupado_bytes)} de {gb(actual.tamano_bytes)}")
+            copias = (await self._directorio.espacio(persona)).copias or self._copias
+            if copias == 2:
+                lineas.append(
+                    f"Con doble copia caben unos {gb(actual.tamano_bytes // 2)} de archivos."
+                )
         if persona.rol == ADMINISTRADOR:
             usado = await self._repositorio.usado()
             lineas.append("")
@@ -337,7 +347,14 @@ class Pantallas:
         await self._directorio.marcar_sensible(persona, sensible)
         await self._decir(mensaje, f"Espacio marcado como {'' if sensible else 'no '}sensible.")
 
+    async def _permite_doble(self, persona: Persona) -> bool:
+        return await self._espacios.permite_doble(persona) if self._espacios else True
+
     async def _elegir_copias(self, persona: Persona, mensaje: Mensaje, eleccion: str) -> None:
+        permitida = await self._permite_doble(persona)
+        if eleccion == "2" and not permitida:
+            await self._decir(mensaje, "La administración no te permite guardar con doble copia.")
+            return
         if eleccion in ("1", "2"):
             await self._directorio.elegir_copias(persona, int(eleccion))
         elif eleccion:
@@ -353,4 +370,6 @@ class Pantallas:
             "El cambio vale para lo que envíes desde ahora."
         )
         botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))
-        await self._decir(mensaje, texto, (botones, (Boton("⬅️ Ajustes", "aj"),)))
+        await self._decir(
+            mensaje, texto, (botones[:2] if permitida else botones[:1], (Boton("⬅️ Ajustes", "aj"),))
+        )

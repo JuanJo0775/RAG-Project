@@ -4,10 +4,11 @@ import secrets
 from datetime import timedelta
 from uuid import UUID
 
+from rag.aplicacion.menus import menu_de
 from rag.dominio.cuota import gb
 from rag.dominio.espacios import huella_de_codigo
-from rag.dominio.mensaje import Boton, Filas, Mensaje
-from rag.dominio.persona import ADMINISTRADOR, Persona
+from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
+from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
 from rag.puertos.canal import Canal
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.reloj import Reloj
@@ -39,8 +40,10 @@ class PantallasDeEspacios:
         self._canal = canal
         self._reloj = reloj
 
-    async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones)
+    async def _decir(
+        self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
+    ) -> None:
+        await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
 
     async def etiqueta(self, persona: Persona) -> str:
         """«📂 Nombre\n» si la persona tiene más de un espacio; si no, nada."""
@@ -49,6 +52,15 @@ class PantallasDeEspacios:
             return ""
         actual = next((r.nombre for r in lista if r.espacio_id == persona.espacio_id), "")
         return f"📂 {actual}\n"
+
+    async def permite_doble(self, persona: Persona) -> bool:
+        return (await self._espacios.cupo(persona)).doble
+
+    async def actual(self, persona: Persona) -> Resumen | None:
+        return next(
+            (r for r in await self._espacios.listar(persona) if r.espacio_id == persona.espacio_id),
+            None,
+        )
 
     async def lista(self, persona: Persona, mensaje: Mensaje) -> None:
         lineas = ["📂 Tus espacios"]
@@ -128,7 +140,9 @@ class PantallasDeEspacios:
             "el espacio",
         )
         if nueva is not None:
-            await self._decir(mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.")
+            await self._decir(
+                mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.", menu=menu_de(nueva)
+            )
 
     async def _confirmar_salida(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol == ADMINISTRADOR:
@@ -146,9 +160,14 @@ class PantallasDeEspacios:
         propio = next(
             (r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR), None
         )
-        if propio is not None:
-            await self._espacios.activar(persona, propio.espacio_id)
-        await self._decir(mensaje, "Saliste del espacio. Vuelves a tu espacio.")
+        vuelta = (
+            await self._espacios.activar(persona, propio.espacio_id) if propio is not None else None
+        )
+        await self._decir(
+            mensaje,
+            "Saliste del espacio. Vuelves a tu espacio.",
+            menu=menu_de(vuelta) if vuelta else (),
+        )
 
     async def _activar(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
         try:
@@ -161,7 +180,11 @@ class PantallasDeEspacios:
         nombre = next(
             r.nombre for r in await self._espacios.listar(nueva) if r.espacio_id == espacio_id
         )
-        await self._decir(mensaje, f"📂 Ahora trabajas en «{nombre}». Lo que envíes se guarda ahí.")
+        await self._decir(
+            mensaje,
+            f"📂 Ahora trabajas en «{nombre}». Lo que envíes se guarda ahí.",
+            menu=menu_de(nueva),
+        )
 
     async def _ofrecer_nuevo(self, persona: Persona, mensaje: Mensaje) -> None:
         cupo = await self._espacios.cupo(persona)
@@ -206,10 +229,11 @@ class PantallasDeEspacios:
         except LimiteExcedido as error:
             await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["asignacion"]))
             return True
-        await self._espacios.activar(persona, nuevo)
+        activa = await self._espacios.activar(persona, nuevo)
         await self._decir(
             mensaje,
             f"✅ Creé «{escrito[:MAXIMO_NOMBRE]}» ({gb(tamano)}) y ya trabajas en él.",
+            menu=menu_de(activa) if activa else (),
         )
         return True
 

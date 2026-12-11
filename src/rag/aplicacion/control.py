@@ -7,6 +7,7 @@ administración **y** una sesión vigente; a cualquier otra persona no se le res
 import re
 from collections.abc import Sequence
 
+from rag.aplicacion.menus import menu_de
 from rag.aplicacion.pantallas_control import PantallasDeControl
 from rag.dominio import totp
 from rag.dominio.mensaje import Boton, Filas, Mensaje
@@ -138,7 +139,11 @@ class Control:
             return  # a cualquier otra persona, ni una respuesta
         if resto == "salir":
             await self._sesiones.salir(persona.usuario_id)
-            await self._decir(mensaje, "Saliste de Control. Vuelves a tu espacio.")
+            await self._canal.enviar(
+                mensaje.conversacion,
+                "Saliste de Control. Vuelves a tu espacio.",
+                menu=menu_de(persona),
+            )
         elif await self._sesiones.tocar(persona.usuario_id, self._reloj.ahora()):
             if resto == "inicio" or self._pantallas is None:
                 await self._inicio(mensaje)

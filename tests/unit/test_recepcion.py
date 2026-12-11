@@ -164,11 +164,59 @@ def test_el_proposito_se_puede_dejar_para_despues_y_cambiar_en_ajustes() -> None
     assert escena.espacio().proposito == "Nuevo propósito"  # type: ignore[attr-defined]
 
 
-def test_cada_rol_ve_su_menu() -> None:
+def test_rqf53_cada_rol_ve_su_menu() -> None:
     escena = Escena().con_miembro()
-    assert "👥 Personas" in escena.canal.menus[ADMIN]
-    assert "⚙️ Ajustes" in escena.canal.menus[ADMIN]
-    assert escena.canal.menus["200"] == ["📁 Mis archivos", "📊 Estado", "❓ Ayuda"]
+    escena.enviar("400", f"/start {escena.invitar()}")  # una persona nueva: dueña de su espacio
+    assert escena.canal.menus[ADMIN] == [
+        "📁 Mis archivos",
+        "📊 Estado",
+        "📂 Espacios",
+        "👥 Compartir",
+        "⚙️ Ajustes",
+        "🛠 Control",  # solo la administración del sistema
+    ]
+    assert escena.canal.menus["400"] == [
+        "📁 Mis archivos",
+        "📊 Estado",
+        "📂 Espacios",
+        "👥 Compartir",
+        "⚙️ Ajustes",
+    ]
+    assert escena.canal.menus["200"] == ["📁 Mis archivos", "📊 Estado", "📂 Espacios", "❓ Ayuda"]
+
+
+def test_rqf53_al_cambiar_de_espacio_el_menu_sigue_al_rol() -> None:
+    escena = Escena().con_miembro()
+    propio = escena.espacios._de(escena.directorio.personas["200"])[0].espacio_id
+    escena.tocar("200", f"esp:act:{propio.hex}")  # vuelve a su espacio: ahí es dueño
+    assert "👥 Compartir" in escena.canal.menus["200"]
+    escena.tocar("200", f"esp:act:{escena.directorio.personas[ADMIN].espacio_id.hex}")
+    assert "👥 Compartir" not in escena.canal.menus["200"]
+
+
+def test_doble_copia_solo_si_el_usuario_la_permite() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.espacios.doble = False
+    escena.tocar(ADMIN, "copias")
+    assert escena.canal.botones[ADMIN] == ["copias:1", "aj"]
+    escena.tocar(ADMIN, "copias:2")
+    assert "no te permite" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]
+    escena.espacios.doble = True
+    escena.tocar(ADMIN, "copias")
+    assert escena.canal.botones[ADMIN] == ["copias:1", "copias:2", "aj"]
+
+
+def test_estado_muestra_uso_y_con_doble_copia_lo_que_cabe() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "💾 0 GB de 5 GB" in escena.ultimo(ADMIN)
+    assert "doble copia" not in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "copias:2")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "unos 2,5 GB" in escena.ultimo(ADMIN)
 
 
 def test_rqf38_un_desconocido_no_recibe_nada_ni_tocando_botones() -> None:
@@ -193,7 +241,7 @@ def test_un_grupo_se_ignora_aunque_escriba_el_administrador() -> None:
 
 def test_ds02_un_miembro_no_administra_ni_con_ordenes_ni_con_botones() -> None:
     escena = Escena().con_miembro()
-    intentos = ["/invitar", f"/revocar {ADMIN}", "/usuarios", "/sensible", "👥 Personas"]
+    intentos = ["/invitar", f"/revocar {ADMIN}", "/usuarios", "/sensible", "👥 Compartir"]
     for orden in [*intentos, "⚙️ Ajustes"]:
         escena.enviar("200", orden)
         assert "administración" in escena.ultimo("200")

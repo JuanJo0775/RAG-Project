@@ -14,7 +14,10 @@ class Canal(Protocol):
     async def enviar(
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:
-        """Devuelve el identificador del mensaje, para poder editarlo."""
+        """Devuelve el identificador del mensaje, para poder editarlo.
+
+        El texto admite `<b> <i> <code> <blockquote>`; lo que escribió una persona va escapado.
+        """
         ...
 
     async def editar(

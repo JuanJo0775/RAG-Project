@@ -10,6 +10,7 @@ from uuid import UUID
 from rag.aplicacion.menus import menu_de
 from rag.dominio.cuota import gb
 from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
+from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -77,13 +78,13 @@ class PantallasDeEspacios:
         )
 
     async def lista(self, persona: Persona, mensaje: Mensaje) -> None:
-        lineas = ["📂 Tus espacios"]
+        lineas = [negrita("📂 Tus espacios")]
         filas: list[tuple[Boton, ...]] = []
         for r in await self._espacios.listar(persona):
             marca = "●" if r.espacio_id == persona.espacio_id else "○"
             tipo = "compartido" if r.tipo == "compartido" else "privado"
             lineas.append(
-                f"{marca} {r.nombre} · {tipo} · {gb(r.ocupado_bytes)} de {gb(r.tamano_bytes)}"
+                f"{marca} {esc(r.nombre)} · {tipo} · {gb(r.ocupado_bytes)} de {gb(r.tamano_bytes)}"
             )
             if r.espacio_id != persona.espacio_id:
                 filas.append((Boton(f"Cambiar a {r.nombre[:30]}", f"esp:act:{r.espacio_id.hex}"),))
@@ -154,7 +155,7 @@ class PantallasDeEspacios:
                 )
             await self._decir(
                 mensaje,
-                f"⚠️ «{actual.nombre}»: {consecuencia}\n\n"
+                f"⚠️ «{esc(actual.nombre)}»: {consecuencia}\n\n"
                 f"Para confirmar, escribe el nombre exacto del espacio.",
             )
 
@@ -167,7 +168,7 @@ class PantallasDeEspacios:
         filas: list[tuple[Boton, ...]] = []
         for r in guardados:
             hasta = f" · se borra el {r.borrar_en:%d/%m}" if r.borrar_en else ""
-            lineas.append(f"• {r.nombre} · {gb(r.tamano_bytes)}{hasta}")
+            lineas.append(f"• {esc(r.nombre)} · {gb(r.tamano_bytes)}{hasta}")
             filas.append((Boton(f"Recuperar {r.nombre[:30]}", f"esp:rec:{r.espacio_id.hex}"),))
         filas.append((Boton("⬅️ Espacios", "esp:ver"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
@@ -222,9 +223,11 @@ class PantallasDeEspacios:
         )
         if nueva is not None:
             await self._decir(
-                mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.", menu=menu_de(nueva)
+                mensaje, f"✅ Entraste a «{esc(nombre)}». Ahora trabajas ahí.", menu=menu_de(nueva)
             )
-        await self._avisar_al_dueno(espacio_id, f"👋 {mensaje.nombre} entró a «{nombre}».")
+        await self._avisar_al_dueno(
+            espacio_id, f"👋 {esc(mensaje.nombre)} entró a «{esc(nombre)}»."
+        )
 
     async def _avisar_al_dueno(self, espacio_id: UUID, texto: str) -> None:
         """Un aviso que no llega nunca impide la entrada (RQF-66)."""
@@ -274,7 +277,7 @@ class PantallasDeEspacios:
         )
         await self._decir(
             mensaje,
-            f"📂 Ahora trabajas en «{nombre}». Lo que envíes se guarda ahí.",
+            f"📂 Ahora trabajas en «{esc(nombre)}». Lo que envíes se guarda ahí.",
             menu=menu_de(nueva),
         )
 
@@ -382,7 +385,7 @@ class PantallasDeEspacios:
         botones = tuple(Boton(gb(t), f"esp:t:{t}") for t in opciones if t != actual.tamano_bytes)
         await self._decir(
             mensaje,
-            f"📏 «{actual.nombre}» tiene {gb(actual.tamano_bytes)} y ocupa "
+            f"📏 «{esc(actual.nombre)}» tiene {gb(actual.tamano_bytes)} y ocupa "
             f"{gb(actual.ocupado_bytes)}. Puede llegar hasta {gb(tope)}. ¿Qué tamaño le doy?",
             (botones,) if botones else (),
         )

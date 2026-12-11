@@ -22,6 +22,7 @@ from rag.aplicacion.menus import (
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
+from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -111,7 +112,7 @@ class Pantallas:
         await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
 
     async def bienvenida(self, persona: Persona, mensaje: Mensaje) -> None:
-        saludo = f"👋 Hola, {mensaje.nombre}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
+        saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
         await self._decir(mensaje, saludo, menu=menu_de(persona))
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
@@ -294,7 +295,7 @@ class Pantallas:
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
         archivos = len(await self._catalogo.listar(persona))
         pendientes = await self._catalogo.pendientes(persona)
-        lineas = ["📊 Estado", f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
+        lineas = [negrita("📊 Estado"), f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
         actual = await self._espacios.actual(persona) if self._espacios else None
         if actual is not None:
             lineas.append(f"💾 {gb(actual.ocupado_bytes)} de {gb(actual.tamano_bytes)}")
@@ -313,15 +314,15 @@ class Pantallas:
         await self._decir(mensaje, "\n".join(lineas))
 
     async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
-        lineas, filas = ["👥 Personas"], []
+        lineas, filas = [negrita("👥 Personas")], []
         for m in await self._directorio.miembros(persona):
             if m.rol == ADMINISTRADOR:
-                lineas.append(f"• {m.nombre} · administración")
+                lineas.append(f"• {esc(m.nombre)} · administración")
                 continue
             actividad = (
                 f"último envío {_fecha(m.ultima_actividad)}" if m.ultima_actividad else "sin envíos"
             )
-            lineas.append(f"• {m.nombre} ({m.id_en_canal}) · {actividad}")
+            lineas.append(f"• {esc(m.nombre)} ({m.id_en_canal}) · {actividad}")
             filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))
         filas.append((Boton("➕ Invitar", "inv"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
@@ -336,7 +337,7 @@ class Pantallas:
         espacio = await self._directorio.espacio(persona)
         copias = "Doble" if (espacio.copias or self._copias) == 2 else "Simple"
         texto = (
-            f"⚙️ Ajustes\nPropósito: {espacio.proposito or 'sin escribir'}\n"
+            f"{negrita('⚙️ Ajustes')}\nPropósito: {esc(espacio.proposito or 'sin escribir')}\n"
             f"Espacio sensible: {'sí' if espacio.sensible else 'no'}\nCopias: {copias}"
         )
         marca = (

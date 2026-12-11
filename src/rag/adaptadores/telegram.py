@@ -105,6 +105,10 @@ ORDENES_ADMIN = [
 DESCRIPCION = "Tu archivo personal: envíame fotos, documentos o audios y los guardo cifrados."
 
 
+class ErrorDeFormato(ErrorDeCanal):
+    """Telegram no pudo leer las etiquetas del texto."""
+
+
 class CanalTelegram:
     def __init__(self, token: str, cliente: httpx.AsyncClient | None = None) -> None:
         self._token = token
@@ -128,8 +132,12 @@ class CanalTelegram:
                 respuesta = await self._cliente.post(url, json=datos)
             if respuesta.status_code == 400 and "message is not modified" in respuesta.text:
                 return None  # editar sin cambios no es un fallo
+            if respuesta.status_code == 400 and "parse entities" in respuesta.text:
+                raise ErrorDeFormato(metodo)
             respuesta.raise_for_status()
             return respuesta.json()["result"]
+        except ErrorDeFormato:
+            raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise ErrorDeCanal(f"{metodo}: {type(error).__name__}") from None
 
@@ -137,14 +145,25 @@ class CanalTelegram:
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:
         datos = {"chat_id": conversacion, "text": texto[:MAXIMO_TEXTO], **_teclado(botones, menu)}
-        resultado = await self._llamar("sendMessage", datos)
+        try:
+            resultado = await self._llamar("sendMessage", {**datos, "parse_mode": "HTML"})
+        except ErrorDeFormato:  # un texto con etiquetas rotas se ve como texto, no se pierde
+            resultado = await self._llamar("sendMessage", datos)
         return str(resultado.get("message_id", "")) if isinstance(resultado, dict) else ""
 
     async def editar(
         self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
     ) -> None:
-        datos = {"chat_id": conversacion, "message_id": mensaje_id, "text": texto[:MAXIMO_TEXTO]}
-        await self._llamar("editMessageText", {**datos, **_teclado(botones, ())})
+        datos: dict[str, object] = {
+            "chat_id": conversacion,
+            "message_id": mensaje_id,
+            "text": texto[:MAXIMO_TEXTO],
+            **_teclado(botones, ()),
+        }
+        try:
+            await self._llamar("editMessageText", {**datos, "parse_mode": "HTML"})
+        except ErrorDeFormato:
+            await self._llamar("editMessageText", datos)
 
     async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
         contenido = await asyncio.to_thread(ruta.read_bytes)

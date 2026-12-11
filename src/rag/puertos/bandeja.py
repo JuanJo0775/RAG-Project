@@ -21,6 +21,13 @@ class Admision:
     maximo: int = 0  # mayor archivo que admite
 
 
+@dataclass(frozen=True)
+class Uso:
+    confirmado: int  # espacio físico ya guardado
+    tamano: int  # tamaño del espacio
+    aviso: int  # el último umbral avisado: 0, 80 o 95
+
+
 class BandejaDeEntrada(Protocol):
     async def registrar(
         self, persona: Persona, mensaje: Mensaje, adjuntos: tuple[Adjunto, ...]
@@ -41,6 +48,14 @@ class ColaDeTareas(Protocol):
     async def terminar(self, tarea: Tarea, archivo_id: UUID) -> None: ...
 
     async def reintentar(self, tarea: Tarea, cuando: datetime, error: str) -> None: ...
+
+    async def rechazar(self, tarea: Tarea, motivo: str) -> None:
+        """Cierra la tarea sin guardar nada y libera su reserva; no se reintenta."""
+        ...
+
+    async def uso(self, tarea: Tarea) -> Uso: ...
+
+    async def anotar_umbral(self, tarea: Tarea, umbral: int) -> None: ...
 
     async def tanda(self, tarea: Tarea, hecha: bool) -> Tanda:
         """Cómo va la tanda de esta tarea; con `hecha`, ya la cuenta como guardada."""

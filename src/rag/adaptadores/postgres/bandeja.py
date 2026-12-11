@@ -14,7 +14,7 @@ from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from rag.dominio.tarea import Tanda, Tarea
-from rag.puertos.bandeja import Admision
+from rag.puertos.bandeja import Admision, Uso
 
 
 async def _tanda_abierta(c: psycopg.AsyncConnection, espacio_id: UUID, conversacion: str) -> UUID:
@@ -135,7 +135,17 @@ class BandejaPostgres:
         fila = await sistema.tomar_tarea(self._url, ahora)
         if fila is None:
             return None
-        tarea_id, espacio_id, conversacion, usuario_id, adjunto, intentos, tanda_id, copias = fila
+        (
+            tarea_id,
+            espacio_id,
+            conversacion,
+            usuario_id,
+            adjunto,
+            intentos,
+            tanda_id,
+            copias,
+            maximo,
+        ) = fila
         return Tarea(
             tarea_id,
             espacio_id,
@@ -145,6 +155,7 @@ class BandejaPostgres:
             intentos,
             tanda_id,
             copias,
+            min(maximo, LIMITE_DEL_CANAL),
         )
 
     async def terminar(self, tarea: Tarea, archivo_id: UUID) -> None:
@@ -153,6 +164,37 @@ class BandejaPostgres:
                 "UPDATE tarea SET estado = 'hecha', archivo_id = %s, error = NULL,"
                 " bloqueada_hasta = NULL WHERE id = %s",
                 (archivo_id, tarea.id),
+            )
+
+    async def rechazar(self, tarea: Tarea, motivo: str) -> None:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            await c.execute(
+                "UPDATE tarea SET estado = 'rechazada', error = %s, bloqueada_hasta = NULL"
+                " WHERE id = %s",
+                (motivo, tarea.id),
+            )
+
+    async def uso(self, tarea: Tarea) -> Uso:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT (SELECT coalesce(sum(tamano), 0) FROM copia), tamano_bytes, aviso_cuota"
+                " FROM espacio WHERE id = %s",
+                (tarea.espacio_id,),
+            )
+            fila = await cursor.fetchone()
+            assert fila is not None  # noqa: S101 - la tarea pertenece a este espacio
+            confirmado, tamano, aviso = int(fila[0]), int(fila[1]), int(fila[2])
+            if aviso and confirmado * 100 < 80 * tamano:  # bajó del 80 %: vuelve a avisar
+                await c.execute(
+                    "UPDATE espacio SET aviso_cuota = 0 WHERE id = %s", (tarea.espacio_id,)
+                )
+                aviso = 0
+        return Uso(confirmado, tamano, aviso)
+
+    async def anotar_umbral(self, tarea: Tarea, umbral: int) -> None:
+        async with en_espacio(self._url, tarea.espacio_id) as c:
+            await c.execute(
+                "UPDATE espacio SET aviso_cuota = %s WHERE id = %s", (umbral, tarea.espacio_id)
             )
 
     async def reintentar(self, tarea: Tarea, cuando: datetime, error: str) -> None:
@@ -168,20 +210,28 @@ class BandejaPostgres:
             cursor = await c.execute("SELECT aviso FROM tanda WHERE id = %s", (tarea.tanda_id,))
             aviso = await cursor.fetchone()
             cursor = await c.execute(
-                "SELECT id, adjunto ->> 'tipo', adjunto ->> 'nombre', estado FROM tarea"
+                "SELECT id, adjunto ->> 'tipo', adjunto ->> 'nombre', estado, error FROM tarea"
                 " WHERE tanda_id = %s OR id = %s ORDER BY id",
                 (tarea.tanda_id, tarea.tanda_id),
             )
             filas = await cursor.fetchall()
-        guardados, fallos, en_curso = [], [], 0
-        for tarea_id, tipo, nombre, estado in filas:
+        guardados, fallos, rechazados, en_curso = [], [], [], 0
+        for tarea_id, tipo, nombre, estado, error in filas:
             if estado == "hecha" or (hecha and tarea_id == tarea.id):
                 guardados.append((tipo, nombre))
             elif estado == "reintentar":
                 fallos.append(nombre)
+            elif estado == "rechazada":
+                rechazados.append((nombre, error))
             else:
                 en_curso += 1
-        return Tanda(aviso[0] if aviso else None, tuple(guardados), en_curso, tuple(fallos))
+        return Tanda(
+            aviso[0] if aviso else None,
+            tuple(guardados),
+            en_curso,
+            tuple(fallos),
+            tuple(rechazados),
+        )
 
     async def anotar_aviso(self, tarea: Tarea, mensaje_id: str) -> None:
         async with en_espacio(self._url, tarea.espacio_id) as c:

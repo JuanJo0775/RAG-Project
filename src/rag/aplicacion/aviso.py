@@ -14,6 +14,13 @@ NOMBRES = {
 }
 
 
+MOTIVOS = {
+    "tipo": "no coincide con su tipo; no lo guardé",
+    "tamano": "pasa del máximo; no lo guardé",
+    "cuota": "ya no cabe; no lo guardé",
+}
+
+
 def _clase(tipo: str, nombre: str) -> str:
     clase = categoria(tipo, nombre)
     return "PDF" if clase == "documento" and nombre.lower().endswith(".pdf") else clase
@@ -31,5 +38,6 @@ def aviso_de(tanda: Tanda) -> tuple[str, Filas]:
         return f"⏳ Guardando {total} archivo{'s' if total > 1 else ''}…", ()
     lineas = [f"✅ Guardado: {_enumerar(tanda.guardados)}"] if tanda.guardados else []
     lineas += [f"⚠️ No pude guardar {n} todavía; lo voy a reintentar." for n in tanda.con_fallo]
+    lineas += [f"⚠️ {n}: {MOTIVOS.get(m, 'no lo guardé')}." for n, m in tanda.rechazados]
     botones: Filas = ((Boton("📁 Ver", "arch:t:0"),),) if tanda.guardados else ()
     return "\n".join(lineas), botones

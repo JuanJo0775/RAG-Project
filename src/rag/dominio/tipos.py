@@ -55,12 +55,25 @@ def reconocer(cabecera: bytes, nombres_zip: Sequence[str] = ()) -> str | None:
         return "pdf"
     if cabecera[:4] == b"PK\x03\x04":
         return _de_zip(nombres_zip)
+    if cabecera[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return "oficina_antigua"  # .doc, .xls o .ppt de Office 97-2003
     if cabecera[4:8] == b"ftyp":
         return "audio" if cabecera[8:12] in MARCAS_DE_AUDIO else "video"
     if cabecera[:4] == b"\x1a\x45\xdf\xa3":
         return "video"
-    if cabecera[:3] == b"ID3" or cabecera[:4] in (b"OggS", b"fLaC") or cabecera[:2] == b"\xff\xfb":
+    if cabecera[:3] == b"ID3" or cabecera[:4] in (b"OggS", b"fLaC"):
         return "audio"
+    if len(cabecera) > 1 and cabecera[0] == 0xFF and cabecera[1] & 0xE0 == 0xE0:
+        return "audio"  # cuadro MPEG o AAC sin etiqueta
     if cabecera[:4] == b"RIFF" and cabecera[8:12] == b"WAVE":
         return "audio"
     return "texto" if _es_texto(cabecera) else None
+
+
+def compatible(declarada: str, real: str | None) -> bool:
+    """Si lo que es de verdad sirve para lo que dice ser."""
+    if declarada == real:
+        return True
+    if real == "oficina_antigua":
+        return declarada in ("word", "hoja", "presentacion")
+    return declarada == "hoja" and real == "texto"  # un .csv es texto

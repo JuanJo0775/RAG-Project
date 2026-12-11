@@ -2,7 +2,7 @@
 
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico, umbral
 from rag.dominio.mensaje import Adjunto
-from rag.dominio.tipos import declarada, reconocer
+from rag.dominio.tipos import compatible, declarada, reconocer
 
 MB = 1024 * 1024
 
@@ -85,3 +85,18 @@ def test_rqf57_umbral() -> None:
     assert umbral(70, 99, 100) == 95
     assert umbral(96, 99, 100) is None
     assert umbral(95, 40, 100) is None
+
+
+def test_rqf55_los_formatos_de_oficina_antiguos_se_reconocen_y_son_compatibles() -> None:
+    ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    assert reconocer(ole) == "oficina_antigua"
+    for declarado in ("word", "hoja", "presentacion"):
+        assert compatible(declarado, "oficina_antigua")
+    assert not compatible("pdf", "oficina_antigua")
+
+
+def test_rqf55_compatible_exige_coincidir_y_solo_admite_dos_excepciones() -> None:
+    assert compatible("pdf", "pdf") and compatible("imagen", "imagen")
+    assert compatible("hoja", "texto")  # un .csv es texto
+    assert not compatible("pdf", None) and not compatible("pdf", "texto")
+    assert not compatible("imagen", "video") and not compatible("word", "zip")

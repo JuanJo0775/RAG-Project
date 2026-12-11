@@ -18,7 +18,7 @@ from rag.config.ajustes import cargar
 from tests.integracion.test_rclone import ejecutable  # noqa: F401 - fixture
 
 TOKEN = "123:inventado"  # noqa: S105
-CONTENIDO = b"foto ficticia " * 1000
+CONTENIDO = b"\xff\xd8\xff\xe0" + b"foto ficticia " * 1000
 
 
 def test_un_envio_queda_cifrado_en_dos_cuentas_y_confirmado(

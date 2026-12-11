@@ -13,6 +13,8 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Espacio, Persona
+from rag.dominio.tarea import Tarea
+from rag.puertos.bandeja import Uso
 from tests.integracion.conftest import ejecutar
 
 AHORA = datetime(2026, 12, 8, 12, tzinfo=UTC)
@@ -290,5 +292,63 @@ def test_rqf56_sin_eleccion_la_tarea_lleva_las_copias_por_defecto(base: str) -> 
         await bandeja.registrar(persona, *_de(1))
         tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
         assert tarea is not None and tarea.copias == 2
+
+    ejecutar(caso())
+
+
+def test_rqf56_rechazar_libera_la_reserva_y_no_deja_la_cola_despierta(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 10 * MB)
+        bandeja = BandejaPostgres(base)
+        for n in (1, 2):
+            await bandeja.registrar(persona, *_de(n))
+        assert (await bandeja.registrar(persona, *_de(3))).rechazos[0].motivo == "cuota"
+        tarde = AHORA + timedelta(days=3650)
+        primera, segunda = await bandeja.tomar(tarde), await bandeja.tomar(tarde)
+        assert primera is not None and segunda is not None
+        await bandeja.rechazar(primera, "tipo")
+        assert (await bandeja.registrar(persona, *_de(4))).admitidos  # cupo liberado
+        tanda = await bandeja.tanda(segunda, hecha=False)
+        assert tanda.rechazados == (("f1.jpg", "tipo"),) or tanda.rechazados == (
+            ("f2.jpg", "tipo"),
+        )
+        assert await CatalogoPostgres(base).pendientes(persona) == 2  # la rechazada no cuenta
+        await bandeja.rechazar(segunda, "tipo")
+        await bandeja.rechazar(await _tomar(bandeja), "tipo")
+        assert await bandeja.proxima() is None
+
+    async def _tomar(bandeja: BandejaPostgres) -> Tarea:
+        tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
+        assert tarea is not None
+        return tarea
+
+    ejecutar(caso())
+
+
+def test_rqf57_uso_confirmado_y_umbral_se_anotan_y_se_reinician(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 100)
+        bandeja = BandejaPostgres(base)
+        await bandeja.registrar(persona, *_de(1, 1))
+        tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
+        assert tarea is not None
+        assert await bandeja.uso(tarea) == Uso(0, 100, 0)
+        archivo = uuid7()
+        async with en_espacio(base, persona.espacio_id) as c:
+            await c.execute(
+                "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
+                " VALUES (%s, %s, 'h', 85, '\\x00', true)",
+                (archivo, persona.espacio_id),
+            )
+            await c.execute(
+                "INSERT INTO copia (espacio_id, archivo_id, cuenta, objeto, huella_cifrada,"
+                " tamano) VALUES (%s, %s, 'a', 'o', 'x', 85)",
+                (persona.espacio_id, archivo),
+            )
+        await bandeja.anotar_umbral(tarea, 80)
+        assert await bandeja.uso(tarea) == Uso(85, 100, 80)  # sigue sobre el 80 %: no repite
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute("DELETE FROM copia")  # p. ej. una depuración
+        assert (await bandeja.uso(tarea)).aviso == 0  # bajó del 80 %: volverá a avisar
 
     ejecutar(caso())

@@ -81,10 +81,12 @@ async def tomar_tarea(url: str, ahora: datetime) -> tuple[Any, ...] | None:
         " OR (estado = 'en_curso' AND bloqueada_hasta <= %s)"
         " ORDER BY no_antes_de, id FOR UPDATE SKIP LOCKED LIMIT 1)"
         " UPDATE tarea t SET estado = 'en_curso', intentos = t.intentos + 1,"
-        " bloqueada_hasta = %s FROM elegida, recepcion r"
-        " WHERE t.id = elegida.id AND r.id = t.recepcion_id"
+        " bloqueada_hasta = %s FROM elegida, recepcion r, espacio e"
+        " LEFT JOIN usuario u ON u.id = e.dueno_id"
+        " WHERE t.id = elegida.id AND r.id = t.recepcion_id AND e.id = t.espacio_id"
         " RETURNING t.id, t.espacio_id, r.conversacion, r.usuario_id, t.adjunto, t.intentos,"
-        " coalesce(t.tanda_id, t.id), t.copias",
+        " coalesce(t.tanda_id, t.id), t.copias,"
+        " least(coalesce(e.tamano_max, 52428800), coalesce(u.tamano_max, 52428800))",
         (ahora, ahora, ahora + BLOQUEO_DE_TAREA),
     )
 
@@ -93,7 +95,7 @@ async def proxima_tarea(url: str) -> datetime | None:
     fila = await _una(
         url,
         "SELECT min(CASE WHEN estado = 'en_curso' THEN bloqueada_hasta ELSE no_antes_de END)"
-        " FROM tarea WHERE estado <> 'hecha'",
+        " FROM tarea WHERE estado NOT IN ('hecha', 'rechazada')",
         (),
     )
     return fila[0] if fila else None

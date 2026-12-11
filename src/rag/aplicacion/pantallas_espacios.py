@@ -1,17 +1,22 @@
 """Elegir, crear y cambiar de tamaño los espacios de una persona (AMP-002 §3)."""
 
+import logging
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Literal
 from uuid import UUID
 
 from rag.aplicacion.menus import menu_de
 from rag.dominio.cuota import gb
-from rag.dominio.espacios import huella_de_codigo
+from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
-from rag.puertos.canal import Canal
+from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.reloj import Reloj
+
+registro = logging.getLogger(__name__)
 
 GB = 10**9
 TAMANOS = (1 * GB, 2 * GB, 5 * GB, 10 * GB)
@@ -27,6 +32,8 @@ EXPLICACION = {
     "ocupado": "No puedo dejarlo más pequeño de lo que ya ocupa. Nada se borra.",
     "dueno": "Eso solo lo hace el dueño del espacio.",
     "personas": "Este espacio ya tiene el máximo de personas que permite la administración.",
+    "unico": "Es tu único espacio: no se puede borrar. Puedes vaciarlo si quieres empezar de cero.",
+    "nombre": "Ese nombre no coincide con el del espacio. No hice nada.",
 }
 
 
@@ -35,8 +42,15 @@ def _entero(texto: str) -> int | None:
 
 
 class PantallasDeEspacios:
-    def __init__(self, espacios: Espacios, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        espacios: Espacios,
+        canal: Canal,
+        reloj: Reloj,
+        despertar: Callable[[], None] | None = None,
+    ) -> None:
         self._espacios = espacios
+        self._despertar = despertar
         self._canal = canal
         self._reloj = reloj
 
@@ -76,6 +90,12 @@ class PantallasDeEspacios:
         filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
         if persona.rol == ADMINISTRADOR:
             filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
+            filas.append((Boton("🧹 Vaciar este espacio", "esp:vaciar"),))
+            propios = [r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR]
+            if len(propios) > 1:
+                filas.append((Boton("🗑 Borrar este espacio", "esp:borrar"),))
+            if await self._espacios.papelera(persona):
+                filas.append((Boton("♻️ Papelera", "esp:pap"),))
         else:
             filas.append((Boton("🚪 Salir de este espacio", "esp:salir"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
@@ -102,6 +122,67 @@ class PantallasDeEspacios:
             await self._confirmar_salida(persona, mensaje)
         elif accion == "salir_si":
             await self._salir(persona, mensaje)
+        elif accion == "borrar":
+            await self._pedir_confirmacion(persona, mensaje, "borrar")
+        elif accion == "vaciar":
+            await self._pedir_confirmacion(persona, mensaje, "vaciar")
+        elif accion == "pap":
+            await self._papelera(persona, mensaje)
+        elif accion == "rec":
+            await self._recuperar(persona, mensaje, dato)
+
+    async def _pedir_confirmacion(
+        self, persona: Persona, mensaje: Mensaje, accion: Literal["borrar", "vaciar"]
+    ) -> None:
+        actual = await self.actual(persona)
+        propios = [r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR]
+        if persona.rol != ADMINISTRADOR or actual is None:
+            await self._decir(mensaje, EXPLICACION["dueno"])
+        elif accion == "borrar" and len(propios) <= 1:
+            await self._decir(mensaje, EXPLICACION["unico"])
+        else:
+            await self._espacios.pedir_confirmacion(persona, accion)
+            if accion == "borrar":
+                consecuencia = (
+                    f"Irá a la papelera {DIAS_DE_PAPELERA} días: nadie podrá entrar y puedes "
+                    "recuperarlo. Pasado ese tiempo se borra para siempre, con todos sus archivos."
+                )
+            else:
+                consecuencia = (
+                    "Se borran todos sus archivos para siempre, también de las nubes. "
+                    "El espacio y sus personas se quedan. No se puede deshacer."
+                )
+            await self._decir(
+                mensaje,
+                f"⚠️ «{actual.nombre}»: {consecuencia}\n\n"
+                f"Para confirmar, escribe el nombre exacto del espacio.",
+            )
+
+    async def _papelera(self, persona: Persona, mensaje: Mensaje) -> None:
+        guardados = await self._espacios.papelera(persona)
+        if not guardados:
+            await self._decir(mensaje, "La papelera está vacía.")
+            return
+        lineas = ["♻️ Papelera"]
+        filas: list[tuple[Boton, ...]] = []
+        for r in guardados:
+            hasta = f" · se borra el {r.borrar_en:%d/%m}" if r.borrar_en else ""
+            lineas.append(f"• {r.nombre} · {gb(r.tamano_bytes)}{hasta}")
+            filas.append((Boton(f"Recuperar {r.nombre[:30]}", f"esp:rec:{r.espacio_id.hex}"),))
+        filas.append((Boton("⬅️ Espacios", "esp:ver"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _recuperar(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        try:
+            buscado = UUID(hex=dato)
+            hecho = await self._espacios.recuperar(persona, buscado, self._reloj.ahora())
+        except ValueError:
+            return
+        except LimiteExcedido as error:
+            await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["espacios"]))
+            return
+        texto = "✅ Recuperé el espacio." if hecho else "Ese espacio ya no se puede recuperar."
+        await self._decir(mensaje, texto)
 
     async def _confirmar_compartir(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol != ADMINISTRADOR:
@@ -143,6 +224,17 @@ class PantallasDeEspacios:
             await self._decir(
                 mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.", menu=menu_de(nueva)
             )
+        await self._avisar_al_dueno(espacio_id, f"👋 {mensaje.nombre} entró a «{nombre}».")
+
+    async def _avisar_al_dueno(self, espacio_id: UUID, texto: str) -> None:
+        """Un aviso que no llega nunca impide la entrada (RQF-66)."""
+        dueno = await self._espacios.dueno_de(espacio_id)
+        if dueno is None:
+            return
+        try:
+            await self._canal.enviar(dueno[1], texto)  # en un chat privado, id = conversación
+        except ErrorDeCanal:
+            registro.warning("aviso_de_entrada_fallido", exc_info=True)
 
     async def _confirmar_salida(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol == ADMINISTRADOR:
@@ -220,6 +312,9 @@ class PantallasDeEspacios:
 
     async def nombre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """True si ese texto era el nombre que se estaba esperando."""
+        if (esperada := await self._espacios.confirmacion(persona)) is not None:
+            await self._confirmar_con_nombre(persona, mensaje, escrito, *esperada)
+            return True
         tamano = await self._espacios.pendiente(persona)
         if tamano is None:
             return False
@@ -236,6 +331,43 @@ class PantallasDeEspacios:
             menu=menu_de(activa) if activa else (),
         )
         return True
+
+    async def _confirmar_con_nombre(
+        self,
+        persona: Persona,
+        mensaje: Mensaje,
+        escrito: str,
+        accion: Literal["borrar", "vaciar"],
+        espacio_id: UUID,
+    ) -> None:
+        await self._espacios.pedir_confirmacion(persona, None)  # el nombre vale una sola vez
+        if espacio_id != persona.espacio_id:
+            return  # cambió de espacio entre el aviso y el nombre: no se hace nada
+        try:
+            if accion == "borrar":
+                await self._espacios.borrar(persona, escrito, self._reloj.ahora())
+            else:
+                await self._espacios.vaciar(persona, escrito)
+        except LimiteExcedido as error:
+            await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["nombre"]))
+            return
+        if accion == "vaciar":
+            if self._despertar is not None:
+                self._despertar()  # que el mantenimiento empiece ya
+            await self._decir(
+                mensaje, "🧹 Estoy vaciando el espacio. Mientras tanto no recibe archivos."
+            )
+            return
+        propio = next(
+            (r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR), None
+        )
+        vuelta = await self._espacios.activar(persona, propio.espacio_id) if propio else None
+        await self._decir(
+            mensaje,
+            f"🗑 Lo mandé a la papelera {DIAS_DE_PAPELERA} días. Puedes recuperarlo en "
+            "📂 Espacios → ♻️ Papelera.",
+            menu=menu_de(vuelta) if vuelta else (),
+        )
 
     async def _ofrecer_tamano(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol != ADMINISTRADOR:

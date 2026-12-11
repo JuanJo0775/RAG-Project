@@ -3,13 +3,13 @@
 import secrets
 from collections.abc import Callable, Sequence
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje
-from rag.dominio.persona import Persona
+from rag.dominio.persona import Persona, transicion_valida
 from rag.puertos.administracion import Administracion, ResumenUsuario
 from rag.puertos.canal import Canal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -28,6 +28,20 @@ LIMITES: dict[str, tuple[str, str, tuple[int, ...], Callable[[int], str]]] = {
         "📎 Archivo más grande",
         (5 * MB, 10 * MB, 20 * MB, 50 * MB),
         lambda v: f"{v // MB} MB",
+    ),
+}
+
+
+ESTADOS: dict[str, tuple[Literal["activo", "suspendido", "revocado"], str]] = {
+    "s": (
+        "suspendido",
+        "{nombre} no podrá entrar; sus datos quedan intactos y puedes reactivarla.",
+    ),
+    "a": ("activo", "{nombre} podrá volver a entrar."),
+    "r": (
+        "revocado",
+        "{nombre} sale del sistema y no vuelve. Sus espacios quedan sin acceso para nadie,"
+        " tampoco para sus invitados, hasta que se borren.",
     ),
 }
 
@@ -57,7 +71,9 @@ class PantallasDeControl:
         if accion == "usr":
             await self._usuarios(mensaje)
         elif accion == "u":
-            await self._usuario(mensaje, dato)
+            await self._usuario(persona, mensaje, dato)
+        elif accion == "x":
+            await self._pedir_estado(persona, mensaje, dato)
         elif accion in LIMITES:
             await self._limite(persona, mensaje, accion, dato)
         elif accion == "c":
@@ -98,7 +114,9 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
-    async def _usuario(self, mensaje: Mensaje, hexa: str, aviso: str = "") -> None:
+    async def _usuario(
+        self, persona: Persona, mensaje: Mensaje, hexa: str, aviso: str = ""
+    ) -> None:
         u = await self._buscar(hexa)
         if u is None:
             return
@@ -130,8 +148,24 @@ class PantallasDeControl:
         ]
         cambio = "0" if u.permite_2_copias else "1"
         filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
+        if u.usuario_id != persona.usuario_id:
+            filas.extend(self._botones_de_estado(u, hexa))
         filas.append((Boton("⬅️ Usuarios", "ctl:usr"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    @staticmethod
+    def _botones_de_estado(u: ResumenUsuario, hexa: str) -> list[tuple[Boton]]:
+        if u.estado == "activo":
+            return [
+                (Boton("⏸ Suspender", f"ctl:x:{hexa}:s"),),
+                (Boton("🚫 Revocar", f"ctl:x:{hexa}:r"),),
+            ]
+        if u.estado == "suspendido":
+            return [
+                (Boton("▶️ Reactivar", f"ctl:x:{hexa}:a"),),
+                (Boton("🚫 Revocar", f"ctl:x:{hexa}:r"),),
+            ]
+        return []  # un revocado no vuelve
 
     async def _limite(self, persona: Persona, mensaje: Mensaje, letra: str, dato: str) -> None:
         hexa, _, valor = dato.partition(":")
@@ -186,12 +220,15 @@ class PantallasDeControl:
     ) -> None:
         cambio = cast("dict[str, Any]", {columna: valor})
         await self._administracion.fijar_limites(u.usuario_id, por=persona.usuario_id, **cambio)
-        await self._usuario(mensaje, u.usuario_id.hex, "✅ Listo.\n")
+        await self._usuario(persona, mensaje, u.usuario_id.hex, "✅ Listo.\n")
 
     async def _confirmado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
         accion, _, resto = dato.partition(":")
         if accion == "inv":
             await self._invitar(persona, mensaje)
+            return
+        if accion == "x":
+            await self._cambiar_estado(persona, mensaje, resto)
             return
         hexa, _, valor = resto.partition(":")
         u = await self._buscar(hexa)
@@ -202,6 +239,31 @@ class PantallasDeControl:
             await self._aplicar(persona, mensaje, u, "asignacion_bytes", numero)
         elif accion == "c" and numero == 0:
             await self._aplicar(persona, mensaje, u, "permite_2_copias", False)
+
+    async def _cambiar_estado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, letra = dato.partition(":")
+        u = await self._buscar(hexa)
+        if u is None or letra not in ESTADOS:
+            return
+        destino = ESTADOS[letra][0]
+        hecho = await self._administracion.cambiar_estado(
+            u.usuario_id, destino, por=persona.usuario_id
+        )
+        await self._usuario(
+            persona, mensaje, hexa, "✅ Listo.\n" if hecho else "No se pudo cambiar.\n"
+        )
+
+    async def _pedir_estado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, letra = dato.partition(":")
+        u = await self._buscar(hexa)
+        if u is None or u.usuario_id == persona.usuario_id or letra not in ESTADOS:
+            return
+        destino, aviso = ESTADOS[letra]
+        if not transicion_valida(u.estado, destino):
+            return
+        nombre = u.nombre or "esta persona"
+        botones = (Boton("Sí, confirmar", f"ctl:si:x:{hexa}:{letra}"), Boton("No", f"ctl:u:{hexa}"))
+        await self._decir(mensaje, f"¿Seguro? {aviso.format(nombre=nombre)}", (botones,))
 
     async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
         codigo = secrets.token_urlsafe(9)

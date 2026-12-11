@@ -1,6 +1,12 @@
 """RQF-65: cuánto se puede crear y repartir dentro de la asignación."""
 
-from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
+from rag.dominio.espacios import (
+    DIAS_DE_PAPELERA,
+    motivo_de_borrado,
+    motivo_de_creacion,
+    motivo_de_tamano,
+    motivo_de_vaciado,
+)
 
 GB = 10**9
 
@@ -23,3 +29,18 @@ def test_rqf65_redimensionar_no_baja_de_lo_ocupado_ni_pasa_la_asignacion() -> No
 def test_rqf65_una_asignacion_bajada_por_debajo_de_lo_repartido_no_deja_agrandar() -> None:
     assert motivo_de_tamano(4 * GB, otros=2 * GB, ocupado=0, nuevo=3 * GB) == "asignacion"
     assert motivo_de_creacion(4 * GB, 5, [3 * GB, 2 * GB], 1) == "asignacion"
+
+
+def test_rqf65_motivos_de_borrado() -> None:
+    assert motivo_de_borrado("Estudio", "Estudio", False, 2) == "dueno"
+    assert motivo_de_borrado("Estudio", "Estudio", True, 1) == "unico"
+    assert motivo_de_borrado("Estudio", "Otro", True, 2) == "nombre"
+    assert motivo_de_borrado("Estudio", "", True, 2) == "nombre"
+    assert motivo_de_borrado("Estudio", "  estudio ", True, 2) is None  # sin mayúsculas ni bordes
+
+
+def test_rqf65_motivos_de_vaciado_y_vale_con_un_solo_espacio() -> None:
+    assert motivo_de_vaciado("Mi espacio", "Mi espacio", False) == "dueno"
+    assert motivo_de_vaciado("Mi espacio", "otro", True) == "nombre"
+    assert motivo_de_vaciado("Mi espacio", "mi ESPACIO", True) is None
+    assert DIAS_DE_PAPELERA == 7

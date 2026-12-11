@@ -18,6 +18,7 @@ MOTIVOS = {
     "tipo": "no coincide con su tipo; no lo guardé",
     "tamano": "pasa del máximo; no lo guardé",
     "cuota": "ya no cabe; no lo guardé",
+    "vaciando": "el espacio se está vaciando; envíalo de nuevo en un momento",
 }
 
 

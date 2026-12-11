@@ -86,3 +86,41 @@ def test_migracion_conserva_lo_existente(base_vacia: str) -> None:
     assert fila == (usuario, "privado", 5_000_000_000)
     assert alta is not None and alta[0] is not None and alta[1] is None
     assert isinstance(fila[0], UUID)
+
+
+def test_rqf65_el_espacio_tiene_estado_papelera_y_marca_de_vaciado(base: str) -> None:
+    with psycopg.connect(base) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (%s, 'e')", (uuid7(),))
+        fila = c.execute("SELECT estado, borrar_en, vaciar_pendiente FROM espacio").fetchone()
+        assert fila == ("activo", None, False)
+        c.execute("UPDATE espacio SET estado = 'en_papelera'")
+        with pytest.raises(errors.CheckViolation):
+            c.execute("UPDATE espacio SET estado = 'x'")
+
+
+def test_rqf61_la_tabla_de_ajustes_de_copias_es_del_sistema(base: str) -> None:
+    with psycopg.connect(base) as c:
+        assert c.execute("SELECT count(*) FROM ajuste_copia").fetchone() == (0,)
+        permitido = c.execute(
+            "SELECT has_table_privilege('rag_app', 'ajuste_copia', 'SELECT')"
+        ).fetchone()
+        assert permitido == (False,)
+
+
+def test_rqf65_los_eventos_solo_se_borran_dentro_de_una_depuracion(base: str) -> None:
+    espacio = uuid7()
+    with psycopg.connect(base) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (%s, 'e')", (espacio,))
+        c.execute(
+            "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo, objetivo_id,"
+            " operacion) VALUES (%s, %s, now(), 'a', 'x', 'espacio', %s, 'x:1')",
+            (uuid7(), espacio, espacio),
+        )
+    with psycopg.connect(base) as c, pytest.raises(errors.RaiseException):
+        c.execute("DELETE FROM evento")
+    with psycopg.connect(base) as c, pytest.raises(errors.RaiseException):
+        c.execute("SET LOCAL rag.depuracion = 'on'")
+        c.execute("UPDATE evento SET accion = 'y'")  # cambiar nunca se puede
+    with psycopg.connect(base) as c:
+        c.execute("SET LOCAL rag.depuracion = 'on'")
+        c.execute("DELETE FROM evento")

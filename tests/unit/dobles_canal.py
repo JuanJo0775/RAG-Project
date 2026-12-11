@@ -4,13 +4,20 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
-from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
+from rag.dominio.espacios import (
+    DIAS_DE_PAPELERA,
+    motivo_de_borrado,
+    motivo_de_creacion,
+    motivo_de_tamano,
+    motivo_de_vaciado,
+)
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
-from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen
+from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen, transicion_valida
 from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
@@ -42,6 +49,7 @@ class CanalFalso:
         self.caido = False
         self.borrados: list[tuple[str, str]] = []
         self.no_borra = False
+        self.sin_entrega: set[str] = set()  # conversaciones donde enviar falla
 
     def _comprobar(self) -> None:
         if self.caido:
@@ -51,6 +59,8 @@ class CanalFalso:
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:
         self._comprobar()
+        if conversacion in self.sin_entrega:
+            raise ErrorDeCanal("sin entrega")
         self.enviados.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
         if menu:
@@ -96,6 +106,8 @@ class DirectorioFalso:
         self.fallos: dict[str, int] = {}
         self.bloqueos: dict[str, datetime] = {}
         self.desconocidos: list[str] = []
+        self.por_ajustar = 0
+        self.no_cabe = False
 
     async def persona(self, canal: str, remitente: str) -> Persona | None:
         return self.personas.get(remitente)
@@ -125,7 +137,12 @@ class DirectorioFalso:
     async def marcar_sensible(self, persona: Persona, sensible: bool) -> None:
         self._cambiar(persona, sensible=sensible)
 
+    async def archivos_por_ajustar(self, persona: Persona, copias: int) -> int:
+        return self.por_ajustar
+
     async def elegir_copias(self, persona: Persona, copias: int) -> None:
+        if self.no_cabe and copias == 2:
+            raise LimiteExcedido("ocupado")
         self._cambiar(persona, copias=copias)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
@@ -202,6 +219,8 @@ class EspaciosFalso:
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.max_personas = 3
         self.doble = True
+        self.confirmaciones: dict[UUID, tuple[Literal["borrar", "vaciar"], UUID] | None] = {}
+        self.vaciados: list[UUID] = []
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -221,14 +240,14 @@ class EspaciosFalso:
         )
 
     async def listar(self, persona: Persona) -> list[Resumen]:
-        return list(self._de(persona))
+        return [r for r in self._de(persona) if r.estado == "activo"]
 
     async def cupo(self, persona: Persona) -> Cupo:
         propios = [r for r in self._de(persona) if r.rol == "administrador"]
         return Cupo(
             self.asignacion,
             sum(r.tamano_bytes for r in propios),
-            len(propios),
+            sum(r.estado == "activo" for r in propios),
             self.maximo,
             self.doble,
         )
@@ -240,6 +259,7 @@ class EspaciosFalso:
             raise LimiteExcedido(motivo)
         nuevo = uuid7()
         lista.append(Resumen(nuevo, nombre, "privado", "administrador", tamano_bytes, 0, 1))
+        self.directorio.espacios[nuevo] = Espacio(None, "", False, None)
         return nuevo
 
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
@@ -268,6 +288,58 @@ class EspaciosFalso:
     async def pendiente(self, persona: Persona) -> int | None:
         return self.nombre_pendiente.get(persona.usuario_id)
 
+    async def pedir_confirmacion(
+        self, persona: Persona, accion: Literal["borrar", "vaciar"] | None
+    ) -> None:
+        self.confirmaciones[persona.usuario_id] = (
+            None if accion is None else (accion, persona.espacio_id)
+        )
+
+    async def confirmacion(
+        self, persona: Persona
+    ) -> tuple[Literal["borrar", "vaciar"], UUID] | None:
+        return self.confirmaciones.get(persona.usuario_id)
+
+    def _propio(self, persona: Persona) -> Resumen:
+        return next(r for r in self._de(persona) if r.espacio_id == persona.espacio_id)
+
+    async def borrar(self, persona: Persona, escrito: str, ahora: datetime) -> None:
+        lista = self._de(persona)
+        actual = self._propio(persona)
+        activos = sum(r.rol == "administrador" and r.estado == "activo" for r in lista)
+        if motivo := motivo_de_borrado(
+            actual.nombre, escrito, actual.rol == "administrador", activos
+        ):
+            raise LimiteExcedido(motivo)
+        lista[lista.index(actual)] = replace(
+            actual, estado="en_papelera", borrar_en=ahora + timedelta(days=DIAS_DE_PAPELERA)
+        )
+
+    async def recuperar(self, persona: Persona, espacio_id: UUID, ahora: datetime) -> bool:
+        lista = self._de(persona)
+        buscado = next((r for r in lista if r.espacio_id == espacio_id), None)
+        if (
+            buscado is None
+            or buscado.estado != "en_papelera"
+            or buscado.borrar_en is None
+            or buscado.borrar_en <= ahora
+        ):
+            return False
+        activos = sum(r.rol == "administrador" and r.estado == "activo" for r in lista)
+        if activos >= self.maximo:
+            raise LimiteExcedido("espacios")
+        lista[lista.index(buscado)] = replace(buscado, estado="activo", borrar_en=None)
+        return True
+
+    async def papelera(self, persona: Persona) -> list[Resumen]:
+        return [r for r in self._de(persona) if r.estado == "en_papelera"]
+
+    async def vaciar(self, persona: Persona, escrito: str) -> None:
+        actual = self._propio(persona)
+        if motivo := motivo_de_vaciado(actual.nombre, escrito, actual.rol == "administrador"):
+            raise LimiteExcedido(motivo)
+        self.vaciados.append(persona.espacio_id)
+
     def _personas(self, espacio_id: UUID) -> int:
         return sum(any(r.espacio_id == espacio_id for r in lista) for lista in self.todos.values())
 
@@ -278,6 +350,12 @@ class EspaciosFalso:
         if self._personas(persona.espacio_id) >= self.max_personas:
             raise LimiteExcedido("personas")
         self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
+        for remitente, persona in self.directorio.personas.items():
+            if persona.espacio_id == espacio_id and persona.rol == "administrador":
+                return ("telegram", remitente)
+        return None
 
     async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
         invitacion = self.invitaciones.get(huella)
@@ -398,6 +476,7 @@ class AdministracionFalsa:
         self.limites: dict[UUID, dict[str, int | bool]] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.eventos: list[tuple[UUID, UUID, dict[str, object]]] = []
+        self.estados: dict[UUID, str] = {}
 
     def _de(self, usuario_id: UUID) -> dict[str, int | bool]:
         return self.limites.setdefault(
@@ -421,7 +500,7 @@ class AdministracionFalsa:
             vistos[persona.usuario_id] = ResumenUsuario(
                 persona.usuario_id,
                 self.directorio.nombres.get(remitente, ""),
-                "activo",
+                self.estados.get(persona.usuario_id, "activo"),
                 int(lim["asignacion_bytes"]),
                 sum(r.tamano_bytes for r in propios),
                 sum(r.ocupado_bytes for r in propios),
@@ -444,6 +523,16 @@ class AdministracionFalsa:
         hechos = {k: v for k, v in cambios.items() if v is not None}
         self._de(usuario_id).update(hechos)
         self.eventos.append((por, usuario_id, dict(hechos)))
+
+    async def cambiar_estado(
+        self, usuario_id: UUID, estado: Literal["activo", "suspendido", "revocado"], *, por: UUID
+    ) -> bool:
+        if usuario_id == por or not transicion_valida(
+            self.estados.get(usuario_id, "activo"), estado
+        ):
+            return False
+        self.estados[usuario_id] = estado
+        return True
 
     async def nube(self, capacidad: int) -> Nube:
         await self.usuarios()  # que todos tengan sus límites

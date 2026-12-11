@@ -2,9 +2,12 @@
 
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
+import psycopg
 import pytest
 
+from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
@@ -14,6 +17,7 @@ from rag.puertos.espacios import LimiteExcedido
 from tests.integracion.conftest import ejecutar
 
 GB = 10**9
+Estado = Literal["activo", "suspendido", "revocado"]
 AHORA = datetime(2026, 12, 8, 12, tzinfo=UTC)
 
 
@@ -95,5 +99,80 @@ def test_rqf69_la_nube_compara_lo_asignado_con_la_capacidad(base: str) -> None:
         await directorio.crear_administrador("telegram", "200", "Alba")
         nube = await administracion.nube(35 * GB)
         assert (nube.asignado, nube.ocupado, nube.capacidad) == (10 * GB, 0, 35 * GB)
+
+    ejecutar(caso())
+
+
+async def _estado(base: str, usuario_id: object) -> str:
+    async with await psycopg.AsyncConnection.connect(base) as c:
+        fila = await (
+            await c.execute("SELECT estado FROM usuario WHERE id = %s", (usuario_id,))
+        ).fetchone()
+    assert fila is not None
+    return str(fila[0])
+
+
+def test_rqf63_las_transiciones_validas_y_las_que_no(base: str) -> None:
+    async def caso() -> None:
+        directorio, administracion = DirectorioPostgres(base), AdministracionPostgres(base)
+        admin = await directorio.crear_administrador("telegram", "100", "Ana")
+        alba = await directorio.crear_administrador("telegram", "200", "Alba")
+        quien = alba.usuario_id
+        assert await administracion.cambiar_estado(quien, "suspendido", por=admin.usuario_id)
+        assert await _estado(base, quien) == "suspendido"
+        assert await administracion.cambiar_estado(quien, "activo", por=admin.usuario_id)
+        assert await administracion.cambiar_estado(quien, "suspendido", por=admin.usuario_id)
+        assert await administracion.cambiar_estado(quien, "revocado", por=admin.usuario_id)
+        destinos: tuple[Estado, ...] = ("activo", "suspendido", "revocado")
+        for destino in destinos:  # un revocado no vuelve
+            assert not await administracion.cambiar_estado(quien, destino, por=admin.usuario_id)
+        assert await _estado(base, quien) == "revocado"
+        for destino in ("suspendido", "revocado"):  # nadie se lo hace a sí mismo
+            assert not await administracion.cambiar_estado(
+                admin.usuario_id, destino, por=admin.usuario_id
+            )
+        assert await _estado(base, admin.usuario_id) == "activo"
+
+    ejecutar(caso())
+
+
+def test_rqf63_cambiar_el_estado_corta_la_sesion_y_deja_evento(base: str) -> None:
+    async def caso() -> None:
+        directorio, administracion = DirectorioPostgres(base), AdministracionPostgres(base)
+        admin = await directorio.crear_administrador("telegram", "100", "Ana")
+        alba = await directorio.crear_administrador("telegram", "200", "Alba")
+        await sistema.entrar_control(base, alba.usuario_id, AHORA + timedelta(minutes=15))
+        await sistema.anotar_pendiente(base, alba.usuario_id, "nuevo:5")
+        assert await administracion.cambiar_estado(
+            alba.usuario_id, "suspendido", por=admin.usuario_id
+        )
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            sesion = await (
+                await c.execute(
+                    "SELECT modo, control_hasta, pendiente, espacio_activo FROM sesion"
+                    " WHERE usuario_id = %s",
+                    (alba.usuario_id,),
+                )
+            ).fetchone()
+            assert sesion == ("mi_espacio", None, None, None)
+            eventos = await (
+                await c.execute(
+                    "SELECT accion FROM evento WHERE espacio_id = %s ORDER BY fecha",
+                    (alba.espacio_id,),
+                )
+            ).fetchall()
+        assert ("suspender",) in eventos
+        await administracion.cambiar_estado(alba.usuario_id, "activo", por=admin.usuario_id)
+        await administracion.cambiar_estado(alba.usuario_id, "revocado", por=admin.usuario_id)
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            acciones = {
+                f[0]
+                for f in await (
+                    await c.execute(
+                        "SELECT accion FROM evento WHERE espacio_id = %s", (alba.espacio_id,)
+                    )
+                ).fetchall()
+            }
+        assert {"suspender", "reactivar", "revocar"} <= acciones
 
     ejecutar(caso())

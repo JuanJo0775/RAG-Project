@@ -218,3 +218,93 @@ def test_rqf66_un_invitado_no_ve_el_boton_de_invitar() -> None:
     assert "esp:salir" in escena.canal.botones["200"]
     escena.tocar("200", "esp:inv_si")
     assert escena.espacios.invitaciones == {}
+
+
+def _con_estudio() -> Escena:
+    """Ana con «Mi espacio» (2 GB) y «Estudio» (3 GB), trabajando en Estudio."""
+    escena = _admin()
+    escena.tocar(ADMIN, f"esp:t:{2 * GB}")
+    _crear(escena, "Estudio", 3 * GB)
+    return escena
+
+
+def _estado(escena: Escena, nombre: str) -> str:
+    return next(
+        r.estado for r in escena.espacios.todos[_persona(escena).usuario_id] if r.nombre == nombre
+    )
+
+
+def test_rqf65_borrar_pide_escribir_el_nombre_y_lo_manda_a_la_papelera() -> None:
+    escena = _con_estudio()
+    escena.enviar(ADMIN, "/espacio")
+    assert "esp:borrar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "esp:borrar")
+    assert "Estudio" in escena.ultimo(ADMIN) and "escribe" in escena.ultimo(ADMIN).lower()
+    escena.enviar(ADMIN, "estudio")
+    assert "papelera" in escena.ultimo(ADMIN) and "7 días" in escena.ultimo(ADMIN)
+    assert _estado(escena, "Estudio") == "en_papelera"
+    assert _persona(escena).espacio_id == _lista(escena)[0].espacio_id  # vuelve a su otro espacio
+    assert [r.nombre for r in _lista(escena) if r.estado == "activo"] == ["Mi espacio"]
+
+
+def test_rqf65_con_otro_nombre_no_se_borra() -> None:
+    escena = _con_estudio()
+    escena.tocar(ADMIN, "esp:borrar")
+    escena.enviar(ADMIN, "Otro")
+    assert "no coincide" in escena.ultimo(ADMIN)
+    assert _estado(escena, "Estudio") == "activo"
+    escena.enviar(ADMIN, "Estudio")  # ya no hay nada pendiente: es texto suelto
+    assert _estado(escena, "Estudio") == "activo"
+
+
+def test_rqf65_desde_la_papelera_se_recupera() -> None:
+    escena = _con_estudio()
+    escena.tocar(ADMIN, "esp:borrar")
+    escena.enviar(ADMIN, "Estudio")
+    escena.tocar(ADMIN, "esp:pap")
+    assert "Estudio" in escena.ultimo(ADMIN)
+    recuperar = next(b for b in escena.canal.botones[ADMIN] if b.startswith("esp:rec:"))
+    escena.tocar(ADMIN, recuperar)
+    assert _estado(escena, "Estudio") == "activo"
+    assert "recuper" in escena.ultimo(ADMIN).lower()
+
+
+def test_rqf65_el_unico_espacio_no_se_borra_pero_si_se_vacia() -> None:
+    escena = _admin()
+    escena.enviar(ADMIN, "/espacio")
+    assert "esp:borrar" not in escena.canal.botones[ADMIN]
+    assert "esp:vaciar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "esp:borrar")  # aunque lo mande a mano
+    assert "único" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "esp:vaciar")
+    assert "Mi espacio" in escena.ultimo(ADMIN) and "escribe" in escena.ultimo(ADMIN).lower()
+    escena.enviar(ADMIN, "Mi espacio")
+    assert escena.espacios.vaciados == [_persona(escena).espacio_id]
+    assert escena.despertares == ["mantenimiento"]  # el mantenimiento empieza ya
+    assert "vac" in escena.ultimo(ADMIN).lower()
+
+
+def test_rqf65_un_invitado_no_ve_borrar_ni_vaciar() -> None:
+    escena = Escena().con_miembro()
+    escena.enviar("200", "/espacio")
+    botones = escena.canal.botones["200"]
+    assert "esp:borrar" not in botones and "esp:vaciar" not in botones
+    escena.tocar("200", "esp:vaciar")
+    assert "dueño" in escena.ultimo("200")
+
+
+def test_rqf66_el_dueno_recibe_un_aviso_cuando_alguien_entra_a_su_espacio() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
+    assert any(c == ADMIN and "entró a" in t for c, t in escena.canal.enviados)
+
+
+def test_un_aviso_que_falla_no_impide_la_entrada() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    codigo = _codigo_de_invitacion(escena)
+    escena.canal.sin_entrega = {ADMIN}  # el aviso al dueño no se puede entregar
+    escena.enviar("200", f"/start {codigo}")
+    assert "Entraste a" in escena.ultimo("200")
+    assert escena.directorio.personas["200"].espacio_id == _persona(escena).espacio_id

@@ -5,7 +5,7 @@ Solo cifras: nunca el contenido de un espacio ni los nombres de sus miembros.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from rag.dominio.persona import Persona
@@ -57,6 +57,12 @@ class Administracion(Protocol):
         permite_2_copias: bool | None = None,
     ) -> None:
         """Cambia solo lo indicado y deja un evento. Bajar la asignación no borra nada."""
+        ...
+
+    async def cambiar_estado(
+        self, usuario_id: UUID, estado: Literal["activo", "suspendido", "revocado"], *, por: UUID
+    ) -> bool:
+        """Falso si la transición no vale (un revocado no vuelve) o es sobre quien la pide."""
         ...
 
     async def nube(self, capacidad: int) -> Nube: ...

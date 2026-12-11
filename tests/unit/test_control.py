@@ -283,3 +283,50 @@ def test_rnf50_un_toque_de_control_con_la_sesion_vencida_no_cambia_nada() -> Non
     escena.reloj.avanzar(minutes=20)
     escena.tocar(ADMIN, f"ctl:e:{_hexa(escena, alba)}:5")
     assert escena.administracion.eventos == []
+
+
+def _botones(escena: Escena) -> list[str]:
+    return escena.canal.botones[ADMIN]
+
+
+def test_rqf63_la_ficha_ofrece_suspender_y_revocar_con_confirmacion() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    h = _hexa(escena, alba)
+    escena.abrir_control()
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert f"ctl:x:{h}:s" in _botones(escena) and f"ctl:x:{h}:r" in _botones(escena)
+    escena.tocar(ADMIN, f"ctl:x:{h}:s")  # pide confirmar y no cambia nada
+    assert "¿" in escena.ultimo(ADMIN)
+    assert escena.administracion.estados.get(alba.usuario_id, "activo") == "activo"
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:s")
+    assert escena.administracion.estados[alba.usuario_id] == "suspendido"
+    escena.tocar(ADMIN, f"ctl:x:{h}:r")
+    assert "sin acceso para nadie" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:r")
+    assert escena.administracion.estados[alba.usuario_id] == "revocado"
+
+
+def test_rqf63_a_un_suspendido_se_le_ofrece_reactivar_y_a_un_revocado_nada() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    h = _hexa(escena, alba)
+    escena.abrir_control()
+    escena.administracion.estados[alba.usuario_id] = "suspendido"
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert f"ctl:x:{h}:a" in _botones(escena) and f"ctl:x:{h}:s" not in _botones(escena)
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:a")
+    assert escena.administracion.estados[alba.usuario_id] == "activo"
+    escena.administracion.estados[alba.usuario_id] = "revocado"
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert not any(b.startswith(f"ctl:x:{h}") for b in _botones(escena))
+
+
+def test_rqf63_la_administracion_no_ve_botones_sobre_si_misma() -> None:
+    escena = Escena()
+    escena.abrir_control()
+    propia = _hexa(escena, escena.directorio.personas[ADMIN])
+    escena.tocar(ADMIN, f"ctl:u:{propia}")
+    assert not any(b.startswith("ctl:x:") for b in _botones(escena))
+    escena.tocar(ADMIN, f"ctl:si:x:{propia}:r")  # aunque lo mande a mano
+    assert escena.administracion.estados.get(escena.directorio.personas[ADMIN].usuario_id) is None

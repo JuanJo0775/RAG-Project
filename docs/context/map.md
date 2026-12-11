@@ -13,4 +13,4 @@
 | ia | src/rag/adaptadores, src/rag/puertos | ADR-011 | C08, C10 |
 | operacion | .github/workflows, src/rag/config | ADR-008, ADR-009, ADR-016 | C09, C11 |
 
-Todos los ADR están en `docs/SGI-ADR_registro-decisiones.md`; los capítulos (Cxx) en `docs/capitulos/`.
+Todos los ADR están en `docs/adr/` (un archivo por decisión; índice en `docs/adr/README.md`); los capítulos (Cxx) en `docs/capitulos/`.

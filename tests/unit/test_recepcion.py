@@ -8,8 +8,9 @@ from uuid import uuid7
 from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.pantallas import Pantallas
-from rag.aplicacion.recepcion import MAXIMO_BYTES, Recepcion
+from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Guardado
+from rag.dominio.cuota import LIMITE_DEL_CANAL
 from rag.dominio.mensaje import Adjunto, Mensaje
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
@@ -291,7 +292,7 @@ def test_rqf09_videos_y_archivos_grandes_se_rechazan_con_aviso() -> None:
     escena.enviar(ADMIN, "/start")
     assert escena.enviar(ADMIN, "", Adjunto("video", "v", "v.mp4", 10)) is False
     assert "video" in escena.ultimo(ADMIN).lower()
-    assert escena.enviar(ADMIN, "", foto(MAXIMO_BYTES + 1)) is False
+    assert escena.enviar(ADMIN, "", foto(LIMITE_DEL_CANAL + 1)) is False
     assert "20 MB" in escena.ultimo(ADMIN)
     assert all(pendientes == () for _, pendientes in escena.bandeja.recibidos.values())
 

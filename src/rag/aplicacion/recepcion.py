@@ -3,6 +3,7 @@
 import logging
 
 from rag.aplicacion.pantallas import Pantallas, huella_de_codigo
+from rag.dominio.cuota import LIMITE_DEL_CANAL
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.puertos.bandeja import BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -10,8 +11,6 @@ from rag.puertos.directorio import Directorio
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
-
-MAXIMO_BYTES = 20 * 1024 * 1024  # lo que deja descargar el servicio público del canal
 
 
 def _codigo(texto: str) -> str | None:
@@ -24,7 +23,7 @@ def _revisar(adjuntos: tuple[Adjunto, ...]) -> tuple[tuple[Adjunto, ...], list[s
     for adjunto in adjuntos:
         if adjunto.tipo == "video":
             avisos.append("El video no se admite; no lo guardé.")
-        elif adjunto.tamano > MAXIMO_BYTES:
+        elif adjunto.tamano > LIMITE_DEL_CANAL:
             avisos.append(f"{adjunto.nombre} pasa de 20 MB; no lo pude recibir.")
         else:
             admitidos.append(adjunto)

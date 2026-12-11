@@ -61,11 +61,18 @@ def test_rnf49_el_secreto_es_base32_de_160_bits_y_distinto_cada_vez() -> None:
     assert len(base64.b32decode(uno)) == 20
 
 
-def test_rnf49_respaldo_son_10_distintos_y_la_huella_no_es_el_codigo() -> None:
+def test_rnf49_respaldo_son_10_distintos() -> None:
     codigos = codigos_de_respaldo()
     assert len(codigos) == len(set(codigos)) == 10
     assert all(len(c) == 11 and c[5] == "-" for c in codigos)
-    assert huella(codigos[0]) != codigos[0] and len(huella(codigos[0])) == 64
+
+
+def test_rnf49_la_huella_del_respaldo_depende_de_la_clave_maestra() -> None:
+    codigo_ = codigos_de_respaldo()[0]
+    uno, otra = bytes(32), bytes([1]) * 32
+    assert huella(codigo_, uno) == huella(codigo_, uno)
+    assert huella(codigo_, uno) != huella(codigo_, otra)  # sin la clave no se puede adivinar
+    assert huella(codigo_, uno) != codigo_ and len(huella(codigo_, uno)) == 64
 
 
 def test_rqf67_la_uri_para_la_app_no_lleva_espacios() -> None:

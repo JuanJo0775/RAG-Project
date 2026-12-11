@@ -54,5 +54,9 @@ def codigos_de_respaldo(cantidad: int = 10) -> list[str]:
     ]
 
 
-def huella(texto: str) -> str:
-    return hashlib.sha256(texto.encode()).hexdigest()
+def huella(texto: str, clave: bytes) -> str:
+    """Huella de un código de respaldo, con la clave maestra como pimienta.
+
+    Un código tiene unos 49 bits: con un hash simple, quien robara la base los adivinaría.
+    """
+    return hmac.new(clave, texto.encode(), hashlib.sha256).hexdigest()

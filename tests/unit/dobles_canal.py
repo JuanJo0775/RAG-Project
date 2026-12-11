@@ -49,6 +49,7 @@ class CanalFalso:
         self.caido = False
         self.borrados: list[tuple[str, str]] = []
         self.no_borra = False
+        self.sin_entrega: set[str] = set()  # conversaciones donde enviar falla
 
     def _comprobar(self) -> None:
         if self.caido:
@@ -58,6 +59,8 @@ class CanalFalso:
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:
         self._comprobar()
+        if conversacion in self.sin_entrega:
+            raise ErrorDeCanal("sin entrega")
         self.enviados.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
         if menu:
@@ -347,6 +350,12 @@ class EspaciosFalso:
         if self._personas(persona.espacio_id) >= self.max_personas:
             raise LimiteExcedido("personas")
         self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
+        for remitente, persona in self.directorio.personas.items():
+            if persona.espacio_id == espacio_id and persona.rol == "administrador":
+                return ("telegram", remitente)
+        return None
 
     async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
         invitacion = self.invitaciones.get(huella)

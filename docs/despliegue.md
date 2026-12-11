@@ -44,6 +44,22 @@ Para cambiar de teléfono o si pierdes la app: `uv run python -m rag totp-admin 
 con las mismas variables. Cada código de respaldo sirve una vez. Cinco códigos incorrectos bloquean
 Control 24 horas. La sesión de Control se cierra sola a los 15 minutos sin usarla.
 
+## Suspender, revocar y borrar
+
+Qué ve cada rol y cuándo se libera el espacio de las nubes:
+
+| Acción | Quién | Qué pasa | Espacio de la nube |
+|---|---|---|---|
+| Suspender | Administración (Control → Usuarios) | La persona no recibe respuesta; sus datos quedan intactos. Reactivar la devuelve. | No se libera |
+| Revocar | Administración | La persona sale y no vuelve; sus espacios quedan sin acceso, también para sus invitados, hasta depurarlos. | Se libera al depurar |
+| Borrar un espacio | Su dueño (📂 Espacios → 🗑 Borrar, escribiendo el nombre) | Va a la papelera 7 días; se recupera en ♻️ Papelera. Pasado el plazo, se borra para siempre. | Se libera al depurar (7 días) |
+| Vaciar un espacio | Su dueño (🧹 Vaciar, escribiendo el nombre) | Se borran todos sus archivos al momento, también de las nubes; el espacio y sus personas se quedan. | Se libera en minutos |
+| Cambiar copias | Su dueño (⚙️ Ajustes → 💾 Copias) | Pasar a doble repone una copia por archivo; pasar a simple borra la sobrante. | Sube o baja según el cambio |
+
+Un borrado de nubes que falla (nube caída) no se pierde ni borra nada a medias: se reintenta
+solo cada pocos minutos. Para comprobar que no queda nada, mira las carpetas de las nubes
+después de la depuración; las filas del espacio ya no existen en la base.
+
 ## Límites de Render gratis (decisión del 11-dic-2026)
 
 - **Archivos de hasta 20 MB:** es el máximo que Telegram deja bajar a un bot; por eso ningún

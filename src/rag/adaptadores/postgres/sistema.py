@@ -426,6 +426,27 @@ async def fallar_ajuste(url: str, ajuste_id: UUID, error: str, no_antes_de: date
         )
 
 
+async def ajuste_vigente(url: str, ajuste_id: UUID) -> bool:
+    fila = await _una(
+        url, "SELECT 1 FROM ajuste_copia WHERE id = %s AND estado = 'pendiente'", (ajuste_id,)
+    )
+    return fila is not None
+
+
+async def cabe_reponer(url: str, espacio_id: UUID, archivo_id: UUID) -> bool:
+    """Lo guardado, lo reservado y la copia que falta no pasan del tamaño del espacio."""
+    fila = await _una(
+        url,
+        "SELECT e.tamano_bytes >= (SELECT coalesce(sum(tamano), 0) FROM copia"
+        " WHERE espacio_id = e.id) + (SELECT coalesce(sum(reservado), 0) FROM tarea"
+        " WHERE espacio_id = e.id AND estado NOT IN ('hecha', 'rechazada'))"
+        " + (SELECT coalesce(max(tamano), 0) FROM copia WHERE archivo_id = %s)"
+        " FROM espacio e WHERE e.id = %s",
+        (archivo_id, espacio_id),
+    )
+    return bool(fila and fila[0])
+
+
 async def quitar_copia(url: str, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
     """Quita la fila de la copia y devuelve su tamaño a la cuenta (el objeto ya se borró)."""
     async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
@@ -441,6 +462,16 @@ async def quitar_copia(url: str, espacio_id: UUID, archivo_id: UUID, cuenta: str
                 "UPDATE uso_de_cuenta SET usado = greatest(usado - %s, 0) WHERE cuenta = %s",
                 (fila[0], cuenta),
             )
+
+
+async def dueno_de(url: str, espacio_id: UUID) -> tuple[str, str] | None:
+    fila = await _una(
+        url,
+        "SELECT u.canal, u.id_en_canal FROM espacio e JOIN usuario u ON u.id = e.dueno_id"
+        " WHERE e.id = %s",
+        (espacio_id,),
+    )
+    return (str(fila[0]), str(fila[1])) if fila else None
 
 
 async def espacios_vencidos(url: str, ahora: datetime) -> list[tuple[Any, ...]]:

@@ -291,3 +291,20 @@ def test_rqf65_un_invitado_no_ve_borrar_ni_vaciar() -> None:
     assert "esp:borrar" not in botones and "esp:vaciar" not in botones
     escena.tocar("200", "esp:vaciar")
     assert "dueño" in escena.ultimo("200")
+
+
+def test_rqf66_el_dueno_recibe_un_aviso_cuando_alguien_entra_a_su_espacio() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
+    assert any(c == ADMIN and "entró a" in t for c, t in escena.canal.enviados)
+
+
+def test_un_aviso_que_falla_no_impide_la_entrada() -> None:
+    escena = _admin()
+    _otro_usuario(escena)
+    codigo = _codigo_de_invitacion(escena)
+    escena.canal.sin_entrega = {ADMIN}  # el aviso al dueño no se puede entregar
+    escena.enviar("200", f"/start {codigo}")
+    assert "Entraste a" in escena.ultimo("200")
+    assert escena.directorio.personas["200"].espacio_id == _persona(escena).espacio_id

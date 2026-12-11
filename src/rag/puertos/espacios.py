@@ -42,6 +42,10 @@ class Espacios(Protocol):
         """Solo el dueño, y solo si caben más personas (`LimiteExcedido("personas")`)."""
         ...
 
+    async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
+        """Canal e identificador del dueño, para avisarle; None si no se sabe."""
+        ...
+
     async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
         """El espacio al que entró, o None si no sirve: solo entra un usuario activo."""
         ...

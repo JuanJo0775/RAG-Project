@@ -103,6 +103,9 @@ class EspaciosPostgres:
                 c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id, "espacio"
             )
 
+    async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
+        return await sistema.dueno_de(self._url, espacio_id)
+
     async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
         espacio_id = await sistema.espacio_de_invitacion(self._url, huella)
         if espacio_id is None:

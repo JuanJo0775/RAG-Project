@@ -48,6 +48,14 @@ class RepositorioDeMantenimiento(Protocol):
 
     async def fallar_ajuste(self, ajuste_id: UUID, error: str, no_antes_de: datetime) -> None: ...
 
+    async def ajuste_vigente(self, ajuste_id: UUID) -> bool:
+        """Falso si la persona cambió de idea y el ajuste ya no está pendiente."""
+        ...
+
+    async def cabe_reponer(self, espacio_id: UUID, archivo_id: UUID) -> bool:
+        """Si la copia que falta cabe hoy en el tamaño del espacio (se comprueba al usar)."""
+        ...
+
     async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
         """Borra la fila de la copia y devuelve su tamaño a la cuenta; el objeto ya se borró."""
         ...

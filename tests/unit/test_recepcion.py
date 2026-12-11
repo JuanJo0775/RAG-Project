@@ -211,6 +211,14 @@ def test_doble_copia_solo_si_el_usuario_la_permite() -> None:
     assert escena.canal.botones[ADMIN] == ["copias:1", "copias:2", "aj"]
 
 
+def test_rqf61_copias_habla_del_espacio_de_la_persona_no_del_total_de_las_nubes() -> None:
+    escena = Escena()  # las nubes suman 35 GB; el espacio de la persona es de 5 GB
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias")
+    assert "unos 5 GB" in escena.ultimo(ADMIN) and "unos 2,5 GB" in escena.ultimo(ADMIN)
+    assert "35" not in escena.ultimo(ADMIN)
+
+
 def test_estado_muestra_uso_y_con_doble_copia_lo_que_cabe() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
@@ -313,7 +321,7 @@ def test_rqf49_y_copias_se_eligen_en_ajustes() -> None:
     escena.enviar(ADMIN, "⚙️ Ajustes")
     assert "Simple" in escena.ultimo(ADMIN)
     escena.tocar(ADMIN, "copias")
-    assert "35 GB" in escena.ultimo(ADMIN) and "15 GB" in escena.ultimo(ADMIN)
+    assert "unos 5 GB" in escena.ultimo(ADMIN) and "unos 2,5 GB" in escena.ultimo(ADMIN)
     escena.tocar(ADMIN, "copias:2")
     escena.tocar(ADMIN, "sens:1")
     espacio = escena.espacio()
@@ -468,3 +476,18 @@ def test_rqf61_sin_archivos_el_cambio_vale_de_inmediato() -> None:
     escena.enviar(ADMIN, "/start")
     escena.tocar(ADMIN, "copias:2")
     assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+
+
+def test_rqf62_la_administracion_recibe_un_aviso_cuando_alguien_usa_su_invitacion() -> None:
+    escena = Escena()
+    escena.enviar("200", f"/start {escena.invitar()}")
+    avisos = [t for c, t in escena.canal.enviados if c == ADMIN and "invitación de persona" in t]
+    assert len(avisos) == 1 and "200" in avisos[0]
+
+
+def test_un_aviso_a_la_administracion_que_falla_no_impide_la_entrada() -> None:
+    escena = Escena()
+    codigo = escena.invitar()
+    escena.canal.sin_entrega = {ADMIN}
+    escena.enviar("200", f"/start {codigo}")
+    assert "200" in escena.directorio.personas

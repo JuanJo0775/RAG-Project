@@ -1,5 +1,6 @@
 """Elegir, crear y cambiar de tamaño los espacios de una persona (AMP-002 §3)."""
 
+import logging
 import secrets
 from collections.abc import Callable
 from datetime import timedelta
@@ -11,9 +12,11 @@ from rag.dominio.cuota import gb
 from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
-from rag.puertos.canal import Canal
+from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.reloj import Reloj
+
+registro = logging.getLogger(__name__)
 
 GB = 10**9
 TAMANOS = (1 * GB, 2 * GB, 5 * GB, 10 * GB)
@@ -221,6 +224,17 @@ class PantallasDeEspacios:
             await self._decir(
                 mensaje, f"✅ Entraste a «{nombre}». Ahora trabajas ahí.", menu=menu_de(nueva)
             )
+        await self._avisar_al_dueno(espacio_id, f"👋 {mensaje.nombre} entró a «{nombre}».")
+
+    async def _avisar_al_dueno(self, espacio_id: UUID, texto: str) -> None:
+        """Un aviso que no llega nunca impide la entrada (RQF-66)."""
+        dueno = await self._espacios.dueno_de(espacio_id)
+        if dueno is None:
+            return
+        try:
+            await self._canal.enviar(dueno[1], texto)  # en un chat privado, id = conversación
+        except ErrorDeCanal:
+            registro.warning("aviso_de_entrada_fallido", exc_info=True)
 
     async def _confirmar_salida(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol == ADMINISTRADOR:

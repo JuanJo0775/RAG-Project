@@ -37,3 +37,9 @@ class MantenimientoPostgres:
 
     async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
         await sistema.quitar_copia(self._url, espacio_id, archivo_id, cuenta)
+
+    async def ajuste_vigente(self, ajuste_id: UUID) -> bool:
+        return await sistema.ajuste_vigente(self._url, ajuste_id)
+
+    async def cabe_reponer(self, espacio_id: UUID, archivo_id: UUID) -> bool:
+        return await sistema.cabe_reponer(self._url, espacio_id, archivo_id)

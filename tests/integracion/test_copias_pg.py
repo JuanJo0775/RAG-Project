@@ -193,3 +193,39 @@ def test_rqf61_un_ajuste_que_falla_se_reintenta_mas_tarde(base: str, tmp_path: P
         assert len(await mundo.copias(archivo)) == 2
 
     ejecutar(caso())
+
+
+def test_rqf61_reponer_comprueba_la_cuota_al_usar_no_solo_al_encolar(
+    base: str, tmp_path: Path
+) -> None:
+    async def caso() -> None:
+        mundo = Mundo(base, tmp_path)
+        ana = await mundo.persona()
+        archivo = await mundo.guardar(ana, "uno", 1)
+        await mundo.directorio.elegir_copias(ana, 2)  # cabía al pedirlo
+        await mundo.sql("UPDATE espacio SET tamano_bytes = 200 WHERE id = %s", ana.espacio_id)
+        assert await mundo.servicio.ajustar_copias() == 0  # ahora ya no cabe
+        assert len(await mundo.copias(archivo)) == 1
+        assert await mundo.ajustes() == [("reponer", "pendiente")]
+        await mundo.sql("UPDATE espacio SET tamano_bytes = 10000 WHERE id = %s", ana.espacio_id)
+        mundo.reloj.hora = AHORA + timedelta(hours=2)
+        assert await mundo.servicio.ajustar_copias() == 1  # al liberar espacio, se completa
+
+    ejecutar(caso())
+
+
+def test_rqf61_un_ajuste_cancelado_ya_no_es_vigente(base: str, tmp_path: Path) -> None:
+    async def caso() -> None:
+        mundo = Mundo(base, tmp_path)
+        ana = await mundo.persona()
+        await mundo.guardar(ana, "uno", 1)
+        await mundo.directorio.elegir_copias(ana, 2)
+        (pendiente,) = await mundo.servicio._repositorio.ajustes_pendientes(  # noqa: SLF001
+            AHORA + timedelta(hours=1)
+        )
+        repositorio = MantenimientoPostgres(base)
+        assert await repositorio.ajuste_vigente(pendiente.id)
+        await mundo.directorio.elegir_copias(ana, 1)  # cambia de idea
+        assert not await repositorio.ajuste_vigente(pendiente.id)
+
+    ejecutar(caso())

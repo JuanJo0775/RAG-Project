@@ -401,8 +401,10 @@ class Pantallas:
         elif eleccion:
             return
         actual = (await self._directorio.espacio(persona)).copias or self._copias
-        total = sum(c.capacidad for c in self._cuentas)
-        doble = min(total // 2, total - max((c.capacidad for c in self._cuentas), default=0))
+        suyo = await self._espacios.actual(persona) if self._espacios else None
+        # Lo que cabe es el tamaño de SU espacio, no la suma de las nubes de todo el sistema.
+        total = suyo.tamano_bytes if suyo else sum(c.capacidad for c in self._cuentas)
+        doble = total // 2
         simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")
         texto = (
             "💾 Cómo guardar los archivos\n\n"

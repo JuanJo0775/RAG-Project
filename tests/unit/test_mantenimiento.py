@@ -28,6 +28,8 @@ class RepositorioFalso:
         self.cerrados: list[UUID] = []
         self.fallidos: list[tuple[UUID, datetime]] = []
         self.quitadas: list[tuple[UUID, str]] = []
+        self.cancelados: set[UUID] = set()
+        self.cabe = True
 
     async def vencidos(self, ahora: datetime) -> list[Vencido]:
         return [v for v in self.por_depurar if v.cuando <= ahora]
@@ -54,6 +56,12 @@ class RepositorioFalso:
 
     async def fallar_ajuste(self, ajuste_id: UUID, error: str, no_antes_de: datetime) -> None:
         self.fallidos.append((ajuste_id, no_antes_de))
+
+    async def ajuste_vigente(self, ajuste_id: UUID) -> bool:
+        return ajuste_id not in self.cancelados
+
+    async def cabe_reponer(self, espacio_id: UUID, archivo_id: UUID) -> bool:
+        return self.cabe
 
     async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
         self.quitadas.append((archivo_id, cuenta))
@@ -204,3 +212,38 @@ def test_rqf61_reponer_no_copia_lo_que_ya_esta_danado_en_la_nube_de_origen() -> 
     repositorio.ajustes = [Ajuste(uuid7(), espacio, archivo, "reponer", 0)]
     assert asyncio.run(servicio.ajustar_copias()) == 0
     assert cuentas[1].subidas == 0 and len(archivos._copias[archivo]) == 1
+
+
+def test_rqf61_retirar_conserva_la_copia_que_si_esta_sana() -> None:
+    servicio, repositorio, archivos, espacio, archivo, cuentas = _con_un_archivo(2)
+    cuentas[0].corrompe = True  # la primera, la «más antigua», ya no sirve
+    repositorio.ajustes = [Ajuste(uuid7(), espacio, archivo, "retirar", 0)]
+    assert asyncio.run(servicio.ajustar_copias()) == 1
+    assert repositorio.quitadas == [(archivo, "a")]  # se borra la dañada, no la sana
+    assert "obj" in cuentas[1].objetos
+
+
+def test_rqf61_retirar_no_borra_nada_si_ninguna_copia_esta_sana() -> None:
+    servicio, repositorio, archivos, espacio, archivo, cuentas = _con_un_archivo(2)
+    cuentas[0].corrompe = cuentas[1].corrompe = True
+    repositorio.ajustes = [Ajuste(uuid7(), espacio, archivo, "retirar", 0)]
+    assert asyncio.run(servicio.ajustar_copias()) == 0
+    assert repositorio.quitadas == [] and len(repositorio.fallidos) == 1
+    assert "obj" in cuentas[0].objetos and "obj" in cuentas[1].objetos
+
+
+def test_rqf61_un_ajuste_cancelado_a_ultima_hora_no_borra_nada() -> None:
+    servicio, repositorio, archivos, espacio, archivo, cuentas = _con_un_archivo(2)
+    ajuste = Ajuste(uuid7(), espacio, archivo, "retirar", 0)
+    repositorio.ajustes = [ajuste]
+    repositorio.cancelados = {ajuste.id}  # la persona volvió a doble copia
+    assert asyncio.run(servicio.ajustar_copias()) == 0
+    assert repositorio.quitadas == [] and "obj" in cuentas[1].objetos
+
+
+def test_rqf61_reponer_se_pospone_si_ya_no_cabe_en_el_espacio() -> None:
+    servicio, repositorio, archivos, espacio, archivo, cuentas = _con_un_archivo(1)
+    repositorio.cabe = False  # entre tanto el espacio se llenó con otros envíos
+    repositorio.ajustes = [Ajuste(uuid7(), espacio, archivo, "reponer", 0)]
+    assert asyncio.run(servicio.ajustar_copias()) == 0
+    assert cuentas[1].subidas == 0 and len(repositorio.fallidos) == 1

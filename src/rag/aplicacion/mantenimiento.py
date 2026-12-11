@@ -47,10 +47,16 @@ class Mantenimiento:
         ahora = self._reloj.ahora()
         for ajuste in await self._repositorio.ajustes_pendientes(ahora):
             try:
+                if not await self._repositorio.ajuste_vigente(ajuste.id):
+                    continue  # la persona cambió de idea mientras se esperaba
                 if ajuste.accion == "reponer":
+                    if not await self._repositorio.cabe_reponer(
+                        ajuste.espacio_id, ajuste.archivo_id
+                    ):
+                        raise SinCopias("la copia ya no cabe en el espacio")
                     await self._almacen.reponer(ajuste.espacio_id, ajuste.archivo_id)
-                else:
-                    await self._retirar(ajuste)
+                elif not await self._retirar(ajuste):
+                    continue
             except (SinCopias, ErrorDeCuenta) as error:
                 registro.warning("ajuste_de_copias_fallido", exc_info=True)
                 espera = ESPERAS[min(ajuste.intentos, len(ESPERAS) - 1)]
@@ -62,9 +68,21 @@ class Mantenimiento:
             hechos += 1
         return hechos
 
-    async def _retirar(self, ajuste: Ajuste) -> None:
+    async def _retirar(self, ajuste: Ajuste) -> bool:
+        """Conserva la primera copia que se verifica sana y borra las demás; falso si se canceló."""
         copias = await self._archivos.copias(ajuste.espacio_id, ajuste.archivo_id)
-        for sobrante in copias[1:]:  # la primera, la más antigua, se queda
+        sana = None
+        for copia in copias:
+            if await self._almacen.copia_sana(copia):
+                sana = copia
+                break
+        if sana is None:
+            raise SinCopias("ninguna copia está sana: no se borra nada")
+        for sobrante in copias:
+            if sobrante is sana:
+                continue
+            if not await self._repositorio.ajuste_vigente(ajuste.id):
+                return False
             cuenta = self._cuentas.get(sobrante.cuenta)
             if cuenta is None:
                 raise ErrorDeCuenta(f"cuenta desconocida: {sobrante.cuenta}")
@@ -72,6 +90,7 @@ class Mantenimiento:
             await self._repositorio.quitar_copia(
                 ajuste.espacio_id, ajuste.archivo_id, sobrante.cuenta
             )
+        return True
 
     async def proxima(self) -> datetime | None:
         return await self._repositorio.proxima()

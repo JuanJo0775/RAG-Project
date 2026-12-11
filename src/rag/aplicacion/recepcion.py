@@ -129,4 +129,10 @@ class Recepcion:
         await self._bandeja.registrar(persona, mensaje, ())
         await self._pantallas.bienvenida(persona, mensaje)
         # En un chat privado, la conversación de la administración es su identificador.
-        await self._canal.enviar(self._admin, f"{mensaje.nombre} ({mensaje.remitente}) se unió.")
+        try:
+            await self._canal.enviar(
+                self._admin,
+                f"{mensaje.nombre} ({mensaje.remitente}) usó una invitación de persona nueva.",
+            )
+        except ErrorDeCanal:  # el aviso nunca bloquea la entrada
+            registro.warning("aviso_de_ingreso_fallido", exc_info=True)

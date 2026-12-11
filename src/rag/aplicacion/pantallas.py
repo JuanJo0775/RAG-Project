@@ -1,7 +1,6 @@
 """Lo que cada persona ve y puede hacer, según su rol (C07 §6, C08 §2)."""
 
 import logging
-import secrets
 import tempfile
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -13,7 +12,6 @@ from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
-from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -156,8 +154,8 @@ class Pantallas:
             await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
             await self._personas(persona, mensaje)
-        elif orden == "/invitar":
-            await self._invitar(persona, mensaje)
+        elif orden == "/invitar" and self._espacios:
+            await self._espacios.toque(persona, mensaje, "inv")
         elif orden == "/revocar":
             await self._quitar(persona, mensaje, resto)
         elif orden == "/ajustes":
@@ -207,8 +205,8 @@ class Pantallas:
     ) -> None:
         if accion == "per":
             await self._personas(persona, mensaje)
-        elif accion == "inv":
-            await self._invitar(persona, mensaje)
+        elif accion == "inv" and self._espacios:
+            await self._espacios.toque(persona, mensaje, "inv")
         elif accion == "quitar":
             botones = (Boton("Sí, quitar", f"quitar_si:{resto}"), Boton("No", "per"))
             await self._decir(mensaje, "¿Seguro que quieres quitar a esta persona?", (botones,))
@@ -313,17 +311,6 @@ class Pantallas:
             filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))
         filas.append((Boton("➕ Invitar", "inv"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
-
-    async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
-        codigo = secrets.token_urlsafe(9)
-        vence = self._reloj.ahora() + VIGENCIA_INVITACION
-        await self._directorio.invitar(persona, huella_de_codigo(codigo), vence)
-        enlace = await self._canal.enlace_de_invitacion(codigo)
-        await self._decir(
-            mensaje,
-            "Reenvía este enlace a quien invitas. Sirve una vez y vence en 24 horas.\n"
-            "Podrá ver y descargar todos los archivos de este espacio.\n\n" + enlace,
-        )
 
     async def _quitar(self, persona: Persona, mensaje: Mensaje, remitente: str) -> None:
         if await self._directorio.revocar(persona, mensaje.canal, remitente):

@@ -5,11 +5,15 @@ administración **y** una sesión vigente; a cualquier otra persona no se le res
 """
 
 import re
+from collections.abc import Sequence
 
+from rag.aplicacion.pantallas_control import PantallasDeControl
 from rag.dominio import totp
-from rag.dominio.mensaje import Boton, Mensaje
+from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import Persona
+from rag.puertos.administracion import Administracion
 from rag.puertos.canal import Canal, ErrorDeCanal
+from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.reloj import Reloj
 from rag.puertos.segundo_paso import SegundoPaso
 from rag.puertos.sesiones import VIGENCIA_CONTROL, Sesiones
@@ -30,12 +34,17 @@ class Control:
         canal: Canal,
         reloj: Reloj,
         clave: bytes,
+        administracion: Administracion | None = None,
+        cuentas: Sequence[CuentaDeAlmacen] = (),
     ) -> None:
         self._segundo_paso = segundo_paso
         self._sesiones = sesiones
         self._canal = canal
         self._reloj = reloj
         self._clave = clave
+        self._pantallas = (
+            PantallasDeControl(administracion, canal, reloj, cuentas) if administracion else None
+        )
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: tuple[Boton, ...] = ()) -> None:
         await self._canal.enviar(mensaje.conversacion, texto, (botones,) if botones else ())
@@ -131,13 +140,20 @@ class Control:
             await self._sesiones.salir(persona.usuario_id)
             await self._decir(mensaje, "Saliste de Control. Vuelves a tu espacio.")
         elif await self._sesiones.tocar(persona.usuario_id, self._reloj.ahora()):
-            await self._inicio(mensaje)
+            if resto == "inicio" or self._pantallas is None:
+                await self._inicio(mensaje)
+            else:
+                await self._pantallas.toque(persona, mensaje, resto)
         else:
             await self._pedir_codigo(persona, mensaje, "⏱ Tu sesión de Control venció. ")
 
     async def _inicio(self, mensaje: Mensaje) -> None:
-        await self._decir(
-            mensaje,
-            "🛠 Control\nSe cierra sola tras 15 minutos sin usarla.",
-            (Boton("⬅️ Salir de Control", "ctl:salir"),),
+        filas: Filas = ((Boton("👤 Mi espacio", "ctl:salir"),),)
+        if self._pantallas is not None:
+            filas = (
+                (Boton("👥 Usuarios", "ctl:usr"), Boton("➕ Invitar persona", "ctl:inv")),
+                (Boton("☁️ Nubes", "ctl:nub"), Boton("👤 Mi espacio", "ctl:salir")),
+            )
+        await self._canal.enviar(
+            mensaje.conversacion, "🛠 Control\nSe cierra sola tras 15 minutos sin usarla.", filas
         )

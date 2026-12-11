@@ -58,8 +58,7 @@ class EspaciosPostgres:
             ):
                 raise LimiteExcedido("personas")
             await c.execute(
-                "INSERT INTO invitacion (huella, espacio_id, vence, compartida)"
-                " VALUES (%s, %s, %s, true)",
+                "INSERT INTO invitacion (huella, espacio_id, vence) VALUES (%s, %s, %s)",
                 (huella, persona.espacio_id, vence),
             )
             await anotar_evento(
@@ -67,7 +66,7 @@ class EspaciosPostgres:
             )
 
     async def canjear(self, usuario_id: UUID, huella: str, ahora: datetime) -> UUID | None:
-        espacio_id = await sistema.espacio_de_invitacion(self._url, huella, compartida=True)
+        espacio_id = await sistema.espacio_de_invitacion(self._url, huella)
         if espacio_id is None:
             return None
         async with en_espacio(self._url, espacio_id) as c:

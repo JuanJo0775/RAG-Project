@@ -8,6 +8,7 @@ from rag.dominio.cuota import Rechazo, gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.mensaje import Mensaje
 from rag.dominio.persona import Persona
+from rag.puertos.administracion import Administracion
 from rag.puertos.bandeja import Admision, BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.directorio import Directorio
@@ -41,6 +42,7 @@ class Recepcion:
         reloj: Reloj,
         admin: str,
         pantallas: Pantallas,
+        administracion: Administracion,
     ) -> None:
         self._directorio = directorio
         self._bandeja = bandeja
@@ -48,6 +50,7 @@ class Recepcion:
         self._reloj = reloj
         self._admin = admin
         self._pantallas = pantallas
+        self._administracion = administracion
 
     async def atender(self, mensaje: Mensaje) -> bool:
         """True si quedó alguna tarea para el trabajador."""
@@ -110,7 +113,7 @@ class Recepcion:
             mensaje.canal, mensaje.remitente, ahora
         ):
             return
-        persona = await self._directorio.canjear(
+        persona = await self._administracion.canjear_persona(
             mensaje.canal, mensaje.remitente, mensaje.nombre, huella_de_codigo(codigo), ahora
         )
         if persona is None:

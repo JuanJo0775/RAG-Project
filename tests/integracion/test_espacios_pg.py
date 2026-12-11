@@ -6,6 +6,7 @@ from uuid import uuid7
 import psycopg
 import pytest
 
+from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
@@ -192,7 +193,8 @@ def test_rqf66_solo_un_usuario_activo_entra_y_el_espacio_pasa_a_compartido(base:
         espacios = await _compartir(base, dueno)
         # Un desconocido con el código no entra: la entrada de personas nuevas es otra (ADR-024).
         directorio = DirectorioPostgres(base)
-        assert await directorio.canjear("telegram", "300", "Caro", "h1", AHORA) is None
+        administracion = AdministracionPostgres(base)
+        assert await administracion.canjear_persona("telegram", "300", "Caro", "h1", AHORA) is None
         assert await directorio.persona("telegram", "300") is None
         # Un usuario suspendido tampoco, y el código no se gasta.
         async with await psycopg.AsyncConnection.connect(base) as c:

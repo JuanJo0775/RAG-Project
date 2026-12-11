@@ -11,6 +11,7 @@ import httpx
 from starlette.applications import Starlette
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
@@ -106,6 +107,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         datos.almacen.copias,
     )
     directorio = DirectorioPostgres(url)
+    administracion = AdministracionPostgres(url)
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -122,9 +124,11 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             canal,
             reloj,
             datos.almacen.clave_maestra,
+            administracion,
+            cuentas,
         ),
     )
-    recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas)
+    recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
     trabajador = Trabajador(bandeja, almacen, canal, reloj)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()

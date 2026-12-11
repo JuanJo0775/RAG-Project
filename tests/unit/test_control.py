@@ -1,12 +1,15 @@
 """RQF-67, RNF-49, RNF-50: Control exige un código de app autenticadora y se cierra solo."""
 
+import asyncio
 from uuid import UUID, uuid7
 
 from rag.dominio import totp
+from rag.dominio.archivo import Guardado
 from rag.dominio.persona import Persona
 from rag.puertos.segundo_paso import Factor
 from tests.unit.test_recepcion import ADMIN, CLAVE, Escena
 
+GB = 10**9
 SECRETO = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 RESPALDO = "abcde-fghij"
 
@@ -161,3 +164,122 @@ def test_rqf67_pasar_a_mi_espacio_cierra_control() -> None:
     assert _modo(escena) == "mi_espacio"
     escena.tocar(ADMIN, "ctl:inicio")  # ya sin sesión
     assert "código" in escena.ultimo(ADMIN)
+
+
+def _alba(escena: Escena) -> Persona:
+    """Una persona nueva que entra con un enlace pedido desde Control."""
+    escena.abrir_control()
+    escena.enviar("400", f"/start {escena.invitar()}")
+    return escena.directorio.personas["400"]
+
+
+def _hexa(escena: Escena, quien: Persona) -> str:
+    return quien.usuario_id.hex
+
+
+def test_rqf62_invitar_persona_crea_usuario_y_su_privado_con_toda_la_asignacion() -> None:
+    escena = Escena()
+    escena.abrir_control()
+    escena.tocar(ADMIN, "ctl:inv")
+    assert "propio espacio privado" in escena.ultimo(ADMIN)
+    assert escena.administracion.invitaciones == {}  # nada hasta confirmar
+    alba = _alba(escena)
+    assert alba.rol == "administrador" and alba.usuario_id != _usuario(escena)
+    espacios = asyncio.run(escena.espacios.listar(alba))
+    assert [(e.tipo, e.tamano_bytes) for e in espacios] == [("privado", 5 * GB)]
+    escena.enviar("400", f"/start {escena.invitar()}")  # un código nuevo, usado por quien ya está
+    assert escena.directorio.personas["400"] == alba
+
+
+def test_rqf62_un_enlace_de_persona_sirve_una_vez() -> None:
+    escena = Escena()
+    codigo = escena.invitar()
+    escena.enviar("400", f"/start {codigo}")
+    escena.enviar("500", f"/start {codigo}")
+    assert "500" not in escena.directorio.personas
+    assert "no válida" in escena.ultimo("500")
+
+
+def test_rnf50_quien_entra_por_invitacion_no_ve_control() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    antes = len(escena.canal.textos("400"))
+    for orden in ("/control", "🛠 Control"):
+        escena.enviar("400", orden)
+    for dato in ("ctl:inicio", "ctl:usr", f"ctl:u:{_hexa(escena, alba)}", "ctl:inv", "ctl:nub"):
+        escena.tocar("400", dato)
+    assert len(escena.canal.textos("400")) == antes
+    assert "ctl" not in " ".join(escena.canal.botones["400"])
+
+
+def test_rqf69_la_administracion_ve_asignado_frente_a_nube_real() -> None:
+    escena = Escena()
+    escena.abrir_control()
+    escena.tocar(ADMIN, "ctl:nub")
+    assert "Asignado a usuarios: 5 GB" in escena.ultimo(ADMIN)
+    assert "Capacidad real: 35 GB" in escena.ultimo(ADMIN)
+    assert "⚠️" not in escena.ultimo(ADMIN)
+    alba = _alba(escena)
+    for quien in (escena.directorio.personas[ADMIN], alba):
+        escena.tocar(ADMIN, f"ctl:a:{_hexa(escena, quien)}:{20 * GB}")
+    escena.tocar(ADMIN, "ctl:nub")
+    assert "Asignado a usuarios: 40 GB" in escena.ultimo(ADMIN)
+    assert "⚠️" in escena.ultimo(ADMIN)
+
+
+def test_rnf45_la_administracion_no_ve_contenido_ni_nombres_ajenos() -> None:
+    escena = Escena().con_miembro()  # «persona 200» comparte el espacio de ADMIN
+    otra = _alba(escena)
+    escena.catalogo.guardados[otra.espacio_id] = [
+        Guardado(uuid7(), "secreto.pdf", "documento", escena.reloj.ahora(), "persona 200")
+    ]
+    escena.abrir_control()
+    escena.tocar(ADMIN, "ctl:usr")
+    escena.tocar(ADMIN, f"ctl:u:{_hexa(escena, otra)}")
+    pantalla = escena.ultimo(ADMIN)
+    assert "secreto.pdf" not in pantalla and "persona 200" not in pantalla
+    escena.tocar(ADMIN, f"ctl:u:{_hexa(escena, escena.directorio.personas[ADMIN])}")
+    assert "2 personas" in escena.ultimo(ADMIN)  # cuántas, no quiénes
+    assert "persona 200" not in escena.ultimo(ADMIN)
+
+
+def test_rqf64_fijar_limites_y_confirmar_los_delicados() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    h = _hexa(escena, alba)
+    escena.abrir_control()
+    escena.tocar(ADMIN, f"ctl:e:{h}:3")
+    assert escena.administracion.limites[alba.usuario_id]["max_espacios"] == 3
+    escena.tocar(ADMIN, f"ctl:e:{h}:99")  # un valor que no se ofreció
+    escena.tocar(ADMIN, f"ctl:si:e:{h}:99")
+    assert escena.administracion.limites[alba.usuario_id]["max_espacios"] == 3
+    escena.tocar(ADMIN, f"ctl:a:{h}:{GB}")  # bajar pide confirmar
+    assert "No se borra nada" in escena.ultimo(ADMIN)
+    assert escena.administracion.limites[alba.usuario_id]["asignacion_bytes"] == 5 * GB
+    escena.tocar(ADMIN, f"ctl:si:a:{h}:{GB}")
+    assert escena.administracion.limites[alba.usuario_id]["asignacion_bytes"] == GB
+    escena.tocar(ADMIN, f"ctl:a:{h}:{10 * GB}")  # subir no pide nada
+    assert escena.administracion.limites[alba.usuario_id]["asignacion_bytes"] == 10 * GB
+    escena.tocar(ADMIN, f"ctl:c:{h}:0")  # una sola copia es menos seguro: confirmar
+    assert escena.administracion.limites[alba.usuario_id]["permite_2_copias"] is True
+    escena.tocar(ADMIN, f"ctl:si:c:{h}:0")
+    assert escena.administracion.limites[alba.usuario_id]["permite_2_copias"] is False
+    escena.tocar(ADMIN, f"ctl:m:{h}:{10 * 1024 * 1024}")
+    assert escena.administracion.limites[alba.usuario_id]["tamano_max"] == 10 * 1024 * 1024
+
+
+def test_rqf60_cada_cambio_de_limites_queda_como_evento() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    escena.abrir_control()
+    escena.tocar(ADMIN, f"ctl:p:{_hexa(escena, alba)}:5")
+    quien = escena.directorio.personas[ADMIN].usuario_id
+    assert escena.administracion.eventos == [(quien, alba.usuario_id, {"max_personas": 5})]
+
+
+def test_rnf50_un_toque_de_control_con_la_sesion_vencida_no_cambia_nada() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    escena.reloj.avanzar(minutes=20)
+    escena.tocar(ADMIN, f"ctl:e:{_hexa(escena, alba)}:5")
+    assert escena.administracion.eventos == []

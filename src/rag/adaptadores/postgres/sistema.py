@@ -44,13 +44,8 @@ async def persona(url: str, canal: str, remitente: str) -> tuple[Any, ...] | Non
     )
 
 
-async def espacio_de_invitacion(url: str, huella: str, compartida: bool) -> UUID | None:
-    """`compartida`: la emitió un dueño para un usuario activo, no para una persona nueva."""
-    fila = await _una(
-        url,
-        "SELECT espacio_id FROM invitacion WHERE huella = %s AND compartida = %s",
-        (huella, compartida),
-    )
+async def espacio_de_invitacion(url: str, huella: str) -> UUID | None:
+    fila = await _una(url, "SELECT espacio_id FROM invitacion WHERE huella = %s", (huella,))
     return fila[0] if fila else None
 
 
@@ -382,3 +377,80 @@ async def salir_de_control(url: str, usuario_id: UUID) -> None:
         "UPDATE sesion SET modo = 'mi_espacio', control_hasta = NULL WHERE usuario_id = %s",
         (usuario_id,),
     )
+
+
+# --- Administración del sistema: solo cifras de los demás (RNF-45).
+
+LIMITES = ("asignacion_bytes", "max_espacios", "max_personas", "tamano_max", "permite_2_copias")
+
+
+async def usuarios_resumen(url: str) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        usuarios = await (
+            await c.execute(
+                "SELECT u.id, coalesce(u.nombre, ''), u.estado, u.asignacion_bytes,"
+                " u.max_espacios, u.max_personas, u.tamano_max, u.permite_2_copias"
+                " FROM usuario u ORDER BY u.creado_en"
+            )
+        ).fetchall()
+        espacios = await (
+            await c.execute(
+                "SELECT e.dueno_id, e.nombre, e.tipo, e.tamano_bytes, " + OCUPADO + ","  # noqa: S608
+                " (SELECT count(*) FROM membresia m WHERE m.espacio_id = e.id AND m.baja IS NULL)"
+                " FROM espacio e WHERE e.dueno_id IS NOT NULL ORDER BY e.creado_en"
+            )
+        ).fetchall()
+    return usuarios, espacios
+
+
+async def fijar_limites(url: str, usuario_id: UUID, por: UUID, cambios: dict[str, Any]) -> None:
+    """Solo columnas de la lista fija; los valores van como parámetros."""
+    columnas = [nombre for nombre in LIMITES if nombre in cambios]
+    if not columnas:
+        return
+    asignaciones = ", ".join(f"{nombre} = %s" for nombre in columnas)
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        cursor = await c.execute(
+            f"UPDATE usuario SET {asignaciones} WHERE id = %s",  # noqa: S608
+            (*[cambios[nombre] for nombre in columnas], usuario_id),
+        )
+        if not cursor.rowcount:
+            return
+        # El evento queda en el primer espacio del usuario: él puede ver que cambió.
+        fila = await (
+            await c.execute(
+                "SELECT id FROM espacio WHERE dueno_id = %s ORDER BY creado_en LIMIT 1",
+                (usuario_id,),
+            )
+        ).fetchone()
+        if fila is not None:
+            await anotar_evento(c, fila[0], por, "limites", usuario_id)
+
+
+async def uso_de_nube(url: str) -> tuple[int, int]:
+    fila = await _una(
+        url,
+        "SELECT (SELECT coalesce(sum(asignacion_bytes), 0) FROM usuario WHERE estado = 'activo'),"
+        " (SELECT coalesce(sum(tamano), 0) FROM copia)",
+        (),
+    )
+    assert fila is not None  # noqa: S101 - un SUM siempre devuelve fila
+    return int(fila[0]), int(fila[1])
+
+
+async def invitar_persona(url: str, huella: str, emitida_por: UUID, vence: datetime) -> None:
+    await _una(
+        url,
+        "INSERT INTO invitacion_persona (huella, emitida_por, vence) VALUES (%s, %s, %s)",
+        (huella, emitida_por, vence),
+    )
+
+
+async def gastar_invitacion_persona(url: str, huella: str, ahora: datetime) -> bool:
+    fila = await _una(
+        url,
+        "UPDATE invitacion_persona SET usada = true WHERE huella = %s AND NOT usada"
+        " AND vence > %s RETURNING 1",
+        (huella, ahora),
+    )
+    return fila is not None

@@ -9,7 +9,7 @@ import psycopg
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.comunes import PERMISOS, ajustar_tipo, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
-from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Espacio, Miembro, Persona
+from rag.dominio.persona import ADMINISTRADOR, Espacio, Miembro, Persona
 
 
 async def _alta(
@@ -96,34 +96,6 @@ class DirectorioPostgres:
             await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, f"copias_{copias}", persona.espacio_id
             )
-
-    async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
-        async with en_espacio(self._url, persona.espacio_id) as c:
-            await c.execute(
-                "INSERT INTO invitacion (huella, espacio_id, vence) VALUES (%s, %s, %s)",
-                (huella, persona.espacio_id, vence),
-            )
-            await anotar_evento(
-                c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id
-            )
-
-    async def canjear(
-        self, canal: str, remitente: str, nombre: str, huella: str, ahora: datetime
-    ) -> Persona | None:
-        espacio_id = await sistema.espacio_de_invitacion(self._url, huella, compartida=False)
-        if espacio_id is None:
-            return None
-        async with en_espacio(self._url, espacio_id) as c:
-            gastada = await c.execute(
-                "UPDATE invitacion SET usada_en = %s"
-                " WHERE huella = %s AND usada_en IS NULL AND vence > %s",
-                (ahora, huella, ahora),
-            )
-            if not gastada.rowcount:
-                return None
-            usuario_id = await _alta(c, espacio_id, canal, remitente, nombre, MIEMBRO)
-            await anotar_evento(c, espacio_id, usuario_id, "unirse", usuario_id)
-        return await self.persona(canal, remitente)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return await sistema.bloqueado(self._url, canal, remitente, ahora)

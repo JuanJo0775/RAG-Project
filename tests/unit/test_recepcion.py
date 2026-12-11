@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid7
 
@@ -15,6 +16,7 @@ from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
+    AdministracionFalsa,
     BandejaDeEntradaFalsa,
     CanalFalso,
     CatalogoFalso,
@@ -38,6 +40,7 @@ class Escena:
         self.catalogo = CatalogoFalso()
         self.reloj = RelojFalso()
         self.espacios = EspaciosFalso(self.directorio)
+        self.administracion = AdministracionFalsa(self.directorio, self.espacios)
         self.segundo_paso = SegundoPasoFalso()
         self.sesiones = SesionesFalso()
         self.cuentas = [
@@ -55,10 +58,24 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
-            control=Control(self.segundo_paso, self.sesiones, self.canal, self.reloj, CLAVE),
+            control=Control(
+                self.segundo_paso,
+                self.sesiones,
+                self.canal,
+                self.reloj,
+                CLAVE,
+                self.administracion,
+                self.cuentas,
+            ),
         )
         self.recepcion = Recepcion(
-            self.directorio, self.bandeja, self.canal, self.reloj, ADMIN, pantallas
+            self.directorio,
+            self.bandeja,
+            self.canal,
+            self.reloj,
+            ADMIN,
+            pantallas,
+            self.administracion,
         )
 
     def enviar(
@@ -91,13 +108,26 @@ class Escena:
     def ultimo(self, remitente: str) -> str:
         return self.canal.textos(remitente)[-1]
 
+    def abrir_control(self) -> None:
+        """La administración con la sesión de Control abierta (el código se prueba aparte)."""
+        self.enviar(ADMIN, "/start")
+        usuario = self.directorio.personas[ADMIN].usuario_id
+        self.sesiones.modos[usuario] = ("control", self.reloj.ahora() + timedelta(minutes=15))
+
     def invitar(self) -> str:
-        self.tocar(ADMIN, "inv")
+        """Un código para que entre una persona nueva, pedido desde Control."""
+        self.abrir_control()
+        self.tocar(ADMIN, "ctl:inv")
+        self.tocar(ADMIN, "ctl:si:inv")
         return self.ultimo(ADMIN).split("start=")[1].split()[0]
 
     def con_miembro(self) -> Escena:
-        self.enviar(ADMIN, "/start")
+        """«200» entra como persona nueva y después el espacio de ADMIN se comparte con él."""
         self.enviar("200", f"/start {self.invitar()}")
+        self.tocar(ADMIN, "esp:inv")
+        self.tocar(ADMIN, "esp:inv_si")
+        self.enviar("200", f"/start {self.ultimo(ADMIN).split('start=')[1].split()[0]}")
+        self.enviar("200", "/start")  # su menú, ya como miembro
         return self
 
     def espacio(self) -> object:
@@ -149,7 +179,7 @@ def test_rqf38_un_desconocido_no_recibe_nada_ni_tocando_botones() -> None:
     escena.tocar("999", "inv")
     escena.tocar("999", "copias:2")
     assert len(escena.canal.enviados) == antes
-    assert escena.directorio.invitaciones == {}
+    assert escena.administracion.invitaciones == {}
     assert "999" not in escena.directorio.personas
     assert all(m.remitente != "999" for m, _ in escena.bandeja.recibidos.values())
 
@@ -173,16 +203,16 @@ def test_ds02_un_miembro_no_administra_ni_con_ordenes_ni_con_botones() -> None:
     espacio = escena.espacio()
     assert (espacio.sensible, espacio.copias) == (False, None)  # type: ignore[attr-defined]
     assert ADMIN in escena.directorio.personas
-    assert escena.directorio.invitaciones == {}
+    assert escena.administracion.invitaciones == {}
 
 
 def test_rqf39_invitar_con_enlace_de_un_solo_uso_y_avisar() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     codigo = escena.invitar()
-    assert codigo not in escena.directorio.invitaciones  # solo se guarda su huella
+    assert codigo not in escena.administracion.invitaciones  # solo se guarda su huella
     escena.enviar("200", f"/start {codigo}")
-    assert escena.directorio.personas["200"].rol == "miembro"
+    assert escena.directorio.personas["200"].rol == "administrador"  # dueño de su espacio
     assert "persona 200" in escena.ultimo(ADMIN)
     escena.enviar("300", f"/start {codigo}")
     assert "300" not in escena.directorio.personas

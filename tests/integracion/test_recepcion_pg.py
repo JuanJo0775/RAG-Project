@@ -7,10 +7,12 @@ from uuid import uuid7
 
 import psycopg
 
+from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
+from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Espacio, Persona
 from rag.dominio.tarea import Tarea
@@ -43,29 +45,48 @@ def test_el_administrador_se_crea_una_sola_vez_y_guarda_el_proposito(base: str) 
     ejecutar(caso())
 
 
-def test_rqf39_invitacion_de_un_uso_miembros_y_revocacion(base: str) -> None:
+def test_rqf62_una_invitacion_de_persona_se_usa_una_vez_y_crea_su_espacio(base: str) -> None:
     async def caso() -> None:
-        directorio = DirectorioPostgres(base)
+        directorio, administracion = DirectorioPostgres(base), AdministracionPostgres(base)
         admin = await directorio.crear_administrador("telegram", "100", "Ana")
-        await directorio.invitar(admin, "h1", AHORA + timedelta(hours=24))
-        await directorio.invitar(admin, "h2", AHORA)
-        assert await directorio.canjear("telegram", "200", "Beto", "h2", AHORA) is None
-        miembro = await directorio.canjear("telegram", "200", "Beto", "h1", AHORA)
-        assert miembro is not None and miembro.espacio_id == admin.espacio_id
-        assert miembro.rol == "miembro"
+        await administracion.invitar_persona("h1", admin.usuario_id, AHORA + timedelta(hours=24))
+        await administracion.invitar_persona("h2", admin.usuario_id, AHORA)  # ya vencida
+        assert await administracion.canjear_persona("telegram", "200", "Alba", "h2", AHORA) is None
+        alba = await administracion.canjear_persona("telegram", "200", "Alba", "h1", AHORA)
+        assert alba is not None and alba.rol == "administrador"
+        assert alba.espacio_id != admin.espacio_id and alba.usuario_id != admin.usuario_id
+        espacios = await EspaciosPostgres(base).listar(alba)
+        assert [(e.tipo, e.tamano_bytes) for e in espacios] == [("privado", 5 * 10**9)]
+        assert await administracion.canjear_persona("telegram", "300", "Caro", "h1", AHORA) is None
+        assert await directorio.persona("telegram", "300") is None
+        # Quien ya usa el sistema no entra por una invitación de persona nueva.
+        await administracion.invitar_persona("h3", admin.usuario_id, AHORA + timedelta(hours=1))
+        assert await administracion.canjear_persona("telegram", "200", "Alba", "h3", AHORA) is None
+
+    ejecutar(caso())
+
+
+def test_rqf39_miembros_actividad_y_quitar(base: str) -> None:
+    async def caso() -> None:
+        directorio, espacios = DirectorioPostgres(base), EspaciosPostgres(base)
+        admin = await directorio.crear_administrador("telegram", "100", "Ana")
+        beto = await directorio.crear_administrador("telegram", "200", "Beto")
+        await espacios.invitar(admin, "h1", AHORA + timedelta(hours=24))
+        assert await espacios.canjear(beto.usuario_id, "h1", AHORA) == admin.espacio_id
         async with en_espacio(base, admin.espacio_id) as c:
             fila = await (
                 await c.execute("SELECT permisos FROM membresia WHERE rol = 'miembro'")
             ).fetchone()
         assert fila == (["consultar", "incorporar", "corregir", "exportar"],)  # C08 §2
-        assert await directorio.canjear("telegram", "300", "Caro", "h1", AHORA) is None
+        miembro = Persona(beto.usuario_id, admin.espacio_id, "miembro")
         await BandejaPostgres(base).registrar(miembro, mensaje("1", "200"), ())
         lista = {m.id_en_canal: m for m in await directorio.miembros(admin)}
         assert lista["200"].ultima_actividad == AHORA
         assert lista["100"].ultima_actividad is None
         assert await directorio.revocar(admin, "telegram", "100") is False
         assert await directorio.revocar(admin, "telegram", "200") is True
-        assert await directorio.persona("telegram", "200") is None
+        persona = await directorio.persona("telegram", "200")
+        assert persona is not None and persona.espacio_id == beto.espacio_id  # vuelve al suyo
 
     ejecutar(caso())
 

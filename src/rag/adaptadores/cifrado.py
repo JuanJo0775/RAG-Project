@@ -70,3 +70,20 @@ class CifradorAesGcm:
 
     def nombre_de_objeto(self, contexto: bytes) -> str:
         return hmac.new(self._para_nombres, contexto, hashlib.sha256).hexdigest()
+
+
+class Boveda:
+    """Cifra textos cortos guardados en la base, con una subclave de la maestra (RNF-27)."""
+
+    def __init__(self, clave_maestra: bytes, uso: bytes = b"rag/credenciales") -> None:
+        self._sobre = AESGCM(hmac.digest(clave_maestra, uso, "sha256"))
+
+    def sellar(self, datos: bytes) -> bytes:
+        nonce = os.urandom(NONCE)
+        return nonce + self._sobre.encrypt(nonce, datos, None)
+
+    def abrir(self, sellado: bytes) -> bytes:
+        try:
+            return self._sobre.decrypt(sellado[:NONCE], sellado[NONCE:], None)
+        except (InvalidTag, ValueError) as error:
+            raise ErrorDeCifrado("no se abre: ¿es otra clave maestra?") from error

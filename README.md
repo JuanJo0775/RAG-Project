@@ -62,6 +62,7 @@ docs/
 | [Requisitos](docs/SGI-SRS-001_requisitos.md) | Funcionales y no funcionales |
 | [Decisiones de arquitectura](docs/SGI-ADR_registro-decisiones.md) | ADR-001 en adelante |
 | [Plan de implementación](docs/SGI-PLAN-001_plan-implementacion.md) | Iteraciones I0 a I7 |
+| [Respaldo en disco](docs/respaldo.md) | Opcional: cómo prepararlo, respaldar y recuperar |
 
 ## Calidad y ramas
 

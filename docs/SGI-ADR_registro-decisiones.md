@@ -29,6 +29,8 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 | ADR-017 | SQL a mano con psycopg y aislamiento por rol sin privilegios | Aceptado |
 | ADR-018 | Primero Render + Neon, Oracle si hace falta | Aceptado |
 | ADR-019 | Archivos repetidos: se reconocen solo dentro de un espacio | Aceptado |
+| ADR-020 | Un único módulo de sistema consulta entre espacios | Aceptado |
+| ADR-021 | Respaldo opcional en un disco físico | Aceptado |
 
 ## Modelo y datos
 
@@ -172,4 +174,18 @@ Plantilla: contexto · decisión · alternativas descartadas · consecuencias ·
 - **Descartadas:** una tabla global de archivos sin seguridad por filas.
 - **Consecuencias:** un archivo en dos espacios ocupa el doble; ningún espacio puede deducir qué tiene otro. RQF-03 se cumple por espacio.
 - **Origen:** AC-23, ADR-014, diseño del almacén.
+
+### ADR-020 · Un único módulo de sistema consulta entre espacios
+- **Contexto:** al llegar un mensaje, un código de invitación o el turno de una tarea, todavía no se sabe de qué espacio es; la seguridad por filas lo impediría ver.
+- **Decisión:** `adaptadores/postgres/sistema.py` usa la conexión dueña solo para averiguar el espacio (de una persona, de una invitación, de la siguiente tarea) y para tablas del sistema sin espacio (`usuario`, `intento`, `uso_de_cuenta`, `credencial`). Todo lo demás pasa por `en_espacio`.
+- **Descartadas:** funciones con privilegios en la base; quitar la seguridad por filas a esas tablas.
+- **Consecuencias:** ese módulo es código sensible: cada consulta nueva allí se revisa como cambio de seguridad.
+- **Origen:** ADR-014, ADR-017, diseño de la recepción.
+
+### ADR-021 · Respaldo opcional en un disco físico
+- **Contexto:** el riesgo mayor es perder una cuenta entera o la base; las dos copias en la nube no cubren un error propio ni la pérdida de varias cuentas.
+- **Decisión:** un comando manual baja los originales cifrados y exporta la base, cifrada con la clave maestra, a un disco. Restaura sobre una base vacía sin necesitar las nubes. Es opcional: nada depende de él.
+- **Descartadas:** copia automática (el disco no está siempre conectado); `pg_dump` (otra herramienta, con versión atada al servidor).
+- **Consecuencias:** quien lo usa guarda la clave maestra aparte; una tabla nueva se agrega a la lista del respaldo (una prueba lo exige). Lee entre espacios por `sistema.py` (ADR-020), solo al ejecutarlo la persona dueña.
+- **Origen:** C02, pedido del 08-dic-2026.
 

@@ -1,12 +1,14 @@
-"""Servidor web mínimo: señales de vida (C09) y páginas públicas."""
+"""Servidor web mínimo: señales de vida (C09), páginas públicas y entrada de Telegram."""
 
 import asyncio
+import hmac
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from rag.adaptadores.paginas import INICIO, PRIVACIDAD
@@ -16,6 +18,8 @@ def crear_app(
     comprobar_base: Callable[[], Awaitable[bool]],
     reloj: Callable[[], float] = time.monotonic,
     vigencia_s: float = 900,
+    telegram: tuple[str, Callable[[object], Awaitable[None]]] | None = None,
+    ciclo_de_vida: Callable[[Starlette], AbstractAsyncContextManager[None]] | None = None,
 ) -> Starlette:
     # La ruta es pública: se recuerda el estado para que nadie mantenga despierta la base.
     cerrojo = asyncio.Lock()
@@ -43,11 +47,30 @@ def crear_app(
     async def privacidad(_: Request) -> HTMLResponse:
         return HTMLResponse(PRIVACIDAD)
 
-    return Starlette(
-        routes=[
-            Route("/", inicio),
-            Route("/privacidad", privacidad),
-            Route("/salud", salud),
-            Route("/salud/base", salud_base),
-        ]
-    )
+    rutas = [
+        Route("/", inicio),
+        Route("/privacidad", privacidad),
+        Route("/salud", salud),
+        Route("/salud/base", salud_base),
+    ]
+    if telegram is not None:
+        rutas.append(Route("/telegram", _entrada(*telegram), methods=["POST"]))
+    return Starlette(routes=rutas, lifespan=ciclo_de_vida)
+
+
+def _entrada(
+    secreto: str, atender: Callable[[object], Awaitable[None]]
+) -> Callable[[Request], Awaitable[Response]]:
+    async def recibir(pedido: Request) -> Response:
+        recibido = pedido.headers.get("x-telegram-bot-api-secret-token", "")
+        if not hmac.compare_digest(recibido.encode(), secreto.encode()):
+            return Response(status_code=403)
+        try:
+            datos = await pedido.json()
+        except ValueError:
+            return Response()  # repetirlo no lo arreglaría
+        # Se responde bien solo tras registrar; si falla, Telegram reenvía (DK-02).
+        await atender(datos)
+        return Response()
+
+    return recibir

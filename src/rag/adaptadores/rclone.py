@@ -2,6 +2,7 @@
 
 import asyncio
 import subprocess
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,7 @@ class CuentaRclone:
     ejecutable: Path
     config: Path
     limite_s: float = 600
+    al_terminar: Callable[[], Awaitable[None]] | None = None  # rclone pudo renovar un permiso
 
     def _ruta(self, objeto: str) -> str:
         return f"{self.remoto}:objetos/{objeto}"
@@ -42,17 +44,22 @@ class CuentaRclone:
             # Su salida puede traer el correo de la cuenta: no se repite (RNF-32).
             raise ErrorDeCuenta(f"{self.nombre}: rclone salió con {resultado.returncode}")
 
-    # En un hilo: el bucle selector que exige psycopg en Windows no admite subprocesos.
+    async def _correr(self, *argumentos: str) -> None:
+        # En un hilo: el bucle selector que exige psycopg en Windows no admite subprocesos.
+        try:
+            await asyncio.to_thread(self._ejecutar, *argumentos)
+        finally:
+            if self.al_terminar is not None:
+                await self.al_terminar()
+
     async def subir(self, origen: Path, objeto: str) -> None:
         # --ignore-times: sin esto, un objeto del mismo tamaño no se vuelve a subir.
-        await asyncio.to_thread(
-            self._ejecutar, "copyto", str(origen), self._ruta(objeto), "--ignore-times"
-        )
+        await self._correr("copyto", str(origen), self._ruta(objeto), "--ignore-times")
 
     async def bajar(self, objeto: str, destino: Path) -> None:
-        await asyncio.to_thread(self._ejecutar, "copyto", self._ruta(objeto), str(destino))
+        await self._correr("copyto", self._ruta(objeto), str(destino))
         if not destino.is_file():
             raise ErrorDeCuenta(f"{self.nombre}: el objeto no está")
 
     async def borrar(self, objeto: str) -> None:
-        await asyncio.to_thread(self._ejecutar, "deletefile", self._ruta(objeto))
+        await self._correr("deletefile", self._ruta(objeto))

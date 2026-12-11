@@ -85,6 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker build --tag rag:ci .
+      - run: docker run --rm --entrypoint rclone rag:ci version
       - name: Arranca en 512 MB y responde (RNF-12)
         run: |
           docker run --detach --name rag --network host --memory 512m --memory-swap 512m             --env RAG_DATABASE_URL=postgresql://postgres@localhost:5432/postgres             --env RAG_MIGRAR_AL_ARRANCAR=1 rag:ci

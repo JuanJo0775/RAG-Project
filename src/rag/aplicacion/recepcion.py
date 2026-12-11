@@ -2,8 +2,8 @@
 
 import logging
 
-from rag.aplicacion.pantallas import Pantallas, gb, huella_de_codigo
-from rag.dominio.cuota import Rechazo
+from rag.aplicacion.pantallas import Pantallas, huella_de_codigo
+from rag.dominio.cuota import Rechazo, gb
 from rag.dominio.mensaje import Mensaje
 from rag.puertos.bandeja import Admision, BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -81,8 +81,9 @@ class Recepcion:
         if not admision.nuevo:
             return False
         try:
+            etiqueta = await self._pantallas.etiqueta(persona) if admision.rechazos else ""
             for rechazo in admision.rechazos:
-                await self._canal.enviar(mensaje.conversacion, _aviso(rechazo, admision))
+                await self._canal.enviar(mensaje.conversacion, etiqueta + _aviso(rechazo, admision))
             if not mensaje.adjuntos and mensaje.texto:
                 await self._pantallas.texto(persona, mensaje)
         except ErrorDeCanal:

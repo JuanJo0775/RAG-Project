@@ -29,3 +29,4 @@ class Tanda:
     en_curso: int
     con_fallo: tuple[str, ...]  # nombres que esperan reintento
     rechazados: tuple[tuple[str, str], ...] = ()  # (nombre, motivo) que no se guardaron
+    etiqueta: str = ""  # «📂 Nombre\n» si la persona tiene más de un espacio

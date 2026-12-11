@@ -257,3 +257,14 @@ async def anotar_pendiente(url: str, usuario_id: UUID, pendiente: str | None) ->
 async def leer_pendiente(url: str, usuario_id: UUID) -> str | None:
     fila = await _una(url, "SELECT pendiente FROM sesion WHERE usuario_id = %s", (usuario_id,))
     return fila[0] if fila else None
+
+
+async def etiqueta_de(url: str, usuario_id: UUID, espacio_id: UUID) -> str:
+    """«📂 Nombre\n» si el usuario tiene más de un espacio activo; si no, vacío."""
+    fila = await _una(
+        url,
+        "SELECT e.nombre, (SELECT count(*) FROM membresia m"
+        " WHERE m.usuario_id = %s AND m.baja IS NULL) FROM espacio e WHERE e.id = %s",
+        (usuario_id, espacio_id),
+    )
+    return f"📂 {fila[0]}\n" if fila and fila[1] > 1 else ""

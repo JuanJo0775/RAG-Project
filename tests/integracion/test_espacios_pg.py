@@ -1,6 +1,6 @@
 """RQF-53, RQF-65, RNF-47: espacios de un usuario sobre PostgreSQL."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
 import psycopg
@@ -156,5 +156,24 @@ def test_rqf60_crear_y_cambiar_de_tamano_quedan_como_eventos(base: str) -> None:
         async with en_espacio(base, persona.espacio_id) as c:
             acciones = await (await c.execute("SELECT accion FROM evento")).fetchall()
         assert ("redimensionar",) in acciones
+
+    ejecutar(caso())
+
+
+def test_rqf53_la_tanda_lleva_el_nombre_del_espacio_solo_si_hay_mas_de_uno(base: str) -> None:
+    async def caso() -> None:
+        persona, espacios, bandeja = (
+            await _admin(base),
+            EspaciosPostgres(base),
+            BandejaPostgres(base),
+        )
+        await bandeja.registrar(persona, *_mensaje(1))
+        tarde = AHORA + timedelta(days=3650)
+        tarea = await bandeja.tomar(tarde)
+        assert tarea is not None
+        assert (await bandeja.tanda(tarea, hecha=False)).etiqueta == ""
+        await espacios.redimensionar(persona, 3 * GB)
+        await espacios.crear(persona, "Estudio", 2 * GB)
+        assert (await bandeja.tanda(tarea, hecha=False)).etiqueta == "📂 Ana\n"
 
     ejecutar(caso())

@@ -10,7 +10,9 @@ from pathlib import Path
 from uuid import UUID
 
 from rag.aplicacion.almacen import Almacen, NoRecuperable
+from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.dominio.archivo import Guardado, categoria
+from rag.dominio.cuota import gb
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -18,12 +20,13 @@ from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
+from rag.puertos.espacios import Espacios
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
 
 ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Personas"
-AJUSTES, AYUDA = "⚙️ Ajustes", "❓ Ayuda"
+AJUSTES, AYUDA, ESPACIOS = "⚙️ Ajustes", "❓ Ayuda", "📂 Espacios"
 MENU_ADMIN: Menu = ((ARCHIVOS, ESTADO), (PERSONAS, AJUSTES))
 MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (AYUDA,))
 DEL_MENU = {
@@ -32,6 +35,7 @@ DEL_MENU = {
     PERSONAS: "/personas",
     AJUSTES: "/ajustes",
     AYUDA: "/ayuda",
+    ESPACIOS: "/espacio",
 }
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
@@ -66,10 +70,6 @@ def _fecha(momento: datetime) -> str:
     return f"{local.day} {MESES[local.month - 1]}"
 
 
-def gb(octetos: float) -> str:
-    return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"
-
-
 class Pantallas:
     def __init__(
         self,
@@ -81,6 +81,7 @@ class Pantallas:
         canal: Canal,
         reloj: Reloj,
         copias_por_defecto: int = 1,
+        espacios: Espacios | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -90,6 +91,11 @@ class Pantallas:
         self._canal = canal
         self._reloj = reloj
         self._copias = copias_por_defecto
+        self._espacios = PantallasDeEspacios(espacios, canal) if espacios else None
+
+    async def etiqueta(self, persona: Persona) -> str:
+        """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
+        return await self._espacios.etiqueta(persona) if self._espacios else ""
 
     async def _decir(
         self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
@@ -131,6 +137,8 @@ class Pantallas:
             await self._archivos(persona, mensaje, "t", 0)
         elif orden == "/estado":
             await self._estado(persona, mensaje)
+        elif orden == "/espacio" and self._espacios:
+            await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
             await self._personas(persona, mensaje)
         elif orden == "/invitar":
@@ -145,6 +153,8 @@ class Pantallas:
             await self._decir(mensaje, AYUDA_TEXTO, menu=menu_de(persona))
 
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
+            return
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
             if espacio.borrador is not None:
@@ -169,6 +179,8 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "esp" and self._espacios:
+            await self._espacios.toque(persona, mensaje, resto)
         elif accion in BOTONES_ADMIN:
             await self._toque_de_admin(persona, mensaje, accion, resto)
 

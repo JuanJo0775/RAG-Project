@@ -35,9 +35,9 @@ def _enumerar(guardados: tuple[tuple[str, str], ...]) -> str:
 def aviso_de(tanda: Tanda) -> tuple[str, Filas]:
     if tanda.en_curso:
         total = len(tanda.guardados) + tanda.en_curso + len(tanda.con_fallo)
-        return f"⏳ Guardando {total} archivo{'s' if total > 1 else ''}…", ()
+        return f"{tanda.etiqueta}⏳ Guardando {total} archivo{'s' if total > 1 else ''}…", ()
     lineas = [f"✅ Guardado: {_enumerar(tanda.guardados)}"] if tanda.guardados else []
     lineas += [f"⚠️ No pude guardar {n} todavía; lo voy a reintentar." for n in tanda.con_fallo]
     lineas += [f"⚠️ {n}: {MOTIVOS.get(m, 'no lo guardé')}." for n, m in tanda.rechazados]
     botones: Filas = ((Boton("📁 Ver", "arch:t:0"),),) if tanda.guardados else ()
-    return "\n".join(lineas), botones
+    return tanda.etiqueta + "\n".join(lineas), botones

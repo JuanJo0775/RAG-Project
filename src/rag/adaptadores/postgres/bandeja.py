@@ -210,6 +210,12 @@ class BandejaPostgres:
             cursor = await c.execute("SELECT aviso FROM tanda WHERE id = %s", (tarea.tanda_id,))
             aviso = await cursor.fetchone()
             cursor = await c.execute(
+                "SELECT usuario_id FROM recepcion WHERE id = (SELECT recepcion_id FROM tarea"
+                " WHERE id = %s)",
+                (tarea.id,),
+            )
+            autor = await cursor.fetchone()
+            cursor = await c.execute(
                 "SELECT id, adjunto ->> 'tipo', adjunto ->> 'nombre', estado, error FROM tarea"
                 " WHERE tanda_id = %s OR id = %s ORDER BY id",
                 (tarea.tanda_id, tarea.tanda_id),
@@ -231,6 +237,7 @@ class BandejaPostgres:
             en_curso,
             tuple(fallos),
             tuple(rechazados),
+            await sistema.etiqueta_de(self._url, autor[0], tarea.espacio_id) if autor else "",
         )
 
     async def anotar_aviso(self, tarea: Tarea, mensaje_id: str) -> None:

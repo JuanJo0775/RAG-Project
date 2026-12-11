@@ -7,10 +7,12 @@ from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
+from rag.dominio.espacios import motivo_de_creacion, motivo_de_tamano
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
-from rag.dominio.persona import Espacio, Miembro, Persona
+from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
+from rag.puertos.espacios import LimiteExcedido
 
 
 class RelojFalso:
@@ -189,3 +191,75 @@ class BandejaDeEntradaFalsa:
         return Admision(
             True, tuple(admitidos), tuple(rechazos), self.ocupado, self.limites.tamano_bytes, maximo
         )
+
+
+class EspaciosFalso:
+    """Los espacios de cada usuario en memoria, con las mismas reglas que la base."""
+
+    def __init__(self, directorio: DirectorioFalso, asignacion: int = 5 * 10**9) -> None:
+        self.directorio = directorio
+        self.asignacion = asignacion
+        self.maximo = 2
+        self.todos: dict[UUID, list[Resumen]] = {}
+        self.nombre_pendiente: dict[UUID, int | None] = {}
+
+    def _de(self, persona: Persona) -> list[Resumen]:
+        """Todo usuario nace con su espacio privado, con toda la asignación."""
+        return self.todos.setdefault(
+            persona.usuario_id,
+            [
+                Resumen(
+                    persona.espacio_id,
+                    "Mi espacio",
+                    "privado",
+                    persona.rol,
+                    self.asignacion,
+                    0,
+                    1,
+                )
+            ],
+        )
+
+    async def listar(self, persona: Persona) -> list[Resumen]:
+        return list(self._de(persona))
+
+    async def cupo(self, persona: Persona) -> Cupo:
+        propios = [r for r in self._de(persona) if r.rol == "administrador"]
+        return Cupo(
+            self.asignacion, sum(r.tamano_bytes for r in propios), len(propios), self.maximo
+        )
+
+    async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        lista = self._de(persona)
+        tamanos = [r.tamano_bytes for r in lista if r.rol == "administrador"]
+        if motivo := motivo_de_creacion(self.asignacion, self.maximo, tamanos, tamano_bytes):
+            raise LimiteExcedido(motivo)
+        nuevo = uuid7()
+        lista.append(Resumen(nuevo, nombre, "privado", "administrador", tamano_bytes, 0, 1))
+        return nuevo
+
+    async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
+        lista = self._de(persona)
+        actual = next(r for r in lista if r.espacio_id == persona.espacio_id)
+        if actual.rol != "administrador":
+            raise LimiteExcedido("dueno")
+        otros = sum(r.tamano_bytes for r in lista if r.rol == "administrador" and r is not actual)
+        if motivo := motivo_de_tamano(self.asignacion, otros, actual.ocupado_bytes, tamano_bytes):
+            raise LimiteExcedido(motivo)
+        lista[lista.index(actual)] = replace(actual, tamano_bytes=tamano_bytes)
+
+    async def activar(self, persona: Persona, espacio_id: UUID) -> Persona | None:
+        propio = next((r for r in self._de(persona) if r.espacio_id == espacio_id), None)
+        if propio is None:
+            return None
+        nueva = Persona(persona.usuario_id, espacio_id, propio.rol, persona.sistema)
+        for remitente, otra in self.directorio.personas.items():
+            if otra.usuario_id == persona.usuario_id:
+                self.directorio.personas[remitente] = nueva
+        return nueva
+
+    async def pedir_nombre(self, persona: Persona, tamano_bytes: int | None) -> None:
+        self.nombre_pendiente[persona.usuario_id] = tamano_bytes
+
+    async def pendiente(self, persona: Persona) -> int | None:
+        return self.nombre_pendiente.get(persona.usuario_id)

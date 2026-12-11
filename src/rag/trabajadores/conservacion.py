@@ -10,8 +10,7 @@ from pathlib import Path
 
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.aviso import aviso_de
-from rag.aplicacion.pantallas import gb
-from rag.dominio.cuota import LIMITE_DEL_CANAL, umbral
+from rag.dominio.cuota import LIMITE_DEL_CANAL, gb, umbral
 from rag.dominio.tarea import Tarea
 from rag.dominio.tipos import compatible, reconocer
 from rag.dominio.tipos import declarada as declarada_de

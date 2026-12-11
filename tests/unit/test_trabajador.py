@@ -36,6 +36,7 @@ class ColaFalsa:
         self.confirmado = 0
         self.tamano = 1000
         self.umbral = 0
+        self.etiqueta = ""
 
     def agregar(
         self,
@@ -90,6 +91,7 @@ class ColaFalsa:
             len(self.todas) - len(listas) - len(fallan) - len(fuera),
             tuple(self.todas[i].adjunto.nombre for i in fallan),
             tuple((self.todas[i].adjunto.nombre, self.rechazadas[i]) for i in fuera),
+            self.etiqueta,
         )
 
     async def anotar_aviso(self, tarea: Tarea, mensaje_id: str) -> None:
@@ -269,3 +271,11 @@ def test_rqf57_avisa_una_vez_al_80_y_otra_al_95() -> None:
     escena.cola.agregar("h.jpg", copias=1, tamano=10)  # 965: ya se avisó el 95 %
     escena.procesar()
     assert len([t for _, t in escena.canal.enviados if "Tu espacio va por" in t]) == 2
+
+
+def test_rqf53_el_aviso_de_la_tanda_dice_el_espacio_cuando_hay_mas_de_uno() -> None:
+    escena = Escena()
+    escena.cola.etiqueta = "📂 Estudio\n"
+    escena.cola.agregar("a.jpg", copias=1)
+    escena.procesar()
+    assert escena.aviso().startswith("📂 Estudio\n✅ Guardado")

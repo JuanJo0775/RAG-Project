@@ -18,6 +18,7 @@ from tests.unit.dobles_canal import (
     CanalFalso,
     CatalogoFalso,
     DirectorioFalso,
+    EspaciosFalso,
     RelojFalso,
 )
 
@@ -32,6 +33,7 @@ class Escena:
         self.bandeja = BandejaDeEntradaFalsa()
         self.catalogo = CatalogoFalso()
         self.reloj = RelojFalso()
+        self.espacios = EspaciosFalso(self.directorio)
         self.cuentas = [
             CuentaFalsa("rag-gmail", "google", 15 * 10**9, 10**9),
             CuentaFalsa("rag-mega", "mega", 20 * 10**9, 10**9),
@@ -46,6 +48,7 @@ class Escena:
             self.repositorio,
             self.canal,
             self.reloj,
+            espacios=self.espacios,
         )
         self.recepcion = Recepcion(
             self.directorio, self.bandeja, self.canal, self.reloj, ADMIN, pantallas

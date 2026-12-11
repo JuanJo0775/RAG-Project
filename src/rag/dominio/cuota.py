@@ -66,3 +66,8 @@ def umbral(antes: int, despues: int, tamano: int) -> int | None:
         if antes * 100 < porcentaje * tamano <= despues * 100:
             return porcentaje
     return None
+
+
+def gb(octetos: float) -> str:
+    """Un tamaño para leerlo: «1,5 GB», «5 GB»."""
+    return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"

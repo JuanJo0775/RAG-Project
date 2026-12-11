@@ -266,3 +266,29 @@ def test_rqf54_un_mensaje_repetido_no_reserva_dos_veces(base: str) -> None:
         assert primero.nuevo and not segundo.nuevo and segundo.admitidos == ()
 
     ejecutar(caso())
+
+
+def test_rqf56_la_tarea_guarda_las_copias_con_que_se_reservo(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 100 * MB, copias=2)
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute("UPDATE usuario SET permite_2_copias = false")
+        bandeja = BandejaPostgres(base)
+        await bandeja.registrar(persona, *_de(1))
+        async with en_espacio(base, persona.espacio_id) as c:  # cambian después de recibir
+            await c.execute("UPDATE espacio SET copias = 2")
+        tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
+        assert tarea is not None and tarea.copias == 1  # no permitida la doble: una sola
+
+    ejecutar(caso())
+
+
+def test_rqf56_sin_eleccion_la_tarea_lleva_las_copias_por_defecto(base: str) -> None:
+    async def caso() -> None:
+        persona = await _espacio_de(base, 100 * MB)
+        bandeja = BandejaPostgres(base, copias_por_defecto=2)
+        await bandeja.registrar(persona, *_de(1))
+        tarea = await bandeja.tomar(AHORA + timedelta(days=3650))
+        assert tarea is not None and tarea.copias == 2
+
+    ejecutar(caso())

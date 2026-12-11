@@ -96,8 +96,8 @@ class BandejaPostgres:
                 tanda_id = await _tanda_abierta(c, persona.espacio_id, mensaje.conversacion)
             for adjunto in admitidos:
                 await c.execute(
-                    "INSERT INTO tarea (id, espacio_id, recepcion_id, adjunto, tanda_id, reservado)"
-                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO tarea (id, espacio_id, recepcion_id, adjunto, tanda_id, reservado,"
+                    " copias) VALUES (%s, %s, %s, %s, %s, %s, %s)",
                     (
                         uuid7(),
                         persona.espacio_id,
@@ -105,6 +105,7 @@ class BandejaPostgres:
                         Jsonb(asdict(adjunto)),
                         tanda_id,
                         fisico(adjunto.tamano, limites.copias),
+                        limites.copias,
                     ),
                 )
         maximo = min(limites.tamano_max, LIMITE_DEL_CANAL)

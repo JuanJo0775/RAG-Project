@@ -81,10 +81,10 @@ async def tomar_tarea(url: str, ahora: datetime) -> tuple[Any, ...] | None:
         " OR (estado = 'en_curso' AND bloqueada_hasta <= %s)"
         " ORDER BY no_antes_de, id FOR UPDATE SKIP LOCKED LIMIT 1)"
         " UPDATE tarea t SET estado = 'en_curso', intentos = t.intentos + 1,"
-        " bloqueada_hasta = %s FROM elegida, recepcion r, espacio e"
-        " WHERE t.id = elegida.id AND r.id = t.recepcion_id AND e.id = t.espacio_id"
+        " bloqueada_hasta = %s FROM elegida, recepcion r"
+        " WHERE t.id = elegida.id AND r.id = t.recepcion_id"
         " RETURNING t.id, t.espacio_id, r.conversacion, r.usuario_id, t.adjunto, t.intentos,"
-        " coalesce(t.tanda_id, t.id), e.copias",
+        " coalesce(t.tanda_id, t.id), t.copias",
         (ahora, ahora, ahora + BLOQUEO_DE_TAREA),
     )
 

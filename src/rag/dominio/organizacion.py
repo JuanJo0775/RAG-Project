@@ -155,7 +155,8 @@ def _parecido(uno: str, otro: str) -> float:
     letras = SequenceMatcher(None, uno, otro, autojunk=False).ratio()
     palabras, otras = set(uno.split()), set(otro.split())
     raices, otras_raices = {p[:6] for p in palabras}, {p[:6] for p in otras}
-    contenido = 0.7 if raices <= otras_raices or otras_raices <= raices else 0.0
+    incluidas = raices.issubset(otras_raices) or otras_raices.issubset(raices)
+    contenido = 0.7 if incluidas else 0.0
     return max(letras, contenido)
 
 

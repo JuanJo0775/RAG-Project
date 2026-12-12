@@ -72,9 +72,10 @@ permiso se puede retirar en cualquier momento desde
 
 <h2>Inteligencia artificial</h2>
 <p>Para que puedas encontrar las cosas por lo que dicen, el sistema envía a la inteligencia
-artificial de Google (API de Gemini) las fotos, documentos y audios que se le mandan: de ellos
-obtiene una descripción, un resumen o la transcripción. En el nivel gratuito, <strong>Google puede
-hacer que personas revisen lo enviado y usarlo para mejorar sus productos</strong>. No envíes aquí
+artificial de Google (API de Gemini) las fotos, documentos, audios y notas que se le mandan:
+de ellos obtiene una descripción, un resumen o la transcripción. En el nivel gratuito,
+<strong>Google puede hacer que personas revisen lo enviado y usarlo para mejorar sus
+productos</strong>. No envíes aquí
 lo que no quieras que ocurra así.</p>
 <p>Lo que está en un espacio marcado como sensible <strong>no se envía</strong>. Marcarlo es
 responsabilidad de quien usa el espacio y solo vale para lo que todavía no se ha enviado.</p>

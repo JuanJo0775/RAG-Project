@@ -249,6 +249,8 @@ class Analizador:
         texto = await self._texto_de(clase, ruta)
         if not texto.strip():
             return "", texto
+        if clase == "texto" and len(texto.strip()) <= LARGO_DE_RESUMEN:
+            return texto.strip(), texto  # una nota corta ya es su resumen: no gasta cupo
         instruccion = f"{SOLO_RESUMEN}\n<documento>\n{texto[:TEXTO_PARA_RESUMIR]}\n</documento>"
         respuesta = await self._pedir(trabajo, instruccion)
         resumen = _campo(respuesta.datos, "resumen")

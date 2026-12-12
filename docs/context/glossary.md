@@ -14,6 +14,10 @@ Avoid: mensaje (es el del canal).
 Los bytes de un original, identificados por su huella SHA-256 y guardados una vez.
 Avoid: documento.
 
+## Nota
+Texto escrito en el modo «Guardar» y conservado como archivo. Fuera de ese modo, escribir es buscar.
+Avoid: mensaje.
+
 ## Elemento
 Unidad que el usuario reconoce y pide; identidad estable entre versiones.
 Avoid: ítem, registro.

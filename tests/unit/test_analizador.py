@@ -329,3 +329,12 @@ def test_rqf10_un_archivo_malo_o_enorme_dentro_del_zip_no_echa_a_perder_el_resto
     escena.correr()
     assert "texto de prueba" in escena.cola.guardados[comprimido][1]
     assert len(escena.ia.pedidos) == 1  # la enorme no se envía
+
+
+def test_rqf07_un_texto_corto_es_su_propio_resumen_y_no_gasta_cupo(tmp_path: Path) -> None:
+    escena = Escena(Respuesta({"resumen": "Largo"}, True))
+    corto = escena.poner("texto", "n.txt", b"comprar tiza", tmp_path)
+    largo = escena.poner("texto", "m.txt", b"palabra " * 60, tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[corto][:2] == ("comprar tiza", "comprar tiza")
+    assert escena.cola.guardados[largo][0] == "Largo" and len(escena.ia.pedidos) == 1

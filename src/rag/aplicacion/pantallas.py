@@ -16,17 +16,20 @@ from rag.aplicacion.menus import (
     CONTROL,
     ESPACIOS,
     ESTADO,
+    GUARDAR,
     PERSONAS,
+    TERMINAR,
     menu_de,
 )
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
+from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
 from rag.dominio.cuota import gb
 from rag.dominio.formato import barra, esc, negrita
-from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
+from rag.dominio.mensaje import Adjunto, Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -47,6 +50,8 @@ DEL_MENU = {
     AYUDA: "/ayuda",
     ESPACIOS: "/espacio",
     CONTROL: "/control",
+    GUARDAR: "/guardar",
+    TERMINAR: "/terminar",
 }
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
@@ -58,6 +63,7 @@ SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 VIGENCIA_INVITACION = timedelta(hours=24)
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
+AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda como nota.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
 AYUDA_IA = (
@@ -100,9 +106,20 @@ class Pantallas:
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
+        self._guardado = PantallasDeGuardado(espacios, canal, reloj) if espacios else None
 
     async def esperando_codigo(self, persona: Persona) -> bool:
         return await self._control.esperando(persona) if self._control else False
+
+    async def nota(self, persona: Persona, mensaje: Mensaje) -> Adjunto | None:
+        """Lo escrito, convertido en nota si la persona está guardando."""
+        if self._guardado is None:
+            return None
+        escrito = mensaje.texto.strip()
+        if DEL_MENU.get(escrito, escrito) == "/terminar":
+            return None  # lo atiende su orden
+        es_orden = escrito.startswith("/") or escrito in DEL_MENU
+        return await self._guardado.recibir(persona, mensaje, es_orden)
 
     async def etiqueta(self, persona: Persona) -> str:
         """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
@@ -167,6 +184,10 @@ class Pantallas:
         elif orden == "/control":
             if self._control:
                 await self._control.abrir(persona, mensaje)
+        elif orden == "/guardar" and self._guardado:
+            await self._guardado.ofrecer(persona, mensaje)
+        elif orden == "/terminar" and self._guardado:
+            await self._guardado.terminar(persona, mensaje)
         elif orden == "/espacio" and self._espacios:
             await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
@@ -199,6 +220,8 @@ class Pantallas:
 
     async def toque(self, persona: Persona, mensaje: Mensaje) -> None:
         accion, _, resto = mensaje.dato.partition(":")
+        if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
+            return
         if accion in BOTONES_ADMIN and persona.rol != ADMINISTRADOR:
             await self._decir(mensaje, SOLO_ADMINISTRACION)
         elif accion in ("arc", "arch", "pag"):
@@ -269,7 +292,8 @@ class Pantallas:
         if guardado is None:
             return
         detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
-        if detalle and detalle.descartado:
+        es_nota = guardado.tipo == "nota"
+        if detalle and (detalle.descartado or (es_nota and detalle.texto)):
             await self._entregar_texto(mensaje, guardado, detalle.texto)
             return
         with tempfile.TemporaryDirectory() as temporal:
@@ -280,13 +304,17 @@ class Pantallas:
                 registro.warning("no_recuperable", exc_info=True)
                 await self._decir(mensaje, "⚠️ No pude recuperarlo ahora. Intenta más tarde.")
                 return
+            if es_nota:  # sin análisis (espacio sensible o aún pendiente)
+                texto = destino.read_text(encoding="utf-8")
+                await self._entregar_texto(mensaje, guardado, texto)
+                return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
 
     async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
-        """De un audio ya borrado se entrega la transcripción (AC-12)."""
+        """Una nota, o la transcripción de un audio ya borrado (AC-12)."""
         encabezado = f"📝 {guardado.nombre} · {fecha_corta(guardado.fecha)}"
         if len(texto) <= TEXTO_EN_UN_MENSAJE:
             entero = f"{esc(encabezado)}\n\n{esc(texto)}"

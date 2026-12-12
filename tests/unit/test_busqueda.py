@@ -1,5 +1,6 @@
 """RQF-24: una frase se convierte en una consulta por nombre, fecha y tipo."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from uuid import uuid7
 
@@ -58,3 +59,8 @@ def test_rqf07_una_palabra_vale_si_esta_en_el_nombre_o_en_el_contenido() -> None
     hallados = buscar(ARCHIVOS, interpretar("arriendo", HOY), contenido)
     assert [g.nombre for g in hallados] == ["foto_3.jpg", "Contrato de Arriendo.pdf"]
     assert buscar(ARCHIVOS, interpretar("arriendo mayo", HOY), contenido) == []
+
+
+def test_rqf24_las_notas_se_piden_por_su_tipo() -> None:
+    nota = replace(ARCHIVOS[0], nombre="Reunión.txt", tipo="nota")
+    assert buscar([*ARCHIVOS, nota], interpretar("mis notas", HOY)) == [nota]

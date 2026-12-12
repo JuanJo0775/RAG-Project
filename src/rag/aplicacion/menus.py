@@ -6,8 +6,10 @@ from rag.dominio.persona import ADMINISTRADOR, Persona
 ARCHIVOS, ESTADO, PERSONAS = "📁 Mis archivos", "📊 Estado", "👥 Compartir"
 AJUSTES, AYUDA, ESPACIOS = "⚙️ Ajustes", "❓ Ayuda", "📂 Espacios"
 CONTROL = "🛠 Control"
-MENU_DUENO: Menu = ((ARCHIVOS, ESTADO), (ESPACIOS, PERSONAS), (AJUSTES,))
-MENU_MIEMBRO: Menu = ((ARCHIVOS, ESTADO), (ESPACIOS, AYUDA))
+GUARDAR, TERMINAR = "📥 Guardar", "✅ Terminar"
+MENU_GUARDANDO: Menu = ((TERMINAR,),)  # mientras se guarda no hay más: así se ve el modo
+MENU_DUENO: Menu = ((GUARDAR,), (ARCHIVOS, ESTADO), (ESPACIOS, PERSONAS), (AJUSTES,))
+MENU_MIEMBRO: Menu = ((GUARDAR,), (ARCHIVOS, ESTADO), (ESPACIOS, AYUDA))
 
 
 def menu_de(persona: Persona) -> Menu:

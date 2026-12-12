@@ -37,6 +37,8 @@ _TIPOS = {
     "documentos": "documento",
     "audio": "audio",
     "audios": "audio",
+    "nota": "nota",
+    "notas": "nota",
 }
 # Lo que se dice al pedir algo y no ayuda a encontrarlo.
 _RELLENO = {

@@ -11,6 +11,7 @@ NOMBRES = {
     "PDF": ("PDF", "PDF"),
     "documento": ("documento", "documentos"),
     "audio": ("audio", "audios"),
+    "nota": ("nota", "notas"),
 }
 
 

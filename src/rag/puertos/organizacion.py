@@ -6,6 +6,7 @@ from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
+from rag.dominio.evolucion import Dato, DatoPrevio, DocumentoPrevio
 from rag.dominio.organizacion import Asignado, Catalogo, Dimension, Entidad
 
 
@@ -40,6 +41,24 @@ class Material:
 
 
 @dataclass(frozen=True)
+class Previos:
+    """Lo que ya había y con lo que lo nuevo puede chocar."""
+
+    documentos: tuple[DocumentoPrevio, ...] = ()
+    datos: tuple[DatoPrevio, ...] = ()
+
+
+@dataclass(frozen=True)
+class DatoNuevo:
+    id: UUID
+    dato: Dato
+    origen: str
+    vigencia: str  # vigente, en_contradiccion o descartada
+    sustituye: tuple[UUID, ...] = ()
+    contradice: tuple[UUID, ...] = ()
+
+
+@dataclass(frozen=True)
 class Ficha:
     """Lo que queda de un elemento. Solo se crea: organizar no sobrescribe nada (ADR-002)."""
 
@@ -51,16 +70,24 @@ class Ficha:
     fecha_origen: str
     llano: str
     valores: tuple[tuple[Asignado, str], ...]  # cada uno con su tipo de relación
+    datos: tuple[DatoNuevo, ...] = ()
+    version_de: UUID | None = None  # el elemento del que es versión nueva
+    notas: tuple[str, ...] = ()  # lo que cambió sin preguntar por este archivo
 
 
 @dataclass(frozen=True)
 class Pregunta:
-    """«¿Lo que se dijo es lo mismo que esto que ya había?»"""
+    """Una duda: si dos nombres son lo mismo, si algo es versión nueva o qué dato vale."""
 
     id: UUID
-    dicho: str
-    entidad: Entidad
+    dicho: str  # el nombre nuevo, el título nuevo o el valor nuevo
+    entidad: Entidad | None  # solo en «mismo»
     elementos: tuple[UUID, ...]  # al registrar, los archivos; guardada, sus elementos
+    tipo: str = "mismo"  # mismo, version o contradiccion
+    antes: str = ""  # el título o el valor anterior
+    asunto: str = ""
+    objetivo: UUID | None = None  # el elemento o la afirmación anterior
+    nuevo: UUID | None = None  # la afirmación nueva
 
 
 @dataclass(frozen=True)
@@ -70,6 +97,7 @@ class Registro:
     dimensiones: tuple[Dimension, ...] = ()
     alias: tuple[tuple[UUID, str], ...] = ()
     preguntas: tuple[Pregunta, ...] = ()  # al volver de registrar, solo las que se abrieron
+    notas: tuple[str, ...] = ()  # lo que cambió sin preguntar, para el aviso
 
 
 class RepositorioDeOrganizacion(Protocol):
@@ -81,14 +109,18 @@ class RepositorioDeOrganizacion(Protocol):
 
     async def material(self, contexto: Contexto) -> Material: ...
 
+    async def puede_recibir(self, contexto: Contexto) -> bool:
+        """Si quien lo envió sigue pudiendo entrar al espacio."""
+        ...
+
     async def catalogo(self, espacio_id: UUID) -> Catalogo:
         """Todo lo del espacio, lo más usado primero."""
         ...
 
     async def registrar(
-        self, contexto: Contexto, aplicar: Callable[[Catalogo], Registro]
+        self, contexto: Contexto, aplicar: Callable[[Catalogo, Previos], Registro]
     ) -> Registro | None:
-        """Con el espacio bloqueado: `aplicar` ve el catálogo al día. None si ya no toca."""
+        """Con el espacio bloqueado: `aplicar` ve lo que hay al día. None si ya no toca."""
         ...
 
     async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None: ...

@@ -36,10 +36,12 @@ class Guardado:
     titulo: str = ""  # el que se le puso al organizar, si no es el nombre
     acontecio: date | None = None  # cuándo ocurrió, si se sabe
     precision: str | None = None  # dia, mes o anio
+    anterior: bool = False  # ya hay una versión más nueva (RQF-19)
 
     @property
     def visible(self) -> str:
-        return self.titulo or self.nombre
+        nombre = self.titulo or self.nombre
+        return f"⏳ {nombre}" if self.anterior else nombre
 
 
 @dataclass(frozen=True)

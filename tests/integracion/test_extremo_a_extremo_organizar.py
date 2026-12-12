@@ -111,3 +111,60 @@ def test_rqf21_una_duda_se_pregunta_se_responde_y_lo_ultimo_se_deshace(
         assert c.execute("SELECT count(*) FROM elemento WHERE titulo_origen = 'ia'").fetchone() == (
             1,
         )
+
+
+class ChatConPlanes(base_2c.Chat):
+    """Dos versiones de un plan ficticio: cambia la fecha de la evaluación."""
+
+    def recibir(self, pedido: httpx.Request) -> httpx.Response:
+        ruta = pedido.url.path
+        if ruta.endswith("/getFile"):
+            archivo = json.loads(pedido.content)["file_id"]
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": archivo}})
+        if "/file/" in ruta:
+            marca = ruta.rsplit("/", 1)[-1]
+            return httpx.Response(200, content=f"Plan de castellano {marca}".encode())
+        if pedido.url.host == "generativelanguage.googleapis.com":
+            fecha = "2026-08-22" if "plan-b" in pedido.content.decode() else "2026-08-15"
+            elemento = PROPUESTA["elementos"][0] | {
+                "titulo": "Plan de clase",
+                "datos": [{"asunto": "evaluación", "atributo": "fecha", "valor": fecha}],
+            }
+            parte = {"text": json.dumps({"elementos": [elemento]})}
+            candidato = {"content": {"parts": [parte]}, "finishReason": "STOP"}
+            return httpx.Response(200, json={"candidates": [candidato]})
+        return super().recibir(pedido)
+
+
+def test_rqf19_una_version_nueva_se_confirma_y_su_dato_queda_vigente(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(base_2c, "Chat", ChatConPlanes)  # type: ignore[attr-defined]
+    entorno = {"RAG_GEMINI_API_KEY_TRANSCRIBIR": "clave-inventada"}
+    with base_2c.bot(base, tmp_path, ejecutable, entorno) as chat:
+        chat.enviar("100", text="/start")
+        chat.ver("100", "Hola")
+        for marca, nombre in (("plan-a", "plan de clase.txt"), ("plan-b", "plan de clase v2.txt")):
+            antes = len(chat.salida)
+            chat.enviar("100", text="📥 Guardar")
+            chat.ver("100", "Guardando en", antes)
+            documento = {"file_id": marca, "file_unique_id": marca, "file_name": nombre}
+            chat.enviar("100", document=documento | {"mime_type": "text/plain", "file_size": 40})
+            chat.ver("100", "Guardado", antes)
+            chat.enviar("100", text="✅ Terminar")
+            aviso, botones = chat.ver("100", "Organizado", antes)
+        assert "es una versión nueva de" in aviso and "1 más en /pendientes" in aviso
+        antes = len(chat.salida)
+        chat.tocar("100", next(b for b in botones if b.startswith("preg:s:")))
+        chat.ver("100", "versión vigente", antes)
+        antes = len(chat.salida)
+        chat.enviar("100", text="/pendientes")
+        chat.ver("100", "No tienes preguntas", antes)
+    with psycopg.connect(base) as c:
+        assert c.execute("SELECT valor, vigencia FROM afirmacion ORDER BY valor").fetchall() == [
+            ("2026-08-15", "sustituida"),
+            ("2026-08-22", "vigente"),
+        ]

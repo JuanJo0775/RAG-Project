@@ -10,11 +10,22 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid7
 
-from rag.aplicacion.pantallas_preguntas import botones_de, recordar, texto_de
+from rag.aplicacion.pantallas_preguntas import botones_de, legible, recordar, texto_de
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import llano
+from rag.dominio.evolucion import (
+    ATRIBUTOS,
+    Dato,
+    DatoPrevio,
+    DocumentoPrevio,
+    comparar,
+    dice_que_reemplaza,
+    leer_datos,
+    version_de,
+)
 from rag.dominio.formato import esc
 from rag.dominio.mensaje import Boton, Filas
 from rag.dominio.organizacion import (
@@ -40,10 +51,12 @@ from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.ia import IA, ErrorDeIA
 from rag.puertos.organizacion import (
     Contexto,
+    DatoNuevo,
     Ficha,
     Material,
     Pieza,
     Pregunta,
+    Previos,
     Registro,
     RepositorioDeOrganizacion,
 )
@@ -71,7 +84,9 @@ PEDIDO = (
     '"origen": "usuario|documento|inferido"}, '
     '"valores": [{"nombre": "Castellano", "dimension": "Asignatura", '
     f'"clase": "{"|".join(CLASES)}", "origen": "usuario|documento|inferido", '
-    '"confianza": 0.9, "evidencia": "dónde lo dice"}]}]}.\n'
+    '"confianza": 0.9, "evidencia": "dónde lo dice"}], '
+    '"datos": [{"asunto": "evaluación unidad 2", '
+    f'"atributo": "{"|".join(ATRIBUTOS)}", "valor": "2026-08-22"}}]}}]}}.\n'
     "Un elemento por cada id recibido. En «valores» de cada archivo revisa, uno por uno:\n"
     "1. ACONTECIMIENTO (clase «acontecimiento»): el hecho concreto del que trata, con su nombre "
     "completo, por ejemplo «Salida al museo», «Reunión de padres», «Feria de la ciencia», "
@@ -92,7 +107,10 @@ PEDIDO = (
     "factura, diseño) ni nada que no ayude a buscar.\n"
     "«fecha» es cuándo ocurrió o cuándo es lo que trata, no cuándo se envió: calcula «ayer» y "
     "similares desde la fecha de envío y, si nada dice cuándo, omítela. "
-    "«origen» usuario solo si la persona lo dijo; documento solo si está escrito en el archivo."
+    "«origen» usuario solo si la persona lo dijo; documento solo si está escrito en el archivo.\n"
+    "«datos»: solo lo que puede cambiar después y el archivo afirma: cuándo es una entrega o una "
+    "evaluación, plazos, decisiones, estados y precios. «asunto» corto, igual para el mismo "
+    "asunto; fechas como AAAA-MM-DD. Si no afirma nada así, lista vacía."
 )
 
 
@@ -168,19 +186,121 @@ def _respaldo(pieza: Pieza, material: Material) -> str:
     return "\n".join([*material.dicho, *(f"{p.nombre}\n{p.resumen}\n{p.texto}" for p in suyas)])
 
 
-def _armar(catalogo: Catalogo, material: Material, propuestas: dict[str, Propuesta]) -> Registro:
+class _Evolucion:
+    """Qué es versión de qué y qué dato cambia o choca (C05 §6)."""
+
+    def __init__(self, previos: Previos, dicho: str) -> None:
+        self._documentos = previos.documentos
+        self._datos = list(previos.datos)  # suma lo de este envío: también puede chocar
+        self._reemplaza = dice_que_reemplaza(dicho)
+        self.versiones: list[Pregunta] = []
+        self.choques: dict[tuple[str, str], Pregunta] = {}
+        self.notas: list[str] = []
+
+    def version(self, pieza: Pieza, titulo: str, entidades: frozenset[UUID]) -> UUID | None:
+        """El documento anterior si la persona dijo que lo reemplaza; si no, se pregunta."""
+        if categoria(pieza.tipo, pieza.nombre) != "documento":
+            return None
+        anterior = version_de(titulo, pieza.nombre, entidades, self._documentos)
+        if anterior is None:
+            return None
+        if self._reemplaza:
+            self.notas.append(f"«{titulo}» es versión nueva de «{anterior.titulo}»")
+            return anterior.elemento
+        self.versiones.append(_pregunta_de_version(pieza, titulo, anterior))
+        return None
+
+    def datos(
+        self,
+        pieza: Pieza,
+        datos: tuple[Dato, ...],
+        entidades: frozenset[UUID],
+        anterior: UUID | None,
+    ) -> tuple[DatoNuevo, ...]:
+        origen = "usuario" if pieza.tipo in PALABRAS_PROPIAS else "documento"
+        return tuple(self._dato(pieza, d, origen, entidades, anterior) for d in datos)
+
+    def _dato(
+        self,
+        pieza: Pieza,
+        dato: Dato,
+        origen: str,
+        entidades: frozenset[UUID],
+        anterior: UUID | None,
+    ) -> DatoNuevo:
+        hallazgos = comparar(dato, origen, entidades, anterior, self._datos)
+        for hallazgo in hallazgos:
+            antes, ahora = legible(hallazgo.previo.valor), legible(dato.valor)
+            if hallazgo.que == "sustituir":
+                self.notas.append(f"{dato.asunto}: {antes} → {ahora}")
+            elif hallazgo.que == "descartar_nuevo":
+                self.notas.append(f"{dato.asunto}: dejo «{antes}», que lo dijiste tú")
+        if any(h.que == "descartar_nuevo" for h in hallazgos):  # AC-11
+            return DatoNuevo(uuid7(), dato, origen, "descartada")
+        sustituye = tuple(h.previo.id for h in hallazgos if h.que == "sustituir")
+        dudas = [h.previo for h in hallazgos if h.que == "preguntar"]
+        vigencia = "en_contradiccion" if dudas else "vigente"
+        choca = tuple(p.id for p in dudas[-1:])  # con lo último que se dijo
+        nuevo = DatoNuevo(uuid7(), dato, origen, vigencia, sustituye, choca)
+        if dudas:
+            self.choques[clave_de(dato.asunto), dato.atributo] = Pregunta(
+                uuid7(),
+                dato.valor,
+                None,
+                (pieza.archivo_id,),
+                "contradiccion",
+                dudas[-1].valor,
+                dato.asunto,
+                dudas[-1].id,
+                nuevo.id,
+            )
+        self._datos = [p for p in self._datos if p.id not in sustituye]
+        self._datos.append(
+            DatoPrevio(
+                nuevo.id,
+                pieza.archivo_id,
+                dato.asunto,
+                dato.atributo,
+                dato.valor,
+                origen,
+                entidades,
+            )
+        )
+        return nuevo
+
+
+def _pregunta_de_version(pieza: Pieza, titulo: str, anterior: DocumentoPrevio) -> Pregunta:
+    return Pregunta(
+        uuid7(),
+        titulo,
+        None,
+        (pieza.archivo_id,),
+        "version",
+        anterior.titulo,
+        objetivo=anterior.elemento,
+    )
+
+
+def _armar(
+    catalogo: Catalogo,
+    previos: Previos,
+    material: Material,
+    propuestas: dict[str, Propuesta],
+    datos: dict[str, tuple[Dato, ...]],
+) -> Registro:
     fichas: list[Ficha] = []
     entidades: list[Entidad] = []
     dimensiones: list[Dimension] = []
     alias: list[tuple[UUID, str]] = []
-    previo = catalogo  # lo que existía antes de este envío
+    antes = catalogo  # lo que existía antes de este envío
+    evolucion = _Evolucion(previos, "\n".join(material.dicho))
     for clave, pieza in _numeradas(material):
         propuesta = propuestas.get(clave) or Propuesta(clave, "", None, None, "inferido", ())
         comprobada = _comprobadas(propuesta, pieza, material)
         hecho = resolver(
             catalogo,
             tuple(
-                v for v in comprobada.valores if not es_copia(v, previo, _respaldo(pieza, material))
+                v for v in comprobada.valores if not es_copia(v, antes, _respaldo(pieza, material))
             ),
             DIMENSIONES_NUEVAS_POR_ENVIO - len(dimensiones),
         )
@@ -193,6 +313,10 @@ def _armar(catalogo: Catalogo, material: Material, propuestas: dict[str, Propues
         fecha, precision, origen = fecha_del_elemento(
             propuesta.fecha, propuesta.precision, propuesta.origen_fecha, pieza.enviado
         )
+        temas = frozenset(a.entidad.id for a in hecho.valores)
+        dichas = len(evolucion.notas)
+        anterior = evolucion.version(pieza, titulo, temas)
+        nuevos = evolucion.datos(pieza, datos.get(clave, ()), temas, anterior)
         fichas.append(
             Ficha(
                 pieza.archivo_id,
@@ -205,10 +329,20 @@ def _armar(catalogo: Catalogo, material: Material, propuestas: dict[str, Propues
                 tuple(
                     (a, tipo_de_relacion(a.entidad.clase, clase_de_archivo)) for a in hecho.valores
                 ),
+                nuevos,
+                anterior,
+                tuple(evolucion.notas[dichas:]),
             )
         )
+    # La versión primero: al confirmarla, sus datos dejan de estar en duda.
+    preguntas = (*evolucion.versiones, *evolucion.choques.values(), *_dudas(fichas))
     return Registro(
-        tuple(fichas), tuple(entidades), tuple(dimensiones), tuple(alias), _dudas(fichas)
+        tuple(fichas),
+        tuple(entidades),
+        tuple(dimensiones),
+        tuple(alias),
+        preguntas,
+        tuple(evolucion.notas),
     )
 
 
@@ -225,6 +359,17 @@ def _dudas(fichas: Sequence[Ficha]) -> tuple[Pregunta, ...]:
         Pregunta(uuid7(), dicho, entidad, tuple(archivos))
         for dicho, entidad, archivos in dudas.values()
     )
+
+
+def _datos_de(respuesta: Any, leidos: set[str]) -> dict[str, tuple[Dato, ...]]:
+    """Los datos de los elementos que ya se dieron por buenos."""
+    if not leidos:  # respuesta inservible: puede no tener ni la forma
+        return {}
+    return {
+        e["id"]: leer_datos(e.get("datos"))
+        for e in respuesta["elementos"]
+        if isinstance(e, dict) and e.get("id") in leidos
+    }
 
 
 def _numeradas(material: Material) -> list[tuple[str, Pieza]]:
@@ -252,6 +397,7 @@ def _aviso(hecho: Registro, catalogo: Catalogo) -> str:
         lineas.append(f"… y {cuantos - ELEMENTOS_EN_EL_AVISO} más")
     for eje, valores in temas.items():
         lineas.append(f"{esc(eje)}: {esc(', '.join(valores.values()))}")
+    lineas += [f"🔄 {esc(nota)}" for nota in hecho.notas]
     return "\n".join(lineas)
 
 
@@ -309,6 +455,7 @@ class Organizador:
         material = await self._repo.material(contexto)
         propuestas: dict[str, Propuesta] = {}
         preguntado = False
+        datos: dict[str, tuple[Dato, ...]] = {}
         if material.piezas and not contexto.sensible:  # DS-10
             catalogo = await self._repo.catalogo(contexto.espacio_id)
             numeradas = _numeradas(material)
@@ -328,11 +475,12 @@ class Organizador:
                     return
                 preguntado = True
                 propuestas |= {p.id: p for p in leidas}
+                datos |= _datos_de(respuesta.datos, {p.id for p in leidas})
         visto: list[Catalogo] = []
 
-        def aplicar(catalogo: Catalogo) -> Registro:
+        def aplicar(catalogo: Catalogo, previos: Previos) -> Registro:
             visto.append(catalogo)
-            return _armar(catalogo, material, propuestas)
+            return _armar(catalogo, previos, material, propuestas, datos)
 
         hecho = await self._repo.registrar(contexto, aplicar)
         if hecho and hecho.fichas and preguntado:
@@ -346,5 +494,8 @@ class Organizador:
             texto += f"\n\n{texto_de(primera)}"
             texto += f"\n({resto} más en /pendientes)" if resto else ""
             botones = (*botones_de(primera), *botones)
+        # El aviso nombra cosas del espacio: pudo salir de él mientras se organizaba.
+        if not await self._repo.puede_recibir(contexto):
+            return
         with suppress(ErrorDeCanal):
             await self._canal.enviar(contexto.conversacion, texto, botones)

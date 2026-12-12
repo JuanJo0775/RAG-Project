@@ -313,3 +313,8 @@ def resolver(
         tuple(alias),
         despues,
     )
+
+
+def se_parecen_casi_igual(uno: str, otro: str) -> bool:
+    """Iguales o con una errata; los números distintos son cosas distintas."""
+    return uno == otro or (len(uno) >= LARGO_PARA_ERRATA and _parecido(uno, otro) >= ERRATA)

@@ -207,6 +207,19 @@ _RECORDABLES = (
 )
 
 
+async def puede_recibir(url: str, contexto_id: UUID) -> bool:
+    """Si quien envió aquello sigue dentro: solo entonces se le habla del espacio (RNF-31)."""
+    fila = await _una(
+        url,
+        "SELECT 1 FROM contexto c JOIN usuario u ON u.id = c.usuario_id AND u.estado = 'activo'"  # noqa: S608 - textos fijos
+        " JOIN espacio e ON e.id = c.espacio_id"
+        " JOIN membresia m ON m.espacio_id = c.espacio_id AND m.usuario_id = c.usuario_id"
+        " AND m.baja IS NULL" + DUENO + " WHERE c.id = %s" + ACCESO,
+        (contexto_id,),
+    )
+    return fila is not None
+
+
 async def preguntas_por_recordar(url: str, ahora: datetime) -> list[tuple[UUID, list[UUID]]]:
     filas = await _todas(
         url,
@@ -672,6 +685,7 @@ CONTENIDO = (
     "contexto",
     "pregunta",
     "relacion",
+    "afirmacion",
     "version",
     "elemento",
     "entidad",

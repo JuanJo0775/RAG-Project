@@ -123,3 +123,24 @@ def test_rqf41_el_recordatorio_va_a_su_conversacion() -> None:
     asyncio.run(recordar(repo, canal, datetime.now()))
     [(conversacion, texto)] = canal.nuevos
     assert conversacion == "100" and "Sigue pendiente" in texto
+
+
+def test_rqf20_la_contradiccion_ofrece_los_dos_valores() -> None:
+    pregunta = Pregunta(
+        uuid7(), "2026-08-22", None, (), "contradiccion", "2026-08-15", "evaluación unidad 2"
+    )
+    repo = Preguntas(pregunta)
+    pantallas, canal = _pantallas(repo)
+    asyncio.run(pantallas.orden(PERSONA, _mensaje(), "/pendientes"))
+    assert "evaluación unidad 2" in canal.nuevos[0][1] and "15 ago 2026" in canal.nuevos[0][1]
+    asyncio.run(pantallas.toque(PERSONA, _mensaje("v1"), "preg", f"n:{pregunta.id.hex}"))
+    assert "Vale «15 ago 2026»" in canal.vistos[-1][1]
+
+
+def test_rqf19_la_version_se_confirma_o_se_separa() -> None:
+    preguntas = [Pregunta(uuid7(), "Plan v2", None, (), "version", "Plan") for _ in range(2)]
+    repo = Preguntas(*preguntas)
+    pantallas, canal = _pantallas(repo)
+    asyncio.run(pantallas.toque(PERSONA, _mensaje("w1"), "preg", f"s:{preguntas[0].id.hex}"))
+    asyncio.run(pantallas.toque(PERSONA, _mensaje("w2"), "preg", f"n:{preguntas[1].id.hex}"))
+    assert "versión vigente" in canal.vistos[0][1] and "distintos" in canal.vistos[1][1]

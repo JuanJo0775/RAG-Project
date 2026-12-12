@@ -1,12 +1,13 @@
 """Las dudas sobre lo organizado: botones, /pendientes, /deshacer y el recordatorio (C07 §6)."""
 
 from contextlib import suppress
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from rag.aplicacion.respuesta import responder
 from rag.dominio.formato import esc
 from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.organizacion import Pregunta
@@ -15,14 +16,59 @@ from rag.puertos.preguntas import RepositorioDePreguntas
 TITULOS_AL_DESHACER = 5
 
 
+def legible(valor: str) -> str:
+    try:
+        return fecha_legible(date.fromisoformat(valor), "dia")
+    except ValueError:
+        return valor
+
+
+def _partes(pregunta: Pregunta) -> tuple[str, str, str, str]:
+    """La pregunta, los dos botones y con qué se confirma el «no»."""
+    dicho, antes = esc(legible(pregunta.dicho)), esc(legible(pregunta.antes))
+    if pregunta.tipo == "version":
+        return (
+            f"❓ ¿«{dicho}» es una versión nueva de «{antes}»?",
+            "Sí, es la nueva",
+            "No, es otro",
+            f"✅ Anotado: «{dicho}» y «{antes}» son documentos distintos.",
+        )
+    if pregunta.tipo == "contradiccion":
+        return (
+            f"❓ {esc(pregunta.asunto)}: antes «{antes}», ahora «{dicho}». ¿Cuál vale?",
+            f"El nuevo: {legible(pregunta.dicho)}",
+            f"El anterior: {legible(pregunta.antes)}",
+            f"✅ Vale «{antes}».",
+        )
+    ya = esc(pregunta.entidad.nombre) if pregunta.entidad else antes
+    return (
+        f"❓ ¿«{dicho}» es lo mismo que «{ya}»?",
+        "Sí, es lo mismo",
+        "No, es otra",
+        f"✅ Anotado: «{dicho}» y «{ya}» son cosas distintas.",
+    )
+
+
 def texto_de(pregunta: Pregunta) -> str:
-    return f"❓ ¿«{esc(pregunta.dicho)}» es lo mismo que «{esc(pregunta.entidad.nombre)}»?"
+    return _partes(pregunta)[0]
+
+
+def _al_responder(pregunta: Pregunta, si: bool) -> str:
+    if not si:
+        return _partes(pregunta)[3]
+    dicho = esc(legible(pregunta.dicho))
+    if pregunta.tipo == "version":
+        return f"✅ Anotado: «{dicho}» es la versión vigente de «{esc(pregunta.antes)}»."
+    if pregunta.tipo == "contradiccion":
+        return f"✅ Vale «{dicho}»."
+    ya = esc(pregunta.entidad.nombre) if pregunta.entidad else ""
+    return f"✅ Anotado: «{dicho}» es lo mismo que «{ya}»."
 
 
 def botones_de(pregunta: Pregunta) -> Filas:
-    marca = pregunta.id.hex
+    marca, (_, si, no, _) = pregunta.id.hex, _partes(pregunta)
     return (
-        (Boton("Sí, es lo mismo", f"preg:s:{marca}"), Boton("No, es otra", f"preg:n:{marca}")),
+        (Boton(si, f"preg:s:{marca}"), Boton(no, f"preg:n:{marca}")),
         (Boton("Después", "preg:l:"),),
     )
 
@@ -84,12 +130,7 @@ class PantallasDePreguntas:
         if hecha is None:
             await self._decir(mensaje, "Esa pregunta ya estaba respondida.")
             return
-        dicho, ya = esc(hecha.dicho), esc(hecha.entidad.nombre)
-        texto = (
-            f"✅ Anotado: «{dicho}» es lo mismo que «{ya}»."
-            if que == "s"
-            else f"✅ Anotado: «{dicho}» y «{ya}» son cosas distintas."
-        )
+        texto = _al_responder(hecha, que == "s")
         mas = await self._preguntas.abiertas(persona)
         botones = ((Boton(f"❓ Siguiente ({len(mas)})", "preg:ver:"),),) if mas else ()
         await self._decir(mensaje, texto, botones)

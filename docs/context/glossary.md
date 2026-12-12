@@ -51,6 +51,11 @@ Registro inmutable de algo que pasó.
 ## Pregunta y aviso
 La pregunta espera respuesta; el aviso informa una decisión ya tomada (AC-09).
 
+## Afirmación
+
+Un dato de un documento que puede cambiar (fecha, plazo, decisión, estado o valor), con su
+vigencia: vigente, sustituida, en contradicción o descartada.
+
 ## Contexto de conversación
 Lo que una persona envía seguido a un espacio; se organiza junto.
 Avoid: lote, sesión.

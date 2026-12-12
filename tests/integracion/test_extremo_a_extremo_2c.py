@@ -27,6 +27,7 @@ TOKEN = "123:inventado"  # noqa: S105
 CLAVE = bytes(32)
 SECRETO = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 GB = 10**9
+FOTO = b"\xff\xd8\xff\xe0" + b"foto ficticia " * 100
 
 
 class Chat:
@@ -42,6 +43,8 @@ class Chat:
 
     def recibir(self, pedido: httpx.Request) -> httpx.Response:
         ruta = pedido.url.path
+        if "/file/" in ruta:
+            return httpx.Response(200, content=FOTO)
         datos = json.loads(pedido.content) if pedido.content else {}
         if ruta.endswith(("/sendMessage", "/editMessageText")):
             filas = datos.get("reply_markup", {}).get("inline_keyboard", [])
@@ -178,6 +181,16 @@ def test_rqf62_una_persona_nueva_recorre_la_introduccion_reparte_y_limpia_el_cha
         assert "5 GB → 3 GB" in vista and botones == ["esp:ok", "esp:no"]
         chat.tocar("400", "esp:ok")
         chat.ver("400", "Creé «Trabajo»")
+
+        # Con algo guardado, Estado y Espacios tienen que seguir respondiendo.
+        chat.enviar("400", photo=[{"file_id": "f", "file_size": len(FOTO)}])
+        chat.ver("400", "Guardado: 1 foto")
+        desde = len(chat.salida)
+        chat.enviar("400", text="📊 Estado")
+        chat.ver("400", "💾", desde)
+        desde = len(chat.salida)
+        chat.enviar("400", text="📂 Espacios")
+        chat.ver("400", "Tus espacios", desde)
 
         chat.tocar("400", "limpiar")
         chat.ver("400", "48 horas")

@@ -1,5 +1,6 @@
 """RQF-66: texto con formato seguro y barras de uso."""
 
+from rag.dominio.cuota import gb
 from rag.dominio.formato import barra, codigo, esc, negrita
 
 
@@ -24,3 +25,17 @@ def test_rqf66_barra_se_pone_roja_desde_90() -> None:
     assert "🟥" in barra(90, 100) and "🟥" in barra(100, 100)
     assert "🟥" not in barra(89, 100)
     assert len(barra(37, 100, ancho=4)) == 4
+
+
+def test_rqf66_con_casi_nada_guardado_la_barra_se_ve_vacia() -> None:
+    assert barra(1_700_000, 5 * 10**9) == "⬜" * 10  # dos archivos pequeños
+    assert barra(5 * 10**7, 5 * 10**9) == "🟩" + "⬜" * 9  # desde el 1 % ya se marca
+
+
+def test_rqf66_lo_pequeno_se_dice_en_kb_y_mb_y_no_en_cero_gb() -> None:
+    assert gb(0) == "0 GB"
+    assert gb(565) == "1 KB"
+    assert gb(1_700_000) == "1,7 MB"
+    assert gb(40_000_000) == "40 MB"
+    assert gb(5 * 10**8) == "0,5 GB"
+    assert gb(5 * 10**9) == "5 GB"

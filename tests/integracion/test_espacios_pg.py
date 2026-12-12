@@ -547,6 +547,6 @@ def test_rqf66_con_archivos_guardados_la_barra_se_puede_dibujar(base: str) -> No
             )
         (resumen,) = await espacios.listar(ana)
         assert type(resumen.ocupado_bytes) is int and resumen.ocupado_bytes == 85
-        assert barra(resumen.ocupado_bytes, resumen.tamano_bytes).startswith("🟩")
+        assert barra(resumen.ocupado_bytes, 100).startswith("🟩")  # entero: se puede dibujar
 
     ejecutar(caso())

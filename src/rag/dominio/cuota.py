@@ -72,5 +72,8 @@ def umbral(antes: int, despues: int, tamano: int) -> int | None:
 
 
 def gb(octetos: float) -> str:
-    """Un tamaño para leerlo: «1,5 GB», «5 GB»."""
-    return f"{octetos / 10**9:.1f}".removesuffix(".0").replace(".", ",") + " GB"
+    """Un tamaño para leerlo: «1,7 MB», «1,5 GB». Lo pequeño no se redondea a «0 GB»."""
+    if 0 < octetos < 10**6:
+        return f"{max(1, round(octetos / 1000))} KB"
+    divisor, unidad = (10**6, "MB") if 0 < octetos < 10**8 else (10**9, "GB")
+    return f"{octetos / divisor:.1f}".removesuffix(".0").replace(".", ",") + f" {unidad}"

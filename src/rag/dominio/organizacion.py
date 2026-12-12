@@ -1,0 +1,213 @@
+"""Qué se acepta de lo que propone la IA y cuándo se reutiliza antes de crear (C05 §5, ADR-015).
+
+Sin entidades repetidas la recuperación es completa: esa regla vive aquí y no en el modelo.
+"""
+
+import math
+import re
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import date
+from difflib import SequenceMatcher
+from typing import Any
+from uuid import UUID, uuid7
+
+from rag.dominio.busqueda import llano
+
+CLASES = ("valor", "acontecimiento", "persona", "lugar", "documento")
+ORIGENES = ("usuario", "documento", "inferido")
+PRECISIONES = ("dia", "mes", "anio")
+LARGO_DEL_TITULO = 120
+LARGO_DEL_NOMBRE = 60
+LARGO_DE_EVIDENCIA = 200
+MAXIMO_DE_VALORES = 20  # por elemento
+DIMENSIONES_NUEVAS_POR_ENVIO = 3  # contra la fragmentación
+ERRATA = 0.87  # «castelano» y «castellano»; una sola letra en una palabra larga
+PARECIDO = 0.62  # «lengua castellana» y «castellano»
+LARGO_PARA_ERRATA = 6  # en lo corto, una letra cambia la palabra
+
+
+@dataclass(frozen=True)
+class Dimension:
+    id: UUID
+    nombre: str
+
+
+@dataclass(frozen=True)
+class Entidad:
+    id: UUID
+    nombre: str
+    dimension: UUID | None
+    clase: str
+    alias: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Catalogo:
+    dimensiones: tuple[Dimension, ...]
+    entidades: tuple[Entidad, ...]
+
+
+@dataclass(frozen=True)
+class Valor:
+    """Lo que la IA dice de un elemento, ya validado."""
+
+    nombre: str
+    dimension: str  # vacío si no propone ninguna
+    clase: str
+    origen: str
+    confianza: float
+    evidencia: str
+
+
+@dataclass(frozen=True)
+class Propuesta:
+    id: str  # el que se le dio a ese elemento en el pedido
+    titulo: str
+    fecha: date | None
+    precision: str | None
+    origen_fecha: str
+    valores: tuple[Valor, ...]
+
+
+@dataclass(frozen=True)
+class Asignado:
+    entidad: Entidad
+    estado: str  # confirmada o propuesta
+    confianza: float
+    evidencia: str
+
+
+@dataclass(frozen=True)
+class Resolucion:
+    valores: tuple[Asignado, ...]
+    entidades_nuevas: tuple[Entidad, ...]
+    dimensiones_nuevas: tuple[Dimension, ...]
+    alias_nuevos: tuple[tuple[UUID, str], ...]
+
+
+def _texto(valor: Any, largo: int) -> str:
+    if not isinstance(valor, str):
+        return ""
+    return " ".join(valor.replace("\0", "").split())[:largo].strip()
+
+
+def _fecha(datos: Any) -> tuple[date | None, str | None, str]:
+    if not isinstance(datos, dict):
+        return None, None, "inferido"
+    precision, origen = datos.get("precision"), datos.get("origen")
+    origen = origen if origen in ORIGENES else "inferido"
+    try:
+        fecha = date.fromisoformat(str(datos.get("valor", "")))
+    except ValueError:
+        return None, None, origen
+    if precision not in PRECISIONES or not 1900 <= fecha.year <= 2100:
+        return None, None, origen
+    return fecha, precision, origen
+
+
+def _valor(datos: Any) -> Valor | None:
+    if not isinstance(datos, dict) or not (nombre := _texto(datos.get("nombre"), LARGO_DEL_NOMBRE)):
+        return None
+    clase, origen = datos.get("clase"), datos.get("origen")
+    confianza = datos.get("confianza")
+    if not isinstance(confianza, int | float) or not math.isfinite(confianza):
+        confianza = 0.5
+    return Valor(
+        nombre,
+        _texto(datos.get("dimension"), LARGO_DEL_NOMBRE),
+        clase if clase in CLASES else "valor",
+        origen if origen in ORIGENES else "inferido",
+        min(max(float(confianza), 0.0), 1.0),
+        _texto(datos.get("evidencia"), LARGO_DE_EVIDENCIA),
+    )
+
+
+def leer_propuestas(datos: Any, conocidos: Collection[str]) -> list[Propuesta]:
+    """Solo de los elementos que se le dieron, una vez cada uno."""
+    elementos = datos.get("elementos") if isinstance(datos, dict) else None
+    if not isinstance(elementos, list):
+        return []
+    propuestas: dict[str, Propuesta] = {}
+    for crudo in elementos:
+        if not isinstance(crudo, dict) or crudo.get("id") not in conocidos:
+            continue
+        valores = crudo.get("valores")
+        leidos = (_valor(v) for v in valores) if isinstance(valores, list) else iter(())
+        propuestas[crudo["id"]] = Propuesta(
+            crudo["id"],
+            _texto(crudo.get("titulo"), LARGO_DEL_TITULO),
+            *_fecha(crudo.get("fecha")),
+            tuple(v for v in leidos if v)[:MAXIMO_DE_VALORES],
+        )
+    return list(propuestas.values())
+
+
+def _numeros(texto: str) -> list[str]:
+    return re.findall(r"\d+", texto)
+
+
+def _parecido(uno: str, otro: str) -> float:
+    """0 a 1 entre dos nombres ya normalizados; los números distintos son cosas distintas."""
+    if _numeros(uno) != _numeros(otro):
+        return 0.0
+    letras = SequenceMatcher(None, uno, otro, autojunk=False).ratio()
+    palabras, otras = set(uno.split()), set(otro.split())
+    raices, otras_raices = {p[:6] for p in palabras}, {p[:6] for p in otras}
+    contenido = 0.7 if raices <= otras_raices or otras_raices <= raices else 0.0
+    return max(letras, contenido)
+
+
+def _buscar(nombre: str, clase: str, entidades: Sequence[Entidad]) -> tuple[Entidad | None, str]:
+    """La entidad que ya sirve y cómo se parece: igual, errata o parecido."""
+    buscado = " ".join(llano(nombre).split())
+    mejor: tuple[float, Entidad] | None = None
+    for entidad in entidades:
+        for forma in (entidad.nombre, *entidad.alias):
+            otra = " ".join(llano(forma).split())
+            if otra == buscado:
+                return entidad, "igual"
+            # Dos personas o dos fechas parecidas son dos: solo lo del mismo tipo se compara.
+            if entidad.clase != clase:
+                continue
+            nota = _parecido(buscado, otra)
+            if mejor is None or nota > mejor[0]:
+                mejor = nota, entidad
+    if mejor is None or mejor[0] < PARECIDO:
+        return None, ""
+    errata = mejor[0] >= ERRATA and len(buscado) >= LARGO_PARA_ERRATA
+    return mejor[1], "errata" if errata else "parecido"
+
+
+def resolver(catalogo: Catalogo, valores: Sequence[Valor]) -> Resolucion:
+    entidades = list(catalogo.entidades)
+    dimensiones = {llano(d.nombre): d for d in catalogo.dimensiones}
+    asignados: dict[UUID, Asignado] = {}
+    nuevas: list[Entidad] = []
+    nuevas_dimensiones: list[Dimension] = []
+    alias: list[tuple[UUID, str]] = []
+    for valor in valores:
+        dicho = valor.origen != "inferido"
+        estado = "confirmada" if dicho else "propuesta"
+        entidad, como = _buscar(valor.nombre, valor.clase, entidades)
+        if como == "errata":
+            alias.append((entidad.id, valor.nombre))  # type: ignore[union-attr]
+        elif como == "parecido":
+            estado = "propuesta"
+        if entidad is None:
+            dimension = dimensiones.get(llano(valor.dimension)) if valor.dimension else None
+            cabe = len(nuevas_dimensiones) < DIMENSIONES_NUEVAS_POR_ENVIO
+            if dimension is None and valor.dimension and dicho and cabe:
+                dimension = Dimension(uuid7(), valor.dimension)
+                dimensiones[llano(valor.dimension)] = dimension
+                nuevas_dimensiones.append(dimension)
+            destino = dimension.id if dimension else None
+            entidad = Entidad(uuid7(), valor.nombre, destino, valor.clase)
+            entidades.append(entidad)
+            nuevas.append(entidad)
+        asignados.setdefault(
+            entidad.id, Asignado(entidad, estado, valor.confianza, valor.evidencia)
+        )
+    return Resolucion(
+        tuple(asignados.values()), tuple(nuevas), tuple(nuevas_dimensiones), tuple(alias)
+    )

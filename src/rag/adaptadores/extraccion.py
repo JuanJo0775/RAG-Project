@@ -56,7 +56,9 @@ def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
 def _comprobar_tamano(ruta: Path) -> None:
     with zipfile.ZipFile(ruta) as paquete:
         partes = paquete.infolist()
-    if len(partes) > MAXIMO_DE_PARTES:
+    # Entradas que comparten octetos harían descomprimir lo mismo miles de veces.
+    comprimido = sum(parte.compress_size for parte in partes)
+    if len(partes) > MAXIMO_DE_PARTES or comprimido > ruta.stat().st_size:
         raise DocumentoExcesivo()
     total = 0
     try:

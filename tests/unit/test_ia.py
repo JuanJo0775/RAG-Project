@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -132,5 +133,14 @@ def test_un_zip_que_miente_sobre_su_tamano_se_rechaza(tmp_path: Path) -> None:
         inicio = datos.index(firma) + donde
         datos[inicio : inicio + 4] = (10).to_bytes(4, "little")  # dice pesar 10 octetos
     ruta.write_bytes(bytes(datos))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)
+
+
+def test_un_zip_con_entradas_solapadas_se_rechaza_sin_descomprimirlas(tmp_path: Path) -> None:
+    ruta = tmp_path / "solapado.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", hashlib.shake_256(b"ficticio").digest(10_000))
+        paquete.filelist.extend([paquete.filelist[0]] * 20)  # 21 entradas, los mismos octetos
     with pytest.raises(DocumentoExcesivo):
         extraer_texto("word", ruta)

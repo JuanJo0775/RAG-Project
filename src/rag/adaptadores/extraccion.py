@@ -27,6 +27,9 @@ MAXIMO_DE_ARCHIVOS_EN_ZIP = 100
 # Solo el nombre canónico, sin ceros delante: cada diapositiva tiene una única forma de llamarse.
 _DIAPOSITIVA = re.compile(r"ppt/slides/slide([1-9][0-9]{0,3})\.xml")
 MAXIMO_DE_HONDURA = 200
+# Una real pesa decenas de KB. El tope va antes de analizar: el lector guarda cada nombre
+# distinto de elemento y atributo, y eso ya no se puede frenar desde sus avisos.
+MAXIMO_POR_DIAPOSITIVA = 2 * 1024 * 1024
 
 
 class DocumentoExcesivo(ValueError):
@@ -150,6 +153,8 @@ class _Diapositiva:
 
 def _xml(paquete: zipfile.ZipFile, nombre: str) -> list[str]:
     """Los párrafos de una diapositiva."""
+    if paquete.getinfo(nombre).file_size > MAXIMO_POR_DIAPOSITIVA:
+        raise DocumentoExcesivo()
     return _Diapositiva().leer(paquete.read(nombre))
 
 

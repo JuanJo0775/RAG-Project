@@ -247,7 +247,13 @@ def test_un_espacio_de_nombres_enorme_no_se_copia_en_cada_elemento(tmp_path: Pat
 
 
 def test_un_texto_partido_en_millones_de_trozos_no_se_acumula(tmp_path: Path) -> None:
-    xml = '<a:p xmlns:a="http://a"><a:t>' + "x\n" * 1_000_000 + "</a:t></a:p>"
+    xml = '<a:p xmlns:a="http://a"><a:t>' + "x\n" * 500_000 + "</a:t></a:p>"
     texto, memoria = _memoria_al_leer(_pptx(tmp_path, slide1=xml.encode()))
     assert len(texto) == MAXIMO_DE_TEXTO
     assert memoria < 20 * 1024 * 1024
+
+
+def test_una_diapositiva_demasiado_grande_no_llega_al_analizador_de_xml(tmp_path: Path) -> None:
+    nombres = "".join(f"<e{i}/>" for i in range(300_000))  # nombres distintos: cada uno ocupa
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", _pptx(tmp_path, slide1=f"<x>{nombres}</x>".encode()))

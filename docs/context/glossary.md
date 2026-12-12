@@ -50,3 +50,7 @@ Registro inmutable de algo que pasó.
 
 ## Pregunta y aviso
 La pregunta espera respuesta; el aviso informa una decisión ya tomada (AC-09).
+
+## Contexto de conversación
+Lo que una persona envía seguido a un espacio; se organiza junto.
+Avoid: lote, sesión.

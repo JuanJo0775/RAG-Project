@@ -2,7 +2,7 @@
 
 import logging
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -90,6 +90,7 @@ class Pantallas:
         despertar: Callable[[], None] | None = None,
         control: Control | None = None,
         analiza: bool = False,
+        al_cerrar_envio: Callable[[UUID, str], Awaitable[None]] | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -106,7 +107,9 @@ class Pantallas:
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
-        self._guardado = PantallasDeGuardado(espacios, canal, reloj) if espacios else None
+        self._guardado = (
+            PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
+        )
 
     async def esperando_codigo(self, persona: Persona) -> bool:
         return await self._control.esperando(persona) if self._control else False
@@ -309,13 +312,15 @@ class Pantallas:
                 await self._entregar_texto(mensaje, guardado, texto)
                 return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
+            if guardado.titulo:
+                pie = f"{guardado.titulo}\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
 
     async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
         """Una nota, o la transcripción de un audio ya borrado (AC-12)."""
-        encabezado = f"📝 {guardado.nombre} · {fecha_corta(guardado.fecha)}"
+        encabezado = f"📝 {guardado.visible} · {fecha_corta(guardado.fecha)}"
         if len(texto) <= TEXTO_EN_UN_MENSAJE:
             entero = f"{esc(encabezado)}\n\n{esc(texto)}"
             await self._canal.enviar(mensaje.conversacion, entero)

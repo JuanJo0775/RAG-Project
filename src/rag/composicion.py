@@ -6,8 +6,10 @@ import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 from starlette.applications import Starlette
@@ -25,6 +27,7 @@ from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.rclone import CuentaRclone
@@ -35,13 +38,14 @@ from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
 from rag.aplicacion.mantenimiento import Mantenimiento
+from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.reloj import Reloj
-from rag.trabajadores.analisis import TrabajadorDeAnalisis
+from rag.trabajadores.cola import TrabajadorDeCola
 from rag.trabajadores.conservacion import Trabajador
 from rag.trabajadores.mantenimiento import TrabajadorDeMantenimiento
 
@@ -108,6 +112,7 @@ def _analisis(
     cuentas: Sequence[CuentaDeAlmacen],
     canal: Canal,
     reloj: Reloj,
+    organizacion: OrganizacionPostgres,
 ) -> _Lectura:
     """Sin clave no se analiza nada: lo recibido queda en cola hasta que la haya."""
     if datos.ia is None:
@@ -126,8 +131,30 @@ def _analisis(
         datos.ia.modelo,
         datos.ia.verificador,
     )
-    trabajador = TrabajadorDeAnalisis(analizador, reloj)
-    return _Lectura(trabajador.despertar, (trabajador.ejecutar,), (ia.cerrar,))
+    propia = IAGemini(datos.ia.organizar, cliente)
+    organizador = Organizador(organizacion, propia, canal, reloj, datos.ia.modelo)
+    organiza = TrabajadorDeCola(organizador, reloj, "organizacion")
+    # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
+    entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
+
+    def despertar() -> None:
+        entiende.despertar()
+        organiza.despertar()
+
+    return _Lectura(despertar, (entiende.ejecutar, organiza.ejecutar), (ia.cerrar, propia.cerrar))
+
+
+def _cierre_de_envio(
+    organizacion: OrganizacionPostgres, lectura: _Lectura
+) -> Callable[[UUID, str], Awaitable[None]]:
+    """Al terminar de guardar no se espera a la inactividad para organizar."""
+
+    async def cerrar(espacio_id: UUID, conversacion: str) -> None:
+        await organizacion.terminar_envio(espacio_id, conversacion)
+        if lectura.despertar:
+            lectura.despertar()
+
+    return cerrar
 
 
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
@@ -150,7 +177,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
-    bandeja = BandejaPostgres(url, datos.almacen.copias)
+    ventana = timedelta(minutes=datos.contexto_minutos)
+    bandeja = BandejaPostgres(url, datos.almacen.copias, ventana)
+    organizacion = OrganizacionPostgres(url, ventana)
     repositorio = RepositorioPostgres(url)
     almacen = Almacen(
         cuentas,
@@ -163,6 +192,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     mantenimiento = TrabajadorDeMantenimiento(
         Mantenimiento(MantenimientoPostgres(url), cuentas, reloj, almacen, repositorio), reloj
     )
+    lectura = _analisis(
+        datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
+    )
+
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -175,6 +208,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         espacios=EspaciosPostgres(url),
         despertar=mantenimiento.despertar,
         analiza=datos.ia is not None,
+        al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),
@@ -186,7 +220,6 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
-    lectura = _analisis(datos, url, cliente, almacen, repositorio, cuentas, canal, reloj)
     trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()

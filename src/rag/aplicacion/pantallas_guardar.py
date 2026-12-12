@@ -1,5 +1,6 @@
 """«📥 Guardar»: elegir el espacio, enviar de todo y cerrar. Ahí lo escrito se guarda."""
 
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from rag.aplicacion.menus import MENU_GUARDANDO, menu_de
@@ -18,7 +19,14 @@ TOQUES_DE_CONSULTA = {"arc", "arch", "pag", "ver", "nada"}
 
 
 class PantallasDeGuardado:
-    def __init__(self, espacios: Espacios, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        espacios: Espacios,
+        canal: Canal,
+        reloj: Reloj,
+        al_cerrar: Callable[[UUID, str], Awaitable[None]] | None = None,
+    ) -> None:
+        self._al_cerrar = al_cerrar  # lo enviado ya se puede organizar
         self._espacios = espacios
         self._canal = canal
         self._reloj = reloj
@@ -76,6 +84,8 @@ class PantallasDeGuardado:
 
     async def cerrar(self, persona: Persona, mensaje: Mensaje, aviso: str = CERRADO) -> None:
         await self._espacios.guardar_hasta(persona, None)
+        if self._al_cerrar:
+            await self._al_cerrar(persona.espacio_id, mensaje.conversacion)
         await self._decir(mensaje, aviso, menu=menu_de(persona))
 
     async def terminar(self, persona: Persona, mensaje: Mensaje) -> None:

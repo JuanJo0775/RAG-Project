@@ -1,7 +1,7 @@
 """Archivo original y sus copias en el grupo de cuentas (C02)."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 COPIAS = 1  # por defecto; con 2, van en proveedores distintos (ADR-022)
@@ -31,8 +31,15 @@ class Guardado:
     archivo_id: UUID
     nombre: str
     tipo: str  # el del adjunto con que llegó
-    fecha: datetime
+    fecha: datetime  # cuándo llegó
     quien: str
+    titulo: str = ""  # el que se le puso al organizar, si no es el nombre
+    acontecio: date | None = None  # cuándo ocurrió, si se sabe
+    precision: str | None = None  # dia, mes o anio
+
+    @property
+    def visible(self) -> str:
+        return self.titulo or self.nombre
 
 
 @dataclass(frozen=True)

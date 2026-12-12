@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import tracemalloc
 import zipfile
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from rag.adaptadores.extraccion import (
     MAXIMO_DE_TEXTO,
     MAXIMO_DESCOMPRIMIDO,
     DocumentoExcesivo,
+    abrir_zip,
     extraer_texto,
 )
 from rag.adaptadores.gemini import IAGemini
@@ -144,3 +146,108 @@ def test_un_zip_con_entradas_solapadas_se_rechaza_sin_descomprimirlas(tmp_path: 
         paquete.filelist.extend([paquete.filelist[0]] * 20)  # 21 entradas, los mismos octetos
     with pytest.raises(DocumentoExcesivo):
         extraer_texto("word", ruta)
+
+
+def _diapositiva(*lineas: str) -> str:
+    parrafos = "".join(f"<a:p><a:r><a:t>{linea}</a:t></a:r></a:p>" for linea in lineas)
+    return f'<p:sld xmlns:a="http://a" xmlns:p="http://p">{parrafos}</p:sld>'
+
+
+def test_rqf07_de_una_presentacion_salen_diapositivas_y_notas_en_orden(tmp_path: Path) -> None:
+    ruta = tmp_path / "charla.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("ppt/slides/slide10.xml", _diapositiva("cierre"))
+        paquete.writestr("ppt/slides/slide2.xml", _diapositiva("agenda", "taller ficticio"))
+        paquete.writestr("ppt/notesSlides/notesSlide2.xml", _diapositiva("recordar saludo"))
+    assert extraer_texto("diapositivas", ruta) == (
+        "# Diapositiva 2\nagenda\ntaller ficticio\nNotas: recordar saludo\n# Diapositiva 10\ncierre"
+    )
+
+
+def test_una_presentacion_con_dtd_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "mala.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("ppt/slides/slide1.xml", '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", ruta)
+
+
+def test_un_zip_se_abre_sin_usar_sus_nombres_como_rutas(tmp_path: Path) -> None:
+    ruta, destino = tmp_path / "a.zip", tmp_path / "destino"
+    destino.mkdir()
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("../../fuera.txt", "uno")
+        paquete.writestr("carpeta/", "")
+        paquete.writestr("carpeta/dos.txt", "dos")
+        paquete.writestr("secreto.txt", "tres")
+        paquete.filelist[-1].flag_bits |= 1  # dice estar cifrado
+    partes = abrir_zip(ruta, destino)
+    assert [nombre for nombre, _ in partes] == ["fuera.txt", "carpeta/dos.txt", "secreto.txt"]
+    assert partes[2][1] is None  # con contraseña: solo se sabe que está
+    for _, parte in partes[:2]:
+        assert parte is not None and parte.parent == destino
+    assert not (tmp_path / "fuera.txt").exists()
+
+
+def test_un_zip_que_al_abrirse_ocupa_demasiado_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "bomba.zip"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("ceros.bin", bytes(61 * 1024 * 1024))
+    with pytest.raises(DocumentoExcesivo):
+        abrir_zip(ruta, tmp_path)
+
+
+def _pptx(tmp_path: Path, **partes: bytes) -> Path:
+    ruta = tmp_path / "x.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        for nombre, datos in partes.items():
+            paquete.writestr(f"ppt/slides/{nombre}.xml", datos)
+    return ruta
+
+
+def test_un_dtd_escrito_en_utf16_tambien_se_rechaza(tmp_path: Path) -> None:
+    xml = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "bb">]><x>&a;</x>'
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode("utf-16")))
+
+
+def test_parrafos_anidados_no_multiplican_el_texto(tmp_path: Path) -> None:
+    xml = '<a:p xmlns:a="http://a">' + "<a:p>" * 40 + "<a:t>uno</a:t>" + "</a:p>" * 41
+    texto = extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode()))
+    assert texto == "# Diapositiva 1\nuno"
+
+
+def test_un_xml_demasiado_hondo_se_rechaza(tmp_path: Path) -> None:
+    xml = "<x>" * 5000 + "</x>" * 5000
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode()))
+
+
+def test_cada_diapositiva_se_lee_una_sola_vez(tmp_path: Path) -> None:
+    ruta = _pptx(tmp_path, slide1=_diapositiva("uno").encode(), slide01=b"<no-es-una/>")
+    with zipfile.ZipFile(ruta, "a") as paquete, pytest.warns(UserWarning):
+        paquete.writestr("ppt/slides/slide1.xml", _diapositiva("uno"))  # nombre repetido
+    assert extraer_texto("diapositivas", ruta) == "# Diapositiva 1\nuno"
+
+
+def _memoria_al_leer(ruta: Path) -> tuple[str, int]:
+    tracemalloc.start()
+    try:
+        texto = extraer_texto("diapositivas", ruta)
+        return texto, tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_un_espacio_de_nombres_enorme_no_se_copia_en_cada_elemento(tmp_path: Path) -> None:
+    hijos = "".join(f"<n:e{i}/>" for i in range(2000))
+    xml = f'<x xmlns:n="http://{"a" * 100_000}">{hijos}</x>'
+    _, memoria = _memoria_al_leer(_pptx(tmp_path, slide1=xml.encode()))
+    assert memoria < 20 * 1024 * 1024
+
+
+def test_un_texto_partido_en_millones_de_trozos_no_se_acumula(tmp_path: Path) -> None:
+    xml = '<a:p xmlns:a="http://a"><a:t>' + "x\n" * 1_000_000 + "</a:t></a:p>"
+    texto, memoria = _memoria_al_leer(_pptx(tmp_path, slide1=xml.encode()))
+    assert len(texto) == MAXIMO_DE_TEXTO
+    assert memoria < 20 * 1024 * 1024

@@ -15,8 +15,9 @@ from pathlib import Path
 
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import llano
+from rag.dominio.cuota import LIMITE_DEL_CANAL
 
-MAXIMO_A_LA_IA = 14 * 1024 * 1024  # la petición admite 20 MB y en base64 crece un tercio
+MAXIMO_A_LA_IA = LIMITE_DEL_CANAL  # medido el 2026-12-12: la petición admite 22 MB de archivo
 SILENCIO_EN_LOS_EXTREMOS_S = 10.0
 HUECO_MAXIMO_S = 60.0
 INAUDIBLE_MAXIMO = 0.05
@@ -31,7 +32,7 @@ VENTANA_S = 60.0  # y en cada minuto, no solo en total
 PALABRAS_POR_SEGUNDO_EN_VENTANA = 0.25
 
 _POR_EXTENSION = {"pdf": "pdf", "docx": "word", "xlsx": "hoja", "csv": "texto", "txt": "texto"}
-_POR_EXTENSION["md"] = "texto"
+_POR_EXTENSION |= {"md": "texto", "pptx": "diapositivas", "zip": "zip"}
 
 
 def clase_de(tipo: str, nombre: str) -> str | None:

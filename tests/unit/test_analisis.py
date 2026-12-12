@@ -16,7 +16,9 @@ def test_rqf07_la_clase_sale_del_tipo_y_del_nombre() -> None:
     assert clase_de("documento", "notas.xlsx") == "hoja"
     assert clase_de("documento", "datos.csv") == "texto"
     assert clase_de("documento", "leeme.txt") == "texto"
-    assert clase_de("documento", "clase.pptx") is None  # va en la parte 1B
+    assert clase_de("documento", "charla.PPTX") == "diapositivas"
+    assert clase_de("documento", "fotos.zip") == "zip"
+    assert clase_de("documento", "clase.rar") is None  # va en la parte 1B
 
 
 def test_rqf08_la_duracion_de_un_wav_y_de_un_ogg(tmp_path: Path) -> None:

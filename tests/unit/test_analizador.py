@@ -3,6 +3,7 @@
 import asyncio
 import io
 import wave
+import zipfile
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 from uuid import UUID, uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
+from rag.adaptadores.extraccion import abrir_zip
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.puertos.analisis import Trabajo
@@ -120,6 +122,7 @@ class Escena:
             self.canal,
             self.reloj,
             lambda clase, ruta: ruta.read_text(encoding="utf-8"),
+            abrir_zip,
             "ligero",
             "segundo",
         )
@@ -274,3 +277,55 @@ def test_rqf13_un_archivo_que_siempre_falla_deja_de_intentarse(tmp_path: Path) -
     escena.correr()
     assert escena.cola.cerrados[foto] == ("fallida", "demasiados intentos")
     assert escena.ia.pedidos == [] and escena.cola.descartados == [audio]  # borrar sí termina
+
+
+def _zip(**partes: bytes) -> bytes:
+    salida = io.BytesIO()
+    with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as paquete:
+        for nombre, datos in partes.items():
+            paquete.writestr(nombre.replace("__", "."), datos)
+    return salida.getvalue()
+
+
+def test_rqf07_de_un_zip_se_entiende_cada_archivo_y_no_se_borra_nada(tmp_path: Path) -> None:
+    escena = Escena(
+        _segmentos(),
+        Respuesta({"descripcion": "Un cuadro rojo", "texto": ""}, True),
+        Respuesta({"resumen": "Apuntes"}, True),
+    )
+    contenido = _zip(
+        voz__wav=_wav(9),
+        foto__jpg=b"\xff\xd8\xff ficticia",
+        notas__txt=b"texto de prueba",
+        raro__bin=b"0",
+    )
+    comprimido = escena.poner("zip", "curso.zip", contenido, tmp_path)
+    escena.correr()
+    resumen, texto, descartar, _ = escena.cola.guardados[comprimido]
+    assert resumen == "4 archivos: voz.wav, foto.jpg, notas.txt, raro.bin"
+    for dicho in ("## voz.wav", "reunión del taller", "Un cuadro rojo", "texto de prueba"):
+        assert dicho in texto
+    assert descartar is False and escena.cuenta.objetos
+    assert "Listo" in escena.canal.textos("100")[-1]
+
+
+def test_rqf10_un_zip_roto_o_excesivo_no_se_reintenta(tmp_path: Path) -> None:
+    escena = Escena()
+    roto = escena.poner("zip", "a.zip", b"PK no es un zip", tmp_path)
+    escena.correr()
+    assert escena.cola.cerrados[roto] == ("fallida", "ilegible")
+
+
+def test_rqf10_un_archivo_malo_o_enorme_dentro_del_zip_no_echa_a_perder_el_resto(
+    tmp_path: Path,
+) -> None:
+    escena = Escena(ErrorDeIA("400", False))
+    contenido = _zip(
+        rota__jpg=b"\xff\xd8\xff rota",
+        enorme__jpg=b"\xff\xd8\xff" + bytes(21 * 1024 * 1024),
+        notas__txt=b"texto de prueba",
+    )
+    comprimido = escena.poner("zip", "a.zip", contenido, tmp_path)
+    escena.correr()
+    assert "texto de prueba" in escena.cola.guardados[comprimido][1]
+    assert len(escena.ia.pedidos) == 1  # la enorme no se envía

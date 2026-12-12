@@ -3,12 +3,14 @@
 La duración se mide en el archivo, no se le cree al modelo. Ante cualquier duda, el audio se queda.
 """
 
+import math
 import re
 import struct
 import wave
 from contextlib import suppress
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from itertools import pairwise
 from pathlib import Path
 
 from rag.dominio.archivo import categoria
@@ -21,6 +23,10 @@ INAUDIBLE_MAXIMO = 0.05
 REPETICIONES_MAXIMAS = 5
 COINCIDENCIA_MINIMA = 0.90
 MARCA_INAUDIBLE = "[inaudible]"
+HOLGURA_DE_TIEMPOS_S = 2.0
+# Se habla a 2 o 3 palabras por segundo; muy por debajo, falta texto.
+PALABRAS_POR_SEGUNDO_MINIMAS = 0.5
+AUDIO_CORTO_S = 10.0
 
 _POR_EXTENSION = {"pdf": "pdf", "docx": "word", "xlsx": "hoja", "csv": "texto", "txt": "texto"}
 _POR_EXTENSION["md"] = "texto"
@@ -96,10 +102,22 @@ def _palabras(texto: str) -> list[str]:
 
 
 def _cubre(segmentos: tuple[Segmento, ...], duracion: float) -> bool:
+    """Ante un tiempo imposible, desordenado o un tramo enorme, se entiende que no cubre."""
+    if not segmentos:
+        return False
+    for s in segmentos:
+        if not (math.isfinite(s.inicio) and math.isfinite(s.fin)):
+            return False
+        if not 0 <= s.inicio <= s.fin <= duracion + HOLGURA_DE_TIEMPOS_S:
+            return False
+        if s.fin - s.inicio > HUECO_MAXIMO_S:
+            return False
     margen = max(SILENCIO_EN_LOS_EXTREMOS_S, duracion * 0.05)
     if segmentos[0].inicio > margen or segmentos[-1].fin < duracion - margen:
         return False
-    return all(b.inicio - a.fin <= HUECO_MAXIMO_S for a, b in zip(segmentos, segmentos[1:]))
+    return all(
+        a.inicio <= b.inicio and b.inicio - a.fin <= HUECO_MAXIMO_S for a, b in pairwise(segmentos)
+    )
 
 
 def _repetida(segmentos: tuple[Segmento, ...]) -> bool:
@@ -121,10 +139,13 @@ def verificar(primera: Transcripcion, segunda: Transcripcion, duracion: float | 
     palabras = _palabras(primera.texto)
     if not palabras:
         return [*motivos, "vacia"]
-    if duracion is None:
+    if duracion is None or not math.isfinite(duracion) or duracion <= 0:
         motivos.append("sin_duracion")
-    elif not _cubre(primera.segmentos, duracion):
-        motivos.append("no_cubre")
+    else:
+        if not (_cubre(primera.segmentos, duracion) and _cubre(segunda.segmentos, duracion)):
+            motivos.append("no_cubre")
+        if duracion > AUDIO_CORTO_S and len(palabras) < duracion * PALABRAS_POR_SEGUNDO_MINIMAS:
+            motivos.append("poca_densidad")
     if _repetida(primera.segmentos):
         motivos.append("repetida")
     if primera.texto.lower().count(MARCA_INAUDIBLE) > len(palabras) * INAUDIBLE_MAXIMO:

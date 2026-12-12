@@ -71,3 +71,30 @@ def test_rqf08_cada_fallo_tiene_su_motivo() -> None:
 def test_rqf08_tildes_mayusculas_y_puntuacion_no_cuentan_como_diferencia() -> None:
     otra = _t((0, 12, BUENA.texto.upper().replace("Ó", "O") + "."))
     assert verificar(BUENA, otra, 12) == []
+
+
+def test_rqf08_tiempos_imposibles_no_autorizan_a_borrar() -> None:
+    nan = float("nan")
+    for tramos in (
+        ((nan, nan, FRASE),),
+        ((0, nan, FRASE),),
+        ((0, float("inf"), FRASE),),
+        ((-5, 10, FRASE),),
+        ((10, 2, FRASE),),
+        ((0, 500, FRASE),),  # más largo que el audio
+        ((6, 12, FRASE), (0, 6, FRASE)),  # desordenados
+    ):
+        rara = _t(*tramos)
+        assert "no_cubre" in verificar(rara, rara, 12), tramos
+
+
+def test_rqf08_un_tramo_que_dice_cubrirlo_todo_con_pocas_palabras_no_vale() -> None:
+    perezosa = _t((0, 600, FRASE))  # diez minutos «cubiertos» con una sola frase
+    assert "no_cubre" in verificar(perezosa, perezosa, 600)
+    rala = _t(*((i * 50, i * 50 + 50, "sí claro") for i in range(12)))
+    assert "poca_densidad" in verificar(rala, rala, 600)
+
+
+def test_rqf08_la_segunda_escucha_tambien_tiene_que_cubrir_el_audio() -> None:
+    corta = _t((0, 3, BUENA.texto))
+    assert "no_cubre" in verificar(BUENA, corta, 40)

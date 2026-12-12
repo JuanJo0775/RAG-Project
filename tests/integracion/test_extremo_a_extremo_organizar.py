@@ -168,3 +168,41 @@ def test_rqf19_una_version_nueva_se_confirma_y_su_dato_queda_vigente(
             ("2026-08-15", "sustituida"),
             ("2026-08-22", "vigente"),
         ]
+
+
+class ChatQueCorrige(ChatQueOrganiza):
+    def recibir(self, pedido: httpx.Request) -> httpx.Response:
+        if "corrige cómo quedaron" in pedido.content.decode("utf-8", "ignore"):
+            fecha = {"valor": "2026-07-10", "precision": "dia"}
+            cambios = {"titulo": "Salida al museo", "fecha": fecha}
+            parte = {"text": json.dumps(cambios)}
+            candidato = {"content": {"parts": [parte]}, "finishReason": "STOP"}
+            return httpx.Response(200, json={"candidates": [candidato]})
+        return super().recibir(pedido)
+
+
+def test_rqf42_responder_al_aviso_corrige_lo_organizado(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(base_2c, "Chat", ChatQueCorrige)  # type: ignore[attr-defined]
+    entorno = {"RAG_GEMINI_API_KEY_TRANSCRIBIR": "clave-inventada"}
+    with base_2c.bot(base, tmp_path, ejecutable, entorno) as chat:
+        chat.enviar("100", text="/start")
+        chat.ver("100", "Hola")
+        chat.enviar("100", text="📥 Guardar")
+        chat.ver("100", "Guardando en")
+        chat.enviar("100", text=NOTA)
+        chat.ver("100", "1 nota")
+        chat.enviar("100", text="✅ Terminar")
+        chat.ver("100", "Organizado")
+        antes = len(chat.salida)
+        # El simulador da message_id 1 a todo lo que el bot envía.
+        chat.enviar("100", text="fue el 10, la salida", reply_to_message={"message_id": 1})
+        chat.ver("100", "Corregido", antes)
+    with psycopg.connect(base) as c:
+        assert c.execute("SELECT titulo, fecha::text, titulo_origen FROM elemento").fetchall() == [
+            ("Salida al museo", "2026-07-10", "usuario")
+        ]

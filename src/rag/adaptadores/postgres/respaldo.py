@@ -22,6 +22,8 @@ TABLAS = (
     "elemento",
     "version",
     "afirmacion",
+    "mensaje_ligado",
+    "aclaracion",
     "relacion",
     "pregunta",
     "uso_ia",

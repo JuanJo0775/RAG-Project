@@ -22,6 +22,7 @@ from rag.aplicacion.menus import (
     menu_de,
 )
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
+from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
@@ -73,7 +74,7 @@ AYUDA_IA = (
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
     "cuando compruebo que está completa.\n"
     "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
-    "/deshacer: lo último que organicé."
+    "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -96,6 +97,7 @@ class Pantallas:
         analiza: bool = False,
         al_cerrar_envio: Callable[[UUID, str], Awaitable[None]] | None = None,
         preguntas: RepositorioDePreguntas | None = None,
+        correcciones: PantallasDeCorreccion | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -108,6 +110,7 @@ class Pantallas:
         self._control = control
         self._ayuda = AYUDA_TEXTO + (AYUDA_IA if analiza else "")
         self._despertar = despertar
+        self._correcciones = correcciones
         self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
         self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
         self._espacios = (
@@ -217,6 +220,9 @@ class Pantallas:
             await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        # Responder a algo guardado es corregirlo o contestar, no buscar (RQF-05).
+        if self._correcciones and await self._correcciones.atender(persona, mensaje):
+            return
         if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
             return
         if persona.rol == ADMINISTRADOR:
@@ -315,7 +321,7 @@ class Pantallas:
         detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
         es_nota = guardado.tipo == "nota"
         if detalle and (detalle.descartado or (es_nota and detalle.texto)):
-            await self._entregar_texto(mensaje, guardado, detalle.texto)
+            await self._entregar_texto(persona, mensaje, guardado, detalle.texto)
             return
         with tempfile.TemporaryDirectory() as temporal:
             destino = Path(temporal) / "original"
@@ -327,7 +333,7 @@ class Pantallas:
                 return
             if es_nota:  # sin análisis (espacio sensible o aún pendiente)
                 texto = destino.read_text(encoding="utf-8")
-                await self._entregar_texto(mensaje, guardado, texto)
+                await self._entregar_texto(persona, mensaje, guardado, texto)
                 return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
             if guardado.titulo:
@@ -336,14 +342,28 @@ class Pantallas:
                 pie = f"⏳ Versión anterior: hay una más nueva.\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
-            await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
+            enviado = await self._canal.enviar_archivo(
+                mensaje.conversacion, destino, guardado.nombre, pie
+            )
+            await self._ligar(persona, mensaje, guardado, enviado)
 
-    async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
+    async def _ligar(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, enviado: str
+    ) -> None:
+        if self._correcciones:
+            await self._correcciones.ligar(
+                persona, mensaje.conversacion, enviado, guardado.archivo_id
+            )
+
+    async def _entregar_texto(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, texto: str
+    ) -> None:
         """Una nota, o la transcripción de un audio ya borrado (AC-12)."""
         encabezado = f"📝 {guardado.visible} · {fecha_corta(guardado.fecha)}"
         if len(texto) <= TEXTO_EN_UN_MENSAJE:
             entero = f"{esc(encabezado)}\n\n{esc(texto)}"
-            await self._canal.enviar(mensaje.conversacion, entero)
+            enviado = await self._canal.enviar(mensaje.conversacion, entero)
+            await self._ligar(persona, mensaje, guardado, enviado)
             return
         nombre = f"{guardado.nombre.rsplit('.', 1)[0]}.txt"
         with tempfile.TemporaryDirectory() as temporal:

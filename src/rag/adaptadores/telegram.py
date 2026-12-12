@@ -57,6 +57,11 @@ def _adjuntos(mensaje: dict[str, Any]) -> list[Adjunto]:
     return []
 
 
+def _citado(mensaje: dict[str, Any]) -> str:
+    citado = mensaje.get("reply_to_message")
+    return str(int(citado["message_id"])) if citado else ""
+
+
 def traducir(actualizacion: object) -> Mensaje | None:
     """None si no es un mensaje nuevo ni un botón tocado que se pueda entender."""
     try:
@@ -76,6 +81,7 @@ def traducir(actualizacion: object) -> Mensaje | None:
             adjuntos=() if toque else tuple(_adjuntos(mensaje)),
             toque=str(toque["id"]) if toque else "",
             dato=str(toque.get("data", "")) if toque else "",
+            responde_a="" if toque else _citado(mensaje),
         )
     except KeyError, TypeError, ValueError, IndexError, AttributeError:
         return None
@@ -178,11 +184,12 @@ class CanalTelegram:
         except ErrorDeCanal:
             logging.getLogger(__name__).info("accion_no_enviada", exc_info=True)
 
-    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
+    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> str:
         contenido = await asyncio.to_thread(ruta.read_bytes)
         datos: dict[str, object] = {"chat_id": conversacion, "caption": pie}
         # Como documento: vuelve tal cual se guardó, sin que el canal lo recomprima.
-        await self._llamar("sendDocument", datos, {"document": (nombre, contenido)})
+        resultado = await self._llamar("sendDocument", datos, {"document": (nombre, contenido)})
+        return str(resultado.get("message_id", "")) if isinstance(resultado, dict) else ""
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         await self._llamar(

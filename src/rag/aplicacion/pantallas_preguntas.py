@@ -53,7 +53,7 @@ def texto_de(pregunta: Pregunta) -> str:
     return _partes(pregunta)[0]
 
 
-def _al_responder(pregunta: Pregunta, si: bool) -> str:
+def al_responder(pregunta: Pregunta, si: bool) -> str:
     if not si:
         return _partes(pregunta)[3]
     dicho = esc(legible(pregunta.dicho))
@@ -130,7 +130,7 @@ class PantallasDePreguntas:
         if hecha is None:
             await self._decir(mensaje, "Esa pregunta ya estaba respondida.")
             return
-        texto = _al_responder(hecha, que == "s")
+        texto = al_responder(hecha, que == "s")
         mas = await self._preguntas.abiertas(persona)
         botones = ((Boton(f"❓ Siguiente ({len(mas)})", "preg:ver:"),),) if mas else ()
         await self._decir(mensaje, texto, botones)

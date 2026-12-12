@@ -163,3 +163,18 @@ def test_adr026_vaciar_se_lleva_lo_organizado(base: str) -> None:
     ejecutar(caso())
     for tabla in ("contexto", "elemento", "version", "entidad", "relacion", "dimension"):
         assert _contar(base, tabla) == 0, tabla
+
+
+def test_rnf31_solo_se_avisa_a_quien_sigue_en_el_espacio(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        repo = OrganizacionPostgres(base)
+        await _guardar(base, persona, "Acta.pdf", "documento", "1")
+        await _entender(base)
+        contexto = await _tomar(repo)
+        assert await repo.puede_recibir(contexto) is True
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE membresia SET baja = now()")
+        assert await repo.puede_recibir(contexto) is False
+
+    ejecutar(caso())

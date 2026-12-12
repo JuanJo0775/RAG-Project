@@ -69,6 +69,9 @@ class OrganizacionPostgres:
             fila = await cursor.fetchone()
         return bool(fila and fila[0])
 
+    async def puede_recibir(self, contexto: Contexto) -> bool:
+        return await sistema.puede_recibir(self._url, contexto.id)
+
     async def material(self, contexto: Contexto) -> Material:
         async with en_espacio(self._url, contexto.espacio_id) as c:
             cursor = await c.execute(

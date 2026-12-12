@@ -30,12 +30,16 @@ class Repositorio:
         self.reintentos: list[str] = []
         self.usos: list[tuple[str, str, int]] = []
         self.puede = True
+        self.puede_avisarse = True
 
     async def tomar(self, ahora: datetime) -> Contexto | None:
         return self.pendientes.pop(0) if self.pendientes else None
 
     async def permitido(self, espacio_id: UUID) -> bool:
         return self.puede
+
+    async def puede_recibir(self, contexto: Contexto) -> bool:
+        return self.puede_avisarse
 
     async def material(self, contexto: Contexto) -> Material:
         return self.material_
@@ -278,3 +282,10 @@ def test_rqf18_solo_una_pregunta_va_con_el_aviso() -> None:
     [(_, aviso)] = canal.nuevos
     assert aviso.count("❓") == 1 and "1 más en /pendientes" in aviso
     assert any(b.startswith("preg:s:") for b in canal.botones["100"])
+
+
+def test_rnf31_a_quien_ya_no_esta_en_el_espacio_no_se_le_avisa() -> None:
+    repo = Repositorio(FOTO)
+    repo.puede_avisarse = False
+    canal = _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Foto")]}))
+    assert repo.registro is not None and canal.nuevos == []

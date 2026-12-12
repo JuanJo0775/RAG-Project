@@ -53,6 +53,9 @@ class EnMemoria:
     async def permitido(self, espacio_id: UUID) -> bool:
         return True
 
+    async def puede_recibir(self, contexto: Contexto) -> bool:
+        return False
+
     async def material(self, contexto: Contexto) -> Material:
         return self.material_ or Material("", (), ())
 

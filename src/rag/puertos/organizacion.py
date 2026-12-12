@@ -81,6 +81,10 @@ class RepositorioDeOrganizacion(Protocol):
 
     async def material(self, contexto: Contexto) -> Material: ...
 
+    async def puede_recibir(self, contexto: Contexto) -> bool:
+        """Si quien lo envió sigue pudiendo entrar al espacio."""
+        ...
+
     async def catalogo(self, espacio_id: UUID) -> Catalogo:
         """Todo lo del espacio, lo más usado primero."""
         ...

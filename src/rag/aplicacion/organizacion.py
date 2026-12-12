@@ -346,5 +346,8 @@ class Organizador:
             texto += f"\n\n{texto_de(primera)}"
             texto += f"\n({resto} más en /pendientes)" if resto else ""
             botones = (*botones_de(primera), *botones)
+        # El aviso nombra cosas del espacio: pudo salir de él mientras se organizaba.
+        if not await self._repo.puede_recibir(contexto):
+            return
         with suppress(ErrorDeCanal):
             await self._canal.enviar(contexto.conversacion, texto, botones)

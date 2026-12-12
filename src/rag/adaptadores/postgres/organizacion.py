@@ -1,6 +1,7 @@
 """Contextos y lo organizado sobre PostgreSQL: cada espacio dentro de en_espacio (ADR-017)."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID, uuid7
 
@@ -141,9 +142,31 @@ class OrganizacionPostgres:
                     " WHERE id = %s AND NOT %s = ANY (alias)",
                     (alias, clave(alias), entidad_id, alias),
                 )
-            for ficha in registro.fichas:
-                await _guardar(c, espacio, ficha)
-        return registro
+            elementos = {
+                ficha.archivo_id: await _guardar(c, contexto, ficha) for ficha in registro.fichas
+            }
+            abiertas = []
+            for pregunta in registro.preguntas:
+                cursor = await c.execute(
+                    "INSERT INTO pregunta (id, espacio_id, contexto_id, conversacion, dicho,"
+                    " llano, entidad_id, elementos) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+                    " ON CONFLICT (espacio_id, llano, entidad_id) WHERE estado = 'abierta'"
+                    " DO UPDATE SET elementos = pregunta.elementos || EXCLUDED.elementos"
+                    " RETURNING id",
+                    (
+                        pregunta.id,
+                        espacio,
+                        contexto.id,
+                        contexto.conversacion,
+                        pregunta.dicho,
+                        clave(pregunta.dicho),
+                        pregunta.entidad.id,
+                        [elementos[a] for a in pregunta.elementos],
+                    ),
+                )
+                if await cursor.fetchone() == (pregunta.id,):
+                    abiertas.append(pregunta)
+        return replace(registro, preguntas=tuple(abiertas))
 
     async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
         async with en_espacio(self._url, espacio_id) as c:
@@ -190,7 +213,8 @@ async def _catalogo(c: psycopg.AsyncConnection) -> Catalogo:
     )
 
 
-async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -> None:
+async def _guardar(c: psycopg.AsyncConnection, contexto: Contexto, ficha: Ficha) -> UUID:
+    espacio_id = contexto.espacio_id
     cursor = await c.execute(
         "SELECT elemento_id FROM version WHERE archivo_id = %s", (ficha.archivo_id,)
     )
@@ -199,7 +223,7 @@ async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -
     if not fila:  # un archivo que vuelve a llegar ya es un elemento: no se pisa
         await c.execute(
             "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen, fecha, precision,"
-            " fecha_origen, llano) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            " fecha_origen, llano, contexto_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 elemento,
                 espacio_id,
@@ -209,6 +233,7 @@ async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -
                 ficha.precision,
                 ficha.fecha_origen,
                 ficha.llano,
+                contexto.id,
             ),
         )
         await c.execute(
@@ -218,8 +243,8 @@ async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -
     for asignado, tipo in ficha.valores:
         await c.execute(
             "INSERT INTO relacion (espacio_id, origen_tipo, origen_id, tipo, destino_tipo,"
-            " destino_id, estado, confianza, evidencia)"
-            " VALUES (%s, 'elemento', %s, %s, 'entidad', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            " destino_id, estado, confianza, evidencia, contexto_id) VALUES"
+            " (%s, 'elemento', %s, %s, 'entidad', %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
             (
                 espacio_id,
                 elemento,
@@ -228,5 +253,7 @@ async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -
                 asignado.estado,
                 asignado.confianza,
                 asignado.evidencia,
+                contexto.id,
             ),
         )
+    return UUID(str(elemento))

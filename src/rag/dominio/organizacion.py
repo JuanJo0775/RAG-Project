@@ -76,6 +76,7 @@ class Asignado:
     estado: str  # confirmada o propuesta
     confianza: float
     evidencia: str
+    dicho: str = ""  # el nombre que se usó, si solo se parece: es la duda que se pregunta
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,7 @@ def resolver(
             alias.append((entidad.id, valor.nombre))  # type: ignore[union-attr]
         elif como == "parecido":
             estado = "propuesta"
+        duda = valor.nombre if como == "parecido" else ""
         if entidad is None:
             dimension = dimensiones.get(eje) if eje else None
             cabe = len(nuevas_dimensiones) < dimensiones_libres
@@ -294,7 +296,7 @@ def resolver(
             entidades.append(entidad)
             nuevas.append(entidad)
         asignados.setdefault(
-            entidad.id, Asignado(entidad, estado, valor.confianza, valor.evidencia)
+            entidad.id, Asignado(entidad, estado, valor.confianza, valor.evidencia, duda)
         )
     con_alias = {e: tuple(a for i, a in alias if i == e) for e, _ in alias}
     despues = Catalogo(

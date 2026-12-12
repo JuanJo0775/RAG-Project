@@ -22,6 +22,7 @@ TABLAS = (
     "elemento",
     "version",
     "relacion",
+    "pregunta",
     "uso_ia",
     "contexto",
     "recepcion",

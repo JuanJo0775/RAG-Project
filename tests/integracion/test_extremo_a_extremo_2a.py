@@ -137,6 +137,7 @@ def test_alba_es_suspendida_reactivada_y_su_espacio_borrado_y_depurado(
         esperar(lambda: any("2 GB" in t for t in textos("400")))
         tocar("400", "esp:nuevo")
         tocar("400", f"esp:n:{10**9}")
+        esperar(lambda: any("¿Cómo se llamará?" in t for t in textos("400")))
         enviar("400", text="Proyecto")
         esperar(lambda: any("Creé «Proyecto»" in t for t in textos("400")))
         assert any("Creé «Proyecto»" in t for t in textos("400")), textos("400")[-3:]

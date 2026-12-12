@@ -10,7 +10,13 @@ from uuid import UUID
 from rag.aplicacion.menus import menu_de
 from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import gb
-from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
+from rag.dominio.espacios import (
+    DIAS_DE_PAPELERA,
+    TAMANO_MINIMO,
+    Reparto,
+    holgura,
+    huella_de_codigo,
+)
 from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
@@ -105,32 +111,30 @@ class PantallasDeEspacios:
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
         accion, _, dato = resto.partition(":")
-        if accion == "ver":
-            await self.lista(persona, mensaje)
+        sin_dato = {
+            "ver": self.lista,
+            "nuevo": self._ofrecer_nuevo,
+            "tam": self._ofrecer_tamano,
+            "inv": self._confirmar_compartir,
+            "inv_si": self._invitar,
+            "salir": self._confirmar_salida,
+            "salir_si": self._salir,
+            "pap": self._papelera,
+        }
+        if accion in sin_dato:
+            await sin_dato[accion](persona, mensaje)
         elif accion == "act":
             await self._activar(persona, mensaje, dato)
-        elif accion == "nuevo":
-            await self._ofrecer_nuevo(persona, mensaje)
         elif accion == "n":
             await self._pedir_nombre(persona, mensaje, _entero(dato))
-        elif accion == "tam":
-            await self._ofrecer_tamano(persona, mensaje)
         elif accion == "t":
             await self._redimensionar(persona, mensaje, _entero(dato))
-        elif accion == "inv":
-            await self._confirmar_compartir(persona, mensaje)
-        elif accion == "inv_si":
-            await self._invitar(persona, mensaje)
-        elif accion == "salir":
-            await self._confirmar_salida(persona, mensaje)
-        elif accion == "salir_si":
-            await self._salir(persona, mensaje)
+        elif accion in ("ok", "no"):
+            await self._resolver_reparto(persona, mensaje, accion == "ok")
         elif accion == "borrar":
             await self._pedir_confirmacion(persona, mensaje, "borrar")
         elif accion == "vaciar":
             await self._pedir_confirmacion(persona, mensaje, "vaciar")
-        elif accion == "pap":
-            await self._papelera(persona, mensaje)
         elif accion == "rec":
             await self._recuperar(persona, mensaje, dato)
 
@@ -285,23 +289,40 @@ class PantallasDeEspacios:
 
     async def _ofrecer_nuevo(self, persona: Persona, mensaje: Mensaje) -> None:
         cupo = await self._espacios.cupo(persona)
-        libre = cupo.asignacion - cupo.repartido
         if cupo.espacios >= cupo.maximo:
             await self._decir(mensaje, EXPLICACION["espacios"])
-        elif libre <= 0:
-            reducir: Filas = ((Boton("📏 Reducir este espacio", "esp:tam"),),)
+            return
+        propios = [
+            r
+            for r in await self._espacios.listar(persona)
+            if r.rol == ADMINISTRADOR and r.estado == "activo"
+        ]
+        libre = cupo.asignacion - cupo.repartido
+        tope = libre + sum(holgura(r.tamano_bytes, r.ocupado_bytes) for r in propios)
+        if tope < TAMANO_MINIMO:
+            botones = [Boton("🧹 Vaciar este espacio", "esp:vaciar")]
+            if len(propios) > 1:
+                botones.append(Boton("🗑 Borrar este espacio", "esp:borrar"))
             await self._decir(
                 mensaje,
-                f"Ya no queda nube por repartir ({gb(cupo.repartido)} de {gb(cupo.asignacion)}). "
-                "Para crear otro espacio, reduce primero el tamaño de uno existente.",
-                reducir,
+                "No queda de dónde sacar espacio: tu nube está ocupada con lo que ya tienes "
+                "guardado. Vacía o borra un espacio y vuelve a intentarlo.",
+                (tuple(botones),),
+            )
+            return
+        opciones = {t for t in TAMANOS if t <= tope} | ({libre} if libre > 0 else set())
+        botones_de_tamano = tuple(Boton(gb(t), f"esp:n:{t}") for t in sorted(opciones or {tope}))
+        if libre > 0:
+            texto = (
+                f"¿De qué tamaño? Te quedan {negrita(gb(libre))} por repartir. Si pides más, "
+                "reduzco otro espacio y te lo muestro antes de crear nada."
             )
         else:
-            opciones = sorted({t for t in TAMANOS if t <= libre} | {libre})
-            botones = tuple(Boton(gb(t), f"esp:n:{t}") for t in opciones)
-            await self._decir(
-                mensaje, f"¿De qué tamaño? Te quedan {gb(libre)} por repartir.", (botones,)
+            texto = (
+                f"¿De qué tamaño? Toda tu nube ({negrita(gb(cupo.asignacion))}) ya está repartida: "
+                "reduciré un espacio sin tocar lo guardado y te lo mostraré antes de crear nada."
             )
+        await self._decir(mensaje, texto, (botones_de_tamano,))
 
     async def _pedir_nombre(self, persona: Persona, mensaje: Mensaje, tamano: int | None) -> None:
         if tamano is None or tamano <= 0:
@@ -309,11 +330,61 @@ class PantallasDeEspacios:
         cupo = await self._espacios.cupo(persona)
         if cupo.espacios >= cupo.maximo:
             await self._decir(mensaje, EXPLICACION["espacios"])
-        elif cupo.repartido + tamano > cupo.asignacion:
+        elif await self._espacios.vista_previa(persona, tamano) is None:
             await self._decir(mensaje, EXPLICACION["asignacion"])
         else:
             await self._espacios.pedir_nombre(persona, tamano)
             await self._decir(mensaje, f"Espacio de {gb(tamano)}. ¿Cómo se llamará? Escríbelo.")
+
+    async def _proponer(self, persona: Persona, mensaje: Mensaje, nombre: str, tamano: int) -> None:
+        """Si el nuevo cabe se crea ya; si hay que encoger otro, primero se enseña cómo queda."""
+        plan = await self._espacios.vista_previa(persona, tamano)
+        if plan is None:
+            await self._decir(mensaje, EXPLICACION["asignacion"])
+        elif plan.antes == plan.despues:
+            await self._crear(persona, mensaje, nombre, tamano)
+        else:
+            await self._espacios.pedir_visto_bueno(persona, nombre, tamano)
+            await self._decir(
+                mensaje,
+                await self._cuadro_de_reparto(persona, plan, nombre),
+                ((Boton("✅ Confirmar", "esp:ok"), Boton("✖ Cancelar", "esp:no")),),
+            )
+
+    async def _cuadro_de_reparto(self, persona: Persona, plan: Reparto, nombre: str) -> str:
+        ocupados = {r.espacio_id: r.ocupado_bytes for r in await self._espacios.listar(persona)}
+        lineas = [f"{negrita('Así quedaría tu nube')} (no se borra nada):"]
+        for (espacio_id, actual, antes), (_, _, despues) in zip(
+            plan.antes, plan.despues, strict=True
+        ):
+            cambio = gb(antes) if antes == despues else f"{gb(antes)} → {gb(despues)}"
+            uso = barra(ocupados.get(espacio_id, 0), despues)
+            lineas.append(f"{esc(actual)}: {cambio}\n{uso}")
+        lineas.append(f"{esc(nombre)}: {gb(plan.nuevo)} (nuevo)\n{barra(0, plan.nuevo)}")
+        return "\n\n".join(lineas)
+
+    async def _crear(self, persona: Persona, mensaje: Mensaje, nombre: str, tamano: int) -> None:
+        try:
+            nuevo = await self._espacios.crear_con_reparto(persona, nombre, tamano)
+        except LimiteExcedido as error:
+            await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["asignacion"]))
+            return
+        activa = await self._espacios.activar(persona, nuevo)
+        await self._decir(
+            mensaje,
+            f"✅ Creé «{esc(nombre)}» ({gb(tamano)}) y ya trabajas en él.",
+            menu=menu_de(activa) if activa else (),
+        )
+
+    async def _resolver_reparto(self, persona: Persona, mensaje: Mensaje, acepta: bool) -> None:
+        pendiente = await self._espacios.por_confirmar(persona)
+        if pendiente is None:
+            return  # un botón viejo
+        await self._espacios.pedir_nombre(persona, None)  # vale una sola vez
+        if acepta:
+            await self._crear(persona, mensaje, *pendiente)
+        else:
+            await self._decir(mensaje, "Cancelado. Tus espacios quedan como estaban.")
 
     async def introduccion_pendiente(self, persona: Persona) -> bool:
         return not await self._espacios.introduccion_vista(persona.usuario_id)
@@ -390,17 +461,7 @@ class PantallasDeEspacios:
         if tamano is None:
             return False
         await self._espacios.pedir_nombre(persona, None)
-        try:
-            nuevo = await self._espacios.crear(persona, escrito[:MAXIMO_NOMBRE], tamano)
-        except LimiteExcedido as error:
-            await self._decir(mensaje, EXPLICACION.get(error.motivo, EXPLICACION["asignacion"]))
-            return True
-        activa = await self._espacios.activar(persona, nuevo)
-        await self._decir(
-            mensaje,
-            f"✅ Creé «{escrito[:MAXIMO_NOMBRE]}» ({gb(tamano)}) y ya trabajas en él.",
-            menu=menu_de(activa) if activa else (),
-        )
+        await self._proponer(persona, mensaje, escrito[:MAXIMO_NOMBRE], tamano)
         return True
 
     async def _confirmar_con_nombre(

@@ -14,10 +14,12 @@ from psycopg import sql
 from rag.adaptadores.postgres.comunes import PERMISOS, anotar_evento
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
+    Reparto,
     motivo_de_borrado,
     motivo_de_creacion,
     motivo_de_tamano,
     motivo_de_vaciado,
+    plan_de_reparto,
 )
 from rag.dominio.persona import ADMINISTRADOR, transicion_valida
 from rag.puertos.espacios import LimiteExcedido
@@ -216,17 +218,71 @@ async def crear_espacio(url: str, usuario_id: UUID, nombre: str, tamano: int) ->
         activos = sum(fila[1] == "activo" for fila in filas)
         if motivo := motivo_de_creacion(asignacion, maximo, tamanos, tamano, activos):
             raise LimiteExcedido(motivo)
-        espacio_id = uuid7()
-        await c.execute(
-            "INSERT INTO espacio (id, nombre, tamano_bytes, dueno_id) VALUES (%s, %s, %s, %s)",
-            (espacio_id, nombre, tamano, usuario_id),
-        )
-        await c.execute(
-            "INSERT INTO membresia (espacio_id, usuario_id, rol, permisos) VALUES (%s, %s, %s, %s)",
-            (espacio_id, usuario_id, ADMINISTRADOR, PERMISOS[ADMINISTRADOR]),
-        )
-        await anotar_evento(c, espacio_id, usuario_id, "crear_espacio", espacio_id, "espacio")
+        return await _insertar_espacio(c, usuario_id, nombre, tamano)
+
+
+async def _insertar_espacio(
+    c: psycopg.AsyncConnection, usuario_id: UUID, nombre: str, tamano: int
+) -> UUID:
+    espacio_id = uuid7()
+    await c.execute(
+        "INSERT INTO espacio (id, nombre, tamano_bytes, dueno_id) VALUES (%s, %s, %s, %s)",
+        (espacio_id, nombre, tamano, usuario_id),
+    )
+    await c.execute(
+        "INSERT INTO membresia (espacio_id, usuario_id, rol, permisos) VALUES (%s, %s, %s, %s)",
+        (espacio_id, usuario_id, ADMINISTRADOR, PERMISOS[ADMINISTRADOR]),
+    )
+    await anotar_evento(c, espacio_id, usuario_id, "crear_espacio", espacio_id, "espacio")
     return espacio_id
+
+
+async def _plan(
+    c: psycopg.AsyncConnection, usuario_id: UUID, asignacion: int, nuevo: int
+) -> Reparto | None:
+    """El reparto con los datos de ahora; lo de la papelera sigue contado y no se toca."""
+    cursor = await c.execute(
+        "SELECT e.id, e.nombre, e.tamano_bytes, " + OCUPADO + ", e.estado FROM espacio e"  # noqa: S608 - OCUPADO es una constante, sin datos
+        " WHERE e.dueno_id = %s ORDER BY e.id",
+        (usuario_id,),
+    )
+    filas = await cursor.fetchall()
+    activos = [(f[0], f[1], int(f[2]), int(f[3])) for f in filas if f[4] == "activo"]
+    en_papelera = sum(int(f[2]) for f in filas if f[4] != "activo")
+    return plan_de_reparto(activos, asignacion - en_papelera, nuevo)
+
+
+async def vista_de_reparto(url: str, usuario_id: UUID, nuevo: int) -> Reparto | None:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT asignacion_bytes FROM usuario WHERE id = %s", (usuario_id,)
+        )
+        fila = await cursor.fetchone()
+        assert fila is not None  # noqa: S101 - el usuario existe: acaba de hablar
+        return await _plan(c, usuario_id, int(fila[0]), nuevo)
+
+
+async def crear_espacio_con_reparto(url: str, usuario_id: UUID, nombre: str, tamano: int) -> UUID:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        asignacion, maximo = await _bloquear_usuario(c, usuario_id)
+        # Se bloquean sus espacios: nadie reserva cupo entre el plan y el cambio.
+        cursor = await c.execute(
+            "SELECT estado FROM espacio WHERE dueno_id = %s ORDER BY id FOR UPDATE", (usuario_id,)
+        )
+        if sum(fila[0] == "activo" for fila in await cursor.fetchall()) >= maximo:
+            raise LimiteExcedido("espacios")
+        plan = await _plan(c, usuario_id, asignacion, tamano)
+        if plan is None:
+            raise LimiteExcedido("asignacion")
+        for (espacio_id, _, antes), (_, _, despues) in zip(plan.antes, plan.despues, strict=True):
+            if despues != antes:
+                await c.execute(
+                    "UPDATE espacio SET tamano_bytes = %s WHERE id = %s", (despues, espacio_id)
+                )
+                await anotar_evento(
+                    c, espacio_id, usuario_id, "redimensionar", espacio_id, "espacio"
+                )
+        return await _insertar_espacio(c, usuario_id, nombre, tamano)
 
 
 async def redimensionar_espacio(url: str, usuario_id: UUID, espacio_id: UUID, tamano: int) -> None:

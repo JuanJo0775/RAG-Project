@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from rag.dominio.espacios import Reparto
 from rag.dominio.persona import Cupo, Persona, Resumen
 
 
@@ -23,6 +24,20 @@ class Espacios(Protocol):
     async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
         """Levanta `LimiteExcedido` si no cabe en la asignación o ya tiene el máximo."""
         ...
+
+    async def vista_previa(self, persona: Persona, tamano_bytes: int) -> Reparto | None:
+        """Cómo quedaría la nube al crear un espacio de ese tamaño; no cambia nada."""
+        ...
+
+    async def crear_con_reparto(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        """Encoge lo que haga falta y crea, todo junto; `LimiteExcedido` si no se puede."""
+        ...
+
+    async def por_confirmar(self, persona: Persona) -> tuple[str, int] | None:
+        """Nombre y tamaño del espacio que espera confirmación."""
+        ...
+
+    async def pedir_visto_bueno(self, persona: Persona, nombre: str, tamano_bytes: int) -> None: ...
 
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
         """Solo el dueño; nunca bajo lo ocupado ni sobre la asignación."""

@@ -1,11 +1,14 @@
 """RQF-65: cuánto se puede crear y repartir dentro de la asignación."""
 
+from uuid import uuid7
+
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
     motivo_de_borrado,
     motivo_de_creacion,
     motivo_de_tamano,
     motivo_de_vaciado,
+    plan_de_reparto,
 )
 
 GB = 10**9
@@ -44,3 +47,32 @@ def test_rqf65_motivos_de_vaciado_y_vale_con_un_solo_espacio() -> None:
     assert motivo_de_vaciado("Mi espacio", "otro", True) == "nombre"
     assert motivo_de_vaciado("Mi espacio", "mi ESPACIO", True) is None
     assert DIAS_DE_PAPELERA == 7
+
+
+A, B, C = uuid7(), uuid7(), uuid7()
+
+
+def test_rqf66_el_plan_no_toca_nada_si_cabe() -> None:
+    plan = plan_de_reparto([(A, "Personal", 3 * GB, 0)], 5 * GB, 2 * GB)
+    assert plan is not None and plan.antes == plan.despues == ((A, "Personal", 3 * GB),)
+    assert plan.nuevo == 2 * GB
+
+
+def test_rqf66_el_plan_reduce_el_de_mas_holgura_lo_justo() -> None:
+    espacios = [(A, "a", 2 * GB, GB), (B, "b", 3 * GB, 0)]
+    plan = plan_de_reparto(espacios, 5 * GB, GB)
+    assert plan is not None
+    assert plan.despues == ((A, "a", 2 * GB), (B, "b", 2 * GB))
+
+
+def test_rqf66_el_plan_nunca_baja_de_lo_ocupado() -> None:
+    espacios = [(A, "a", 3 * GB, 2 * GB), (B, "b", 2 * GB, GB)]
+    plan = plan_de_reparto(espacios, 5 * GB, 2 * GB)
+    assert plan is not None
+    assert plan.despues == ((A, "a", 2 * GB), (B, "b", GB))
+
+
+def test_rqf66_el_plan_es_none_si_no_hay_de_donde_liberar() -> None:
+    assert plan_de_reparto([(A, "a", 5 * GB, 5 * GB)], 5 * GB, GB) is None
+    assert plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, 5 * GB) is None  # queda un mínimo
+    assert plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, 0) is None

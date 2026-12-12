@@ -2,9 +2,47 @@
 
 import hashlib
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
+from uuid import UUID
 
 DIAS_DE_PAPELERA = 7
+TAMANO_MINIMO = 10**8  # al repartir, ningún espacio queda por debajo de 100 MB
+
+
+@dataclass(frozen=True)
+class Reparto:
+    """Cómo queda la nube al crear un espacio de `nuevo` bytes: (id, nombre, tamaño)."""
+
+    antes: tuple[tuple[UUID, str, int], ...]
+    despues: tuple[tuple[UUID, str, int], ...]
+    nuevo: int
+
+
+def holgura(tamano: int, piso: int) -> int:
+    """Lo que se le puede quitar a un espacio; `piso` es lo guardado más lo reservado."""
+    return max(0, tamano - max(piso, TAMANO_MINIMO))
+
+
+def plan_de_reparto(
+    espacios: Sequence[tuple[UUID, str, int, int]], asignacion: int, nuevo: int
+) -> Reparto | None:
+    """`espacios` son (id, nombre, tamaño, piso). Si el nuevo no cabe, encoge primero el de más
+    holgura y solo lo justo; None si no hay de dónde liberar."""
+    if nuevo <= 0:
+        return None
+    falta = sum(tamano for _, _, tamano, _ in espacios) + nuevo - asignacion
+    quedan = {ident: tamano for ident, _, tamano, _ in espacios}
+    for ident, _, tamano, piso in sorted(espacios, key=lambda e: -holgura(e[2], e[3])):
+        if falta <= 0:
+            break
+        corte = min(falta, holgura(tamano, piso))
+        quedan[ident] -= corte
+        falta -= corte
+    if falta > 0:
+        return None
+    antes = tuple((i, n, t) for i, n, t, _ in espacios)
+    return Reparto(antes, tuple((i, n, quedan[i]) for i, n, _ in antes), nuevo)
 
 
 def motivo_de_creacion(

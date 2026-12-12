@@ -9,11 +9,13 @@ from psycopg import AsyncConnection
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.comunes import PERMISOS, ajustar_tipo, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.espacios import Reparto
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Cupo, Persona, Resumen
 from rag.puertos.espacios import LimiteExcedido
 
 PRIMER_NOMBRE = "primer_nombre"
 PREFIJO_NUEVO = "nuevo:"
+PREFIJO_CREAR = "crear:"
 
 
 class EspaciosPostgres:
@@ -29,6 +31,25 @@ class EspaciosPostgres:
 
     async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
         return await sistema.crear_espacio(self._url, persona.usuario_id, nombre, tamano_bytes)
+
+    async def vista_previa(self, persona: Persona, tamano_bytes: int) -> Reparto | None:
+        return await sistema.vista_de_reparto(self._url, persona.usuario_id, tamano_bytes)
+
+    async def crear_con_reparto(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        return await sistema.crear_espacio_con_reparto(
+            self._url, persona.usuario_id, nombre, tamano_bytes
+        )
+
+    async def pedir_visto_bueno(self, persona: Persona, nombre: str, tamano_bytes: int) -> None:
+        pendiente = f"{PREFIJO_CREAR}{tamano_bytes}:{nombre}"
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def por_confirmar(self, persona: Persona) -> tuple[str, int] | None:
+        valor = await sistema.leer_pendiente(self._url, persona.usuario_id) or ""
+        if not valor.startswith(PREFIJO_CREAR):
+            return None
+        tamano, _, nombre = valor.removeprefix(PREFIJO_CREAR).partition(":")
+        return nombre, int(tamano)
 
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
         await sistema.redimensionar_espacio(

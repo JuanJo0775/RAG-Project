@@ -172,6 +172,7 @@ def test_rqf53_cada_rol_ve_su_menu() -> None:
     escena = Escena().con_miembro()
     escena.enviar("400", f"/start {escena.invitar()}")  # una persona nueva: dueña de su espacio
     assert escena.canal.menus[ADMIN] == [
+        "📥 Guardar",
         "📁 Mis archivos",
         "📊 Estado",
         "📂 Espacios",
@@ -180,13 +181,20 @@ def test_rqf53_cada_rol_ve_su_menu() -> None:
         "🛠 Control",  # solo la administración del sistema
     ]
     assert escena.canal.menus["400"] == [
+        "📥 Guardar",
         "📁 Mis archivos",
         "📊 Estado",
         "📂 Espacios",
         "👥 Compartir",
         "⚙️ Ajustes",
     ]
-    assert escena.canal.menus["200"] == ["📁 Mis archivos", "📊 Estado", "📂 Espacios", "❓ Ayuda"]
+    assert escena.canal.menus["200"] == [
+        "📥 Guardar",
+        "📁 Mis archivos",
+        "📊 Estado",
+        "📂 Espacios",
+        "❓ Ayuda",
+    ]
 
 
 def test_rqf53_al_cambiar_de_espacio_el_menu_sigue_al_rol() -> None:

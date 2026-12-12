@@ -45,7 +45,9 @@ class Detalle:
 
 
 def categoria(tipo: str, nombre: str) -> str:
-    """foto, audio o documento. Una imagen enviada como archivo sigue siendo foto."""
+    """nota, foto, audio o documento. Una imagen enviada como archivo sigue siendo foto."""
+    if tipo == "nota":
+        return "nota"
     extension = nombre.rsplit(".", 1)[-1].lower()
     if tipo == "foto" or extension in ("jpg", "jpeg", "png", "webp", "heic", "gif"):
         return "foto"

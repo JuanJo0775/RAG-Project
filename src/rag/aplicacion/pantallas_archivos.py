@@ -25,7 +25,7 @@ from rag.puertos.reloj import Reloj
 
 SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
 MESES_POR_PAGINA = 6
-ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
+ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧", "nota": "🗒"}
 PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
 VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
 

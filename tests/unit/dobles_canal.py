@@ -261,6 +261,7 @@ class EspaciosFalso:
         self.visto_bueno: dict[UUID, tuple[str, int]] = {}
         self.sin_ver: set[UUID] = set()  # quien todavía no vio la introducción
         self.primer_nombre: set[UUID] = set()
+        self.en_guardado: dict[UUID, tuple[UUID, datetime]] = {}
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -354,6 +355,16 @@ class EspaciosFalso:
             if otra.usuario_id == persona.usuario_id:
                 self.directorio.personas[remitente] = nueva
         return nueva
+
+    async def guardar_hasta(self, persona: Persona, hasta: datetime | None) -> None:
+        if hasta is None:
+            self.en_guardado.pop(persona.usuario_id, None)
+        else:
+            self.en_guardado[persona.usuario_id] = (persona.espacio_id, hasta)
+
+    async def guardando_hasta(self, persona: Persona) -> datetime | None:
+        espacio, hasta = self.en_guardado.get(persona.usuario_id, (None, None))
+        return hasta if espacio == persona.espacio_id else None
 
     async def pedir_nombre(self, persona: Persona, tamano_bytes: int | None) -> None:
         self.visto_bueno.pop(persona.usuario_id, None)  # la base guarda un solo pendiente

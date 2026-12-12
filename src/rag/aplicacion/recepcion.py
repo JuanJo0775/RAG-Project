@@ -89,19 +89,21 @@ class Recepcion:
                 mensaje.canal, mensaje.remitente, mensaje.nombre
             )
         persona = self._con_rol_de_sistema(persona, mensaje)
-        guardable = mensaje
+        guardable, adjuntos = mensaje, mensaje.adjuntos
         if mensaje.texto and await self._pantallas.esperando_codigo(persona):
             guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
-        if mensaje.adjuntos:
+        elif (nota := await self._pantallas.nota(persona, mensaje)) is not None:
+            guardable, adjuntos = replace(mensaje, texto=""), (nota,)  # su texto va cifrado
+        if adjuntos:
             await self._canal.escribiendo(mensaje.conversacion)
-        admision = await self._bandeja.registrar(persona, guardable, mensaje.adjuntos)
+        admision = await self._bandeja.registrar(persona, guardable, adjuntos)
         if not admision.nuevo:
             return False
         try:
             etiqueta = await self._pantallas.etiqueta(persona) if admision.rechazos else ""
             for rechazo in admision.rechazos:
                 await self._canal.enviar(mensaje.conversacion, etiqueta + _aviso(rechazo, admision))
-            if not mensaje.adjuntos and mensaje.texto:
+            if not adjuntos and mensaje.texto:
                 await self._pantallas.texto(persona, mensaje)
         except ErrorDeCanal:
             registro.warning("respuesta_fallida", exc_info=True)

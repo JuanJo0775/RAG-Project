@@ -105,7 +105,7 @@ class OrganizacionPostgres:
                 for f in await cursor.fetchall()
             )
             cursor = await c.execute(
-                "SELECT texto FROM aclaracion ORDER BY creada DESC, id LIMIT %s",
+                "SELECT texto FROM aclaracion WHERE NOT sensible ORDER BY creada DESC, id LIMIT %s",
                 (ACLARACIONES,),
             )
             aclaraciones = tuple(f[0] for f in await cursor.fetchall())

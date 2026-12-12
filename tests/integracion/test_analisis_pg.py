@@ -56,7 +56,7 @@ def test_rqf07_lo_conservado_queda_en_cola_y_se_guarda_lo_entendido(base: str) -
         persona = await _persona(base)
         repo, catalogo = AnalisisPostgres(base), CatalogoPostgres(base)
         archivo = await _guardar(base, persona, "Acta.pdf", "documento", "1")
-        await _guardar(base, persona, "clase.pptx", "documento", "2")  # aún no se lee
+        await _guardar(base, persona, "clase.rar", "documento", "2")  # aún no se lee
         trabajo = await _tomar(repo)
         assert (trabajo.archivo_id, trabajo.clase, trabajo.nombre) == (archivo, "pdf", "Acta.pdf")
         assert (trabajo.sensible, trabajo.descartar, trabajo.duracion) == (False, False, 7)

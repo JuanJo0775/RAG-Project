@@ -13,7 +13,7 @@ import httpx
 from starlette.applications import Starlette
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
-from rag.adaptadores.extraccion import extraer_texto
+from rag.adaptadores.extraccion import abrir_zip, extraer_texto
 from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
@@ -122,6 +122,7 @@ def _analisis(
         canal,
         reloj,
         extraer_texto,
+        abrir_zip,
         datos.ia.modelo,
         datos.ia.verificador,
     )

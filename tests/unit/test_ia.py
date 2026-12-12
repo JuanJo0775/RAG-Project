@@ -17,6 +17,7 @@ from rag.adaptadores.extraccion import (
     MAXIMO_DE_TEXTO,
     MAXIMO_DESCOMPRIMIDO,
     DocumentoExcesivo,
+    abrir_zip,
     extraer_texto,
 )
 from rag.adaptadores.gemini import IAGemini
@@ -144,3 +145,52 @@ def test_un_zip_con_entradas_solapadas_se_rechaza_sin_descomprimirlas(tmp_path: 
         paquete.filelist.extend([paquete.filelist[0]] * 20)  # 21 entradas, los mismos octetos
     with pytest.raises(DocumentoExcesivo):
         extraer_texto("word", ruta)
+
+
+def _diapositiva(*lineas: str) -> str:
+    parrafos = "".join(f"<a:p><a:r><a:t>{linea}</a:t></a:r></a:p>" for linea in lineas)
+    return f'<p:sld xmlns:a="http://a" xmlns:p="http://p">{parrafos}</p:sld>'
+
+
+def test_rqf07_de_una_presentacion_salen_diapositivas_y_notas_en_orden(tmp_path: Path) -> None:
+    ruta = tmp_path / "charla.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("ppt/slides/slide10.xml", _diapositiva("cierre"))
+        paquete.writestr("ppt/slides/slide2.xml", _diapositiva("agenda", "taller ficticio"))
+        paquete.writestr("ppt/notesSlides/notesSlide2.xml", _diapositiva("recordar saludo"))
+    assert extraer_texto("diapositivas", ruta) == (
+        "# Diapositiva 2\nagenda\ntaller ficticio\nNotas: recordar saludo\n# Diapositiva 10\ncierre"
+    )
+
+
+def test_una_presentacion_con_dtd_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "mala.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("ppt/slides/slide1.xml", '<!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", ruta)
+
+
+def test_un_zip_se_abre_sin_usar_sus_nombres_como_rutas(tmp_path: Path) -> None:
+    ruta, destino = tmp_path / "a.zip", tmp_path / "destino"
+    destino.mkdir()
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        paquete.writestr("../../fuera.txt", "uno")
+        paquete.writestr("carpeta/", "")
+        paquete.writestr("carpeta/dos.txt", "dos")
+        paquete.writestr("secreto.txt", "tres")
+        paquete.filelist[-1].flag_bits |= 1  # dice estar cifrado
+    partes = abrir_zip(ruta, destino)
+    assert [nombre for nombre, _ in partes] == ["fuera.txt", "carpeta/dos.txt", "secreto.txt"]
+    assert partes[2][1] is None  # con contraseña: solo se sabe que está
+    for _, parte in partes[:2]:
+        assert parte is not None and parte.parent == destino
+    assert not (tmp_path / "fuera.txt").exists()
+
+
+def test_un_zip_que_al_abrirse_ocupa_demasiado_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "bomba.zip"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("ceros.bin", bytes(61 * 1024 * 1024))
+    with pytest.raises(DocumentoExcesivo):
+        abrir_zip(ruta, tmp_path)

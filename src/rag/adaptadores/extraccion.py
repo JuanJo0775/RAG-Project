@@ -1,6 +1,8 @@
-"""Texto de Word, Excel y texto plano, sin IA (C04 §6)."""
+"""Texto de Word, Excel, presentaciones y texto plano, y lo que trae un ZIP, sin IA (C04 §6)."""
 
 import os
+import re
+import shutil
 import struct
 import zipfile
 import zlib
@@ -8,6 +10,7 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
+from xml.etree import ElementTree
 
 import docx
 import openpyxl  # type: ignore[import-untyped]
@@ -19,6 +22,9 @@ TROZO = 65_536
 MAXIMO_DE_PARTES = 2000
 MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
 MAXIMO_DE_COLUMNAS = 100
+MAXIMO_EN_UN_ZIP = 60 * 1024 * 1024  # de un ZIP se escribe a disco, no a memoria
+MAXIMO_DE_ARCHIVOS_EN_ZIP = 100
+_DIAPOSITIVA = re.compile(r"ppt/slides/slide(\d+)\.xml")
 
 
 class DocumentoExcesivo(ValueError):
@@ -53,7 +59,7 @@ def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
     return peso
 
 
-def _comprobar_tamano(ruta: Path) -> None:
+def _comprobar_tamano(ruta: Path, tope: int = MAXIMO_DESCOMPRIMIDO) -> None:
     with zipfile.ZipFile(ruta) as paquete:
         partes = paquete.infolist()
     # Entradas que comparten octetos harían descomprimir lo mismo miles de veces.
@@ -64,12 +70,61 @@ def _comprobar_tamano(ruta: Path) -> None:
     try:
         with ruta.open("rb") as archivo:
             for parte in partes:
-                peso = _peso_real(archivo, parte, MAXIMO_DESCOMPRIMIDO - total)
+                if parte.flag_bits & 1:  # con contraseña: no se va a abrir
+                    continue
+                peso = _peso_real(archivo, parte, tope - total)
                 total += peso
-                if peso != parte.file_size or total > MAXIMO_DESCOMPRIMIDO:
+                if peso != parte.file_size or total > tope:
                     raise DocumentoExcesivo()
     except struct.error, zlib.error:
         raise DocumentoExcesivo() from None
+
+
+def abrir_zip(ruta: Path, carpeta: Path) -> list[tuple[str, Path | None]]:
+    """Cada archivo que trae, ya fuera del ZIP; None si no se puede abrir sin contraseña."""
+    _comprobar_tamano(ruta, MAXIMO_EN_UN_ZIP)
+    partes: list[tuple[str, Path | None]] = []
+    with zipfile.ZipFile(ruta) as paquete:
+        archivos = (p for p in paquete.infolist() if not p.is_dir())
+        for numero, parte in enumerate(islice(archivos, MAXIMO_DE_ARCHIVOS_EN_ZIP)):
+            # El nombre lo puso quien lo armó: solo sirve para mostrarlo, nunca como ruta.
+            nombre = "/".join(t for t in parte.filename.split("/") if t not in ("", ".", ".."))
+            if parte.flag_bits & 1:
+                partes.append((nombre, None))
+                continue
+            destino = carpeta / f"parte{numero}"
+            with paquete.open(parte) as origen, destino.open("wb") as salida:
+                shutil.copyfileobj(origen, salida, TROZO)
+            partes.append((nombre, destino))
+    return partes
+
+
+def _xml(paquete: zipfile.ZipFile, nombre: str) -> list[str]:
+    """Los párrafos de una diapositiva."""
+    datos = paquete.read(nombre)
+    if b"<!DOCTYPE" in datos:  # Office no los usa; son la puerta de las entidades que se inflan
+        raise DocumentoExcesivo()
+    parrafos = []
+    for elemento in ElementTree.fromstring(datos).iter():  # noqa: S314 - sin DTD
+        if elemento.tag.endswith("}p"):
+            texto = "".join(t.text or "" for t in elemento.iter() if t.tag.endswith("}t"))
+            if texto.strip():
+                parrafos.append(texto.strip())
+    return parrafos
+
+
+def _diapositivas(ruta: Path) -> Iterator[str]:
+    _comprobar_tamano(ruta)
+    with zipfile.ZipFile(ruta) as paquete:
+        nombres = set(paquete.namelist())
+        # ponytail: por el número del archivo; el orden real está en presentation.xml
+        numeros = sorted(int(m[1]) for n in nombres if (m := _DIAPOSITIVA.fullmatch(n)))
+        for numero in numeros:
+            yield f"# Diapositiva {numero}"
+            yield from _xml(paquete, f"ppt/slides/slide{numero}.xml")
+            notas = f"ppt/notesSlides/notesSlide{numero}.xml"
+            if notas in nombres:
+                yield from (f"Notas: {linea}" for linea in _xml(paquete, notas))
 
 
 def _word(ruta: Path) -> Iterator[str]:
@@ -110,7 +165,12 @@ def _texto(ruta: Path) -> Iterator[str]:
         yield crudo.decode("latin-1")
 
 
-LECTORES = {"word": _word, "hoja": _hoja, "texto": _texto}
+LECTORES = {
+    "word": _word,
+    "hoja": _hoja,
+    "texto": _texto,
+    "diapositivas": _diapositivas,
+}
 
 
 def extraer_texto(clase: str, ruta: Path) -> str:

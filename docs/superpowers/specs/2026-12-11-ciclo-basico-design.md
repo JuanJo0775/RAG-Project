@@ -1,6 +1,6 @@
 # Ciclo básico: entender, organizar, encontrar e informar — diseño
 
-Borrador del 2026-12-11, **pendiente de aprobación**. Reúne C03, C04, C05 y C06 y sigue las
+**Aprobado por la persona el 2026-12-11.** Reúne C03, C04, C05 y C06 y sigue las
 iteraciones I2 a I5 del plan (SGI-PLAN-001). Lo que no diga este documento, lo mandan los
 capítulos, el SDD y los ADR.
 
@@ -129,12 +129,25 @@ proveedor de la base. Se registrará en un ADR nuevo.
 No se instala lector de texto en imágenes: Gemini lee los PDF escaneados. Cambia lo previsto en
 C10 para ahorrar memoria en Render; se registrará en el ADR.
 
-## Decisiones por confirmar
+## Decisiones (de la persona, 2026-12-11)
 
-1. **Audios:** AC-12 manda borrar el audio tras verificar la transcripción. Se propone
-   **conservarlo** (borrado no se recupera) y dejar el borrado como opción para después.
-2. **Sensible sin proveedor de pago:** se propone dejarlo sin análisis, como se describe arriba.
+1. **Audios: queda solo la transcripción** (AC-12). El audio se borra únicamente cuando la
+   transcripción pasa la verificación; por eso debe salir bien. Si no la pasa, o no se puede
+   transcribir (espacio sensible, sin cupo, sin voz), **el audio se conserva**.
+2. **Sensible sin proveedor de pago:** se queda sin análisis.
 3. **Texto extraído sin cifrado propio**, como se explica en «Datos».
+
+### Cuándo una transcripción se da por buena
+
+1. El modelo no la cortó (terminó por sí mismo, no por el límite de salida).
+2. Sus marcas de tiempo cubren la duración real del audio, sin huecos largos al principio,
+   al medio ni al final.
+3. No está vacía ni es una repetición en bucle, y lo que no se entendió va marcado; con
+   demasiado marcado, no se da por buena.
+4. Una segunda escucha independiente coincide con la primera en la gran mayoría de las palabras.
+
+El borrado queda como evento (qué audio, cuándo y con qué comprobaciones) y la persona lo ve en
+el aviso «📝 Transcrito».
 
 ## Pruebas
 

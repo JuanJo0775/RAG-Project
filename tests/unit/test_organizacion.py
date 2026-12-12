@@ -3,12 +3,14 @@
 from datetime import date
 from uuid import uuid7
 
+from rag.dominio.busqueda import llano
 from rag.dominio.organizacion import (
     MAXIMO_DE_VALORES,
     Catalogo,
     Dimension,
     Entidad,
     Valor,
+    aparece,
     fecha_del_elemento,
     fecha_legible,
     leer_propuestas,
@@ -147,6 +149,9 @@ def test_las_relaciones_salen_de_la_lista_cerrada_de_c01() -> None:
 def test_sin_fecha_queda_la_de_envio_y_se_dice_segun_su_precision() -> None:
     enviado = date(2026, 12, 12)
     assert fecha_del_elemento(None, None, "inferido", enviado) == (enviado, "dia", "envio")
+    copiada = fecha_del_elemento(enviado, "dia", "inferido", enviado)
+    assert copiada == (enviado, "dia", "envio")
+    assert fecha_del_elemento(enviado, "dia", "usuario", enviado)[2] == "usuario"
     assert fecha_legible(date(2026, 7, 1), "mes") == "julio 2026"
     assert fecha_legible(date(2026, 7, 1), "anio") == "2026"
     assert fecha_legible(date(2026, 7, 12), "dia") == "12 jul 2026"
@@ -156,3 +161,11 @@ def test_lo_nuevo_queda_en_el_catalogo_para_lo_siguiente() -> None:
     hecho = resolver(CATALOGO, [_valor("Castelano"), _valor("Lectura", "")])
     assert [e.nombre for e in hecho.catalogo.entidades][-1] == "Lectura"
     assert "Castelano" in hecho.catalogo.entidades[0].alias
+
+
+def test_un_simbolo_no_separa_un_grupo_y_la_palabra_propia_basta() -> None:
+    grupo = Entidad(uuid7(), "9B", None, "valor")
+    assert resolver(Catalogo((), (grupo,)), [_valor("9°B", "")]).entidades_nuevas == ()
+    assert aparece(("9B",), llano("asistencia 9°B"))
+    assert aparece(("Boda Ramírez",), llano("el matrimonio de los Ramírez"))
+    assert not aparece(("Torta de chocolate",), llano("una torta de vainilla"))

@@ -221,3 +221,28 @@ def test_la_espera_entre_reintentos_crece() -> None:
     from rag.aplicacion.organizacion import ESPERAS
 
     assert list(ESPERAS) == sorted(ESPERAS) and ESPERAS[0] >= timedelta(minutes=1)
+
+
+def test_un_nombre_de_archivo_no_se_vuelve_un_tema() -> None:
+    repo = Repositorio(ACTA)
+    basura = _valor("acta v2.pdf", clase="documento", origen="documento")
+    _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Acta", basura)]}))
+    assert repo.registro is not None and repo.registro.entidades == ()
+
+
+def test_un_tema_que_ya_existia_solo_se_asigna_si_el_envio_lo_menciona() -> None:
+    copiado = _valor("Castellano", origen="usuario")  # el modelo lo copió del catálogo
+    repo = Repositorio(FOTO)
+    repo.material_ = Material("x", ("salida al museo",), (FOTO,))
+    nuevo = _valor("Salida al museo", clase="acontecimiento")
+    _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Museo", copiado, nuevo)]}))
+    assert repo.registro is not None
+    assert [a.entidad.nombre for a, _ in repo.registro.fichas[0].valores] == ["Salida al museo"]
+
+
+def test_mencionarlo_con_otra_terminacion_tambien_cuenta() -> None:
+    repo = Repositorio(FOTO)
+    repo.material_ = Material("x", ("clase de lengua castellana",), (FOTO,))
+    _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Clase", _valor("Castellano"))]}))
+    assert repo.registro is not None
+    assert [a.entidad for a, _ in repo.registro.fichas[0].valores] == [CASTELLANO]

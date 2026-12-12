@@ -8,8 +8,8 @@ import psycopg
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
-from rag.dominio.busqueda import HORA_LOCAL, llano
-from rag.dominio.organizacion import Catalogo, Dimension, Entidad
+from rag.dominio.busqueda import HORA_LOCAL
+from rag.dominio.organizacion import Catalogo, Dimension, Entidad, clave
 from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Registro
 
 VENTANA = timedelta(minutes=5)  # sin envíos: se da por cerrado (AC-14)
@@ -119,7 +119,7 @@ class OrganizacionPostgres:
             for dimension in registro.dimensiones:
                 await c.execute(
                     "INSERT INTO dimension (id, espacio_id, nombre, llano) VALUES (%s, %s, %s, %s)",
-                    (dimension.id, espacio, dimension.nombre, _clave(dimension.nombre)),
+                    (dimension.id, espacio, dimension.nombre, clave(dimension.nombre)),
                 )
             for entidad in registro.entidades:
                 await c.execute(
@@ -130,7 +130,7 @@ class OrganizacionPostgres:
                         espacio,
                         entidad.dimension,
                         entidad.nombre,
-                        _clave(entidad.nombre),
+                        clave(entidad.nombre),
                         entidad.clase,
                     ),
                 )
@@ -139,7 +139,7 @@ class OrganizacionPostgres:
                     "UPDATE entidad SET alias = array_append(alias, %s),"
                     " llano_alias = llano_alias || ' | ' || %s"
                     " WHERE id = %s AND NOT %s = ANY (alias)",
-                    (alias, _clave(alias), entidad_id, alias),
+                    (alias, clave(alias), entidad_id, alias),
                 )
             for ficha in registro.fichas:
                 await _guardar(c, espacio, ficha)
@@ -174,10 +174,6 @@ class OrganizacionPostgres:
                 "UPDATE contexto SET cerrado = now() WHERE conversacion = %s AND cerrado IS NULL",
                 (conversacion,),
             )
-
-
-def _clave(nombre: str) -> str:
-    return " ".join(llano(nombre).split())
 
 
 async def _catalogo(c: psycopg.AsyncConnection) -> Catalogo:

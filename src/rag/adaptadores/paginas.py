@@ -77,6 +77,9 @@ de ellos obtiene una descripción, un resumen o la transcripción. En el nivel g
 <strong>Google puede hacer que personas revisen lo enviado y usarlo para mejorar sus
 productos</strong>. No envíes aquí
 lo que no quieras que ocurra así.</p>
+<p>Para organizar lo enviado, también se le mandan los nombres de los archivos, lo que escribes
+al enviarlos, el propósito del espacio y los temas que ya existen en él; con eso propone un título,
+una fecha y temas, que se guardan en la base de datos.</p>
 <p>Lo que está en un espacio marcado como sensible <strong>no se envía</strong>. Marcarlo es
 responsabilidad de quien usa el espacio y solo vale para lo que todavía no se ha enviado.</p>
 <p>De los audios se guarda la transcripción y <strong>se borra el audio</strong> cuando dos lecturas

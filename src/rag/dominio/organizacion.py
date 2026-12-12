@@ -161,11 +161,11 @@ def _parecido(uno: str, otro: str) -> float:
 
 def _buscar(nombre: str, clase: str, entidades: Sequence[Entidad]) -> tuple[Entidad | None, str]:
     """La entidad que ya sirve y cómo se parece: igual, errata o parecido."""
-    buscado = " ".join(llano(nombre).split())
+    buscado = clave(nombre)
     mejor: tuple[float, Entidad] | None = None
     for entidad in entidades:
         for forma in (entidad.nombre, *entidad.alias):
-            otra = " ".join(llano(forma).split())
+            otra = clave(forma)
             if otra == buscado:
                 return entidad, "igual"
             # Dos personas o dos fechas parecidas son dos: solo lo del mismo tipo se compara.
@@ -191,6 +191,32 @@ def verificar_origen(valor: Valor, dicho: str, leido: str) -> Valor:
     return replace(valor, origen="documento" if escrito else "inferido")
 
 
+def clave(nombre: str) -> str:
+    """Con lo que se comparan dos nombres: sin tildes, mayúsculas, símbolos ni espacios de más."""
+    return " ".join(re.sub(r"[^\w\s]|[ºª]", "", llano(nombre)).split())
+
+
+def aparece(formas: Sequence[str], texto: str) -> bool:
+    """Si el texto (ya sin tildes) trae la palabra propia de alguna forma: la más larga."""
+    limpio = clave(texto)
+    for forma in formas:
+        if not (palabras := clave(forma).split()):
+            continue
+        propia = max(reversed(palabras), key=len)  # a igual largo, la última: «Boda Gil»
+        raiz = propia[:-1] if len(propia) > 5 else propia  # «castellana», «matemática»
+        if re.search(rf"\b{re.escape(raiz)}", limpio):
+            return True
+    return False
+
+
+def es_copia(valor: Valor, catalogo: Catalogo, envio: str) -> bool:
+    """Algo que ya existía y que el envío no menciona: el modelo lo copió de la lista."""
+    entidad, como = _buscar(valor.nombre, valor.clase, catalogo.entidades)
+    if entidad is None or como == "parecido":
+        return False
+    return not aparece((valor.nombre, entidad.nombre, *entidad.alias), envio)
+
+
 def tipo_de_relacion(clase: str, categoria: str) -> str:
     """De la lista cerrada de C01; no se le pregunta a la IA."""
     if clase == "acontecimiento":
@@ -202,7 +228,8 @@ def fecha_del_elemento(
     fecha: date | None, precision: str | None, origen: str, enviado: date
 ) -> tuple[date, str, str]:
     """Sin fecha del acontecimiento queda la de envío, dicha como tal."""
-    if fecha and precision:
+    # «Inferida» e igual a la de envío no dice nada: el modelo solo la copió.
+    if fecha and precision and not (origen == "inferido" and fecha == enviado):
         return fecha, precision, origen
     return enviado, "dia", "envio"
 

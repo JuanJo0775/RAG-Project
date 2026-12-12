@@ -1,0 +1,164 @@
+"""«📁 Mis archivos»: un resumen, lo reciente, por mes, y pedir escribiendo (RQF-26, RQF-28).
+
+El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
+"""
+
+from collections import Counter
+from collections.abc import Sequence
+
+from rag.aplicacion.respuesta import responder
+from rag.dominio.archivo import Guardado, categoria
+from rag.dominio.busqueda import (
+    HORA_LOCAL,
+    MESES,
+    buscar,
+    fecha_corta,
+    interpretar,
+    recientes,
+)
+from rag.dominio.formato import esc, negrita
+from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.persona import Persona
+from rag.puertos.canal import Canal
+from rag.puertos.catalogo import Catalogo
+from rag.puertos.reloj import Reloj
+
+SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
+MESES_POR_PAGINA = 6
+ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
+PISTA = "Escribe lo que buscas: un nombre, una fecha («12 jul», «julio») o un tipo («fotos»)."
+VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
+
+
+def _fila(guardado: Guardado) -> tuple[Boton, ...]:
+    icono = ICONOS[categoria(guardado.tipo, guardado.nombre)]
+    etiqueta = f"{icono} {guardado.nombre[:32]} · {fecha_corta(guardado.fecha)}"
+    return (Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),)
+
+
+def _clave_de_mes(guardado: Guardado) -> str:
+    return guardado.fecha.astimezone(HORA_LOCAL).strftime("%Y-%m")
+
+
+def _nombre_de_mes(clave: str) -> str:
+    anio, mes = clave.split("-")
+    return f"{MESES[int(mes) - 1]} {anio}"
+
+
+def _paginas(cuantos: int, por_pagina: int, pagina: int) -> tuple[int, int]:
+    total = max(1, -(-cuantos // por_pagina))
+    return min(pagina, total - 1), total
+
+
+def _flechas(prefijo: str, pagina: int, total: int) -> list[tuple[Boton, ...]]:
+    if total == 1:
+        return []
+    return [
+        (
+            Boton("◀", f"{prefijo}:{max(0, pagina - 1)}"),
+            Boton(f"{pagina + 1} / {total}", "nada"),
+            Boton("▶", f"{prefijo}:{min(total - 1, pagina + 1)}"),
+        )
+    ]
+
+
+class PantallasDeArchivos:
+    def __init__(self, catalogo: Catalogo, canal: Canal, reloj: Reloj) -> None:
+        self._catalogo = catalogo
+        self._canal = canal
+        self._reloj = reloj
+
+    async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
+        await responder(self._canal, mensaje, texto, filas)
+
+    async def resumen(self, persona: Persona, mensaje: Mensaje) -> None:
+        guardados = await self._catalogo.listar(persona)
+        if not guardados:
+            vacio = "📁 Mis archivos · 0\nTodavía no hay nada aquí. Envíame un archivo."
+            await self._decir(mensaje, vacio)
+            return
+        cuentas = Counter(categoria(g.tipo, g.nombre) for g in guardados)
+        partes = [
+            f"{ICONOS[clase]} {cuentas[clase]} {clase}{'' if cuentas[clase] == 1 else 's'}"
+            for clase in ICONOS
+            if cuentas[clase]
+        ]
+        texto = f"📁 Mis archivos · {len(guardados)}\n{' · '.join(partes)}\n\n{PISTA}"
+        botones = (Boton("🕐 Recientes", "arc:rec"), Boton("📅 Por mes", "arc:meses:0"))
+        await self._decir(mensaje, texto, (botones,))
+
+    async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> None:
+        if accion == "arch":  # «📁 Ver» del aviso de guardado: ese aviso no se pisa
+            await self._lo_reciente(persona, mensaje, nuevo=True)
+            return
+        if accion == "pag":  # listas que ya estaban en los chats
+            await self.resumen(persona, mensaje)
+            return
+        que, *datos = resto.split(":")
+        pagina = int(datos[-1]) if datos and datos[-1].isdecimal() else None
+        if que == "res":
+            await self.resumen(persona, mensaje)
+        elif que == "rec":
+            await self._lo_reciente(persona, mensaje)
+        elif que == "meses" and pagina is not None:
+            await self._meses(persona, mensaje, pagina)
+        elif que == "mes" and pagina is not None and len(datos) == 2:
+            await self._mes(persona, mensaje, datos[0], pagina)
+
+    async def _lo_reciente(self, persona: Persona, mensaje: Mensaje, nuevo: bool = False) -> None:
+        guardados = await self._catalogo.listar(persona)
+        if not guardados:
+            await self.resumen(persona, mensaje)
+            return
+        texto = "🕐 Lo último que guardaste"
+        filas = (*(_fila(g) for g in recientes(guardados)[:SUELTOS]), VOLVER)
+        if nuevo:  # desde el aviso de «✅ Guardado», que no se debe pisar
+            await self._canal.enviar(mensaje.conversacion, texto, filas)
+        else:
+            await self._decir(mensaje, texto, filas)
+
+    async def _meses(self, persona: Persona, mensaje: Mensaje, pagina: int) -> None:
+        cuentas = Counter(_clave_de_mes(g) for g in await self._catalogo.listar(persona))
+        claves = sorted(cuentas, reverse=True)
+        pagina, total = _paginas(len(claves), MESES_POR_PAGINA, pagina)
+        filas: list[tuple[Boton, ...]] = [
+            (Boton(f"{_nombre_de_mes(c)} · {cuentas[c]}", f"arc:mes:{c}:0"),)
+            for c in claves[pagina * MESES_POR_PAGINA : (pagina + 1) * MESES_POR_PAGINA]
+        ]
+        filas += [*_flechas("arc:meses", pagina, total), VOLVER]
+        await self._decir(mensaje, "📅 ¿De qué mes?", tuple(filas))
+
+    async def _mes(self, persona: Persona, mensaje: Mensaje, clave: str, pagina: int) -> None:
+        todos = await self._catalogo.listar(persona)
+        lista: Sequence[Guardado] = recientes(g for g in todos if _clave_de_mes(g) == clave)
+        if not lista:  # un mes que ya no tiene nada, o un dato que no es nuestro
+            await self.resumen(persona, mensaje)
+            return
+        pagina, total = _paginas(len(lista), SUELTOS, pagina)
+        filas = [_fila(g) for g in lista[pagina * SUELTOS : (pagina + 1) * SUELTOS]]
+        filas += _flechas(f"arc:mes:{clave}", pagina, total)
+        filas.append((Boton("⬅️ Meses", "arc:meses:0"),))
+        titulo = negrita(f"📅 {_nombre_de_mes(clave).capitalize()}") + f" · {len(lista)}"
+        await self._decir(mensaje, titulo, tuple(filas))
+
+    async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
+        consulta = interpretar(escrito, hoy)
+        if consulta.vacia:
+            await self.resumen(persona, mensaje)
+            return
+        hallados = buscar(await self._catalogo.listar(persona), consulta)
+        pedido = esc(escrito[:40])
+        botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
+        if not hallados:
+            texto = (
+                f"🔎 No encontré nada con «{pedido}».\n"
+                "Prueba con parte del nombre, una fecha o un tipo."
+            )
+            await self._decir(mensaje, texto, (botones,))
+            return
+        cuantos = f"{len(hallados)} resultado{'' if len(hallados) == 1 else 's'}"
+        texto = f"🔎 «{pedido}» · {cuantos}"
+        if len(hallados) > SUELTOS:
+            texto += f"\nVes los {SUELTOS} más recientes; añade una fecha o más del nombre."
+        await self._decir(mensaje, texto, tuple(_fila(g) for g in hallados[:SUELTOS]))

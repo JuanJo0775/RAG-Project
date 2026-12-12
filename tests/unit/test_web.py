@@ -51,7 +51,10 @@ def test_la_base_se_consulta_como_mucho_una_vez_por_periodo() -> None:
     ("ruta", "debe_decir"),
     [
         ("/", ['href="/privacidad"', "en construcción"]),
-        ("/privacidad", ["drive.file", "Uso Limitado", "inteligencia artificial", "cifrad"]),
+        (
+            "/privacidad",
+            ["drive.file", "Uso Limitado", "Gemini", "se borra el audio", "sensible", "cifrad"],
+        ),
     ],
 )
 def test_paginas_publicas_sin_tocar_la_base(ruta: str, debe_decir: list[str]) -> None:

@@ -16,6 +16,8 @@ TABLAS = (
     "archivo",
     "copia",
     "uso_de_cuenta",
+    "analisis",
+    "uso_ia",
     "recepcion",
     "tanda",
     "tarea",

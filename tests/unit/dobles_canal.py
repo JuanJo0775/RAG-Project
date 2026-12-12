@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid7
 
-from rag.dominio.archivo import Guardado
+from rag.dominio.archivo import Detalle, Guardado
+from rag.dominio.busqueda import llano
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
@@ -203,6 +204,17 @@ class CatalogoFalso:
     def __init__(self) -> None:
         self.guardados: dict[UUID, list[Guardado]] = {}
         self.en_espera = 0
+        self.contenido: dict[UUID, Detalle] = {}
+
+    async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
+        return self.contenido.get(archivo_id)
+
+    async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
+        return {
+            archivo_id
+            for archivo_id, d in self.contenido.items()
+            if palabra in llano(f"{d.resumen} {d.texto}")
+        }
 
     async def listar(self, persona: Persona) -> list[Guardado]:
         return list(self.guardados.get(persona.espacio_id, []))

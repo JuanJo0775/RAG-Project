@@ -3,15 +3,20 @@
 import asyncio
 import logging
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 from starlette.applications import Starlette
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.extraccion import extraer_texto
+from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
+from rag.adaptadores.postgres.analisis import AnalisisPostgres
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
@@ -27,12 +32,16 @@ from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
 from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
-from rag.config.ajustes import Ajustes, AjustesAlmacen
-from rag.puertos.canal import ErrorDeCanal
+from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
+from rag.puertos.canal import Canal, ErrorDeCanal
+from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.reloj import Reloj
+from rag.trabajadores.analisis import TrabajadorDeAnalisis
 from rag.trabajadores.conservacion import Trabajador
 from rag.trabajadores.mantenimiento import TrabajadorDeMantenimiento
 
@@ -81,6 +90,45 @@ async def cuentas_para_respaldo(
             yield cuentas_rclone(almacen, almacen.rclone_config)
 
 
+@dataclass(frozen=True)
+class _Lectura:
+    """Lo que el análisis suma a la aplicación; vacío mientras no haya clave de IA."""
+
+    despertar: Callable[[], None] | None = None
+    tareas: tuple[Callable[[], Coroutine[Any, Any, None]], ...] = ()
+    cierres: tuple[Callable[[], Awaitable[None]], ...] = ()
+
+
+def _analisis(
+    datos: AjustesRecepcion,
+    url: str,
+    cliente: httpx.AsyncClient | None,
+    almacen: Almacen,
+    repositorio: RepositorioPostgres,
+    cuentas: Sequence[CuentaDeAlmacen],
+    canal: Canal,
+    reloj: Reloj,
+) -> _Lectura:
+    """Sin clave no se analiza nada: lo recibido queda en cola hasta que la haya."""
+    if datos.ia is None:
+        return _Lectura()
+    ia = IAGemini(datos.ia.clave, cliente)
+    analizador = Analizador(
+        AnalisisPostgres(url),
+        almacen,
+        repositorio,
+        cuentas,
+        ia,
+        canal,
+        reloj,
+        extraer_texto,
+        datos.ia.modelo,
+        datos.ia.verificador,
+    )
+    trabajador = TrabajadorDeAnalisis(analizador, reloj)
+    return _Lectura(trabajador.despertar, (trabajador.ejecutar,), (ia.cerrar,))
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -125,6 +173,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         datos.almacen.copias,
         espacios=EspaciosPostgres(url),
         despertar=mantenimiento.despertar,
+        analiza=datos.ia is not None,
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),
@@ -136,7 +185,8 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
-    trabajador = Trabajador(bandeja, almacen, canal, reloj)
+    lectura = _analisis(datos, url, cliente, almacen, repositorio, cuentas, canal, reloj)
+    trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()
 
@@ -164,8 +214,8 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         except Exception:
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None
-        tarea = asyncio.create_task(trabajador.ejecutar())
-        depuradora = asyncio.create_task(mantenimiento.ejecutar())
+        propias = (trabajador.ejecutar, mantenimiento.ejecutar, *lectura.tareas)
+        tareas = [asyncio.create_task(ejecutar()) for ejecutar in propias]
         if datos.url_publica:
             try:
                 await canal.registrar_webhook(f"{datos.url_publica}/telegram", secreto)
@@ -175,11 +225,12 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         try:
             yield
         finally:
-            for pendiente in (tarea, depuradora, *toques):
+            for pendiente in (*tareas, *toques):
                 pendiente.cancel()
                 with suppress(asyncio.CancelledError):
                     await pendiente
-            await canal.cerrar()
+            for cerrar in (canal.cerrar, *lectura.cierres):
+                await cerrar()
             carpeta.cleanup()
 
     return crear_app(comprobar_base, telegram=(secreto, atender), ciclo_de_vida=ciclo_de_vida)

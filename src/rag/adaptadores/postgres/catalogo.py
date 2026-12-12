@@ -1,7 +1,9 @@
 """Lo guardado en un espacio, para mostrarlo (siempre dentro de en_espacio)."""
 
+from uuid import UUID
+
 from rag.adaptadores.postgres.conexion import en_espacio
-from rag.dominio.archivo import Guardado
+from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.persona import Persona
 
 
@@ -30,3 +32,22 @@ class CatalogoPostgres:
             )
             fila = await cursor.fetchone()
         return int(fila[0]) if fila else 0
+
+    async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT coalesce(n.resumen, ''), coalesce(n.texto, ''),"
+                " a.descartado_en IS NOT NULL FROM archivo a"
+                " LEFT JOIN analisis n ON n.archivo_id = a.id WHERE a.id = %s",
+                (archivo_id,),
+            )
+            fila = await cursor.fetchone()
+        return Detalle(*fila) if fila else None
+
+    async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            # strpos y no LIKE: lo que escribe la persona nunca es un comodín.
+            cursor = await c.execute(
+                "SELECT archivo_id FROM analisis WHERE strpos(llano, %s) > 0", (palabra,)
+            )
+            return {fila[0] for fila in await cursor.fetchall()}

@@ -1,0 +1,146 @@
+"""RQF-07: leer Word, Excel y texto sin IA; pedir a Gemini sin filtrar la clave."""
+
+import asyncio
+import base64
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+
+import docx
+import httpx
+import openpyxl  # type: ignore[import-untyped]
+import pytest
+
+from rag.adaptadores.extraccion import (
+    MAXIMO_DE_FILAS,
+    MAXIMO_DE_TEXTO,
+    MAXIMO_DESCOMPRIMIDO,
+    DocumentoExcesivo,
+    extraer_texto,
+)
+from rag.adaptadores.gemini import IAGemini
+from rag.puertos.ia import ErrorDeIA
+
+
+def test_rqf07_word_con_parrafos_y_tablas(tmp_path: Path) -> None:
+    documento = docx.Document()
+    documento.add_paragraph("Acta del taller ficticio")
+    tabla = documento.add_table(rows=1, cols=2)
+    tabla.rows[0].cells[0].text, tabla.rows[0].cells[1].text = "Fecha", "12 de julio"
+    documento.save(str(tmp_path / "a.docx"))
+    texto = extraer_texto("word", tmp_path / "a.docx")
+    assert "Acta del taller ficticio" in texto and "Fecha | 12 de julio" in texto
+
+
+def test_rqf07_excel_por_hojas_y_texto_plano_con_tope(tmp_path: Path) -> None:
+    libro = openpyxl.Workbook()
+    libro.active.title = "Notas"
+    libro.active.append(["Nombre", "Nota"])
+    libro.active.append(["Ana ficticia", 4.5])
+    libro.save(tmp_path / "n.xlsx")
+    texto = extraer_texto("hoja", tmp_path / "n.xlsx")
+    assert "# Notas" in texto and "Ana ficticia | 4.5" in texto
+    (tmp_path / "l.txt").write_bytes("canción".encode("latin-1") + b"x" * MAXIMO_DE_TEXTO)
+    assert len(extraer_texto("texto", tmp_path / "l.txt")) == MAXIMO_DE_TEXTO
+
+
+def _ia(responder: httpx.MockTransport) -> IAGemini:
+    return IAGemini("clave-inventada", httpx.AsyncClient(transport=responder))
+
+
+def _respuesta(texto: str, fin: str = "STOP") -> dict[str, object]:
+    candidato = {"content": {"parts": [{"text": texto}]}, "finishReason": fin}
+    return {"candidates": [candidato], "usageMetadata": {"totalTokenCount": 12}}
+
+
+def test_pide_json_con_la_clave_en_la_cabecera_y_el_archivo_dentro() -> None:
+    pedidos: list[httpx.Request] = []
+
+    def atender(pedido: httpx.Request) -> httpx.Response:
+        pedidos.append(pedido)
+        return httpx.Response(200, json=_respuesta('{"resumen": "hola"}'))
+
+    ia = _ia(httpx.MockTransport(atender))
+    respuesta = asyncio.run(ia.generar("Resume", "modelo-x", b"abc", "application/pdf"))
+    assert (respuesta.datos, respuesta.completa, respuesta.fichas) == (
+        {"resumen": "hola"},
+        True,
+        12,
+    )
+    assert pedidos[0].headers["x-goog-api-key"] == "clave-inventada"
+    assert "clave-inventada" not in str(pedidos[0].url)
+    partes = json.loads(pedidos[0].content)["contents"][0]["parts"]
+    assert partes[1]["inline_data"] == {
+        "mime_type": "application/pdf",
+        "data": base64.b64encode(b"abc").decode(),
+    }
+
+
+def test_una_respuesta_cortada_o_que_no_es_json_no_se_da_por_completa() -> None:
+    for cuerpo in (_respuesta('{"a": 1}', "MAX_TOKENS"), _respuesta("no soy json")):
+        ia = _ia(httpx.MockTransport(lambda _, c=cuerpo: httpx.Response(200, json=c)))
+        assert asyncio.run(ia.generar("x", "m")).completa is False
+
+
+@pytest.mark.parametrize(
+    ("codigo", "temporal"), [(429, True), (503, True), (403, True), (400, False)]
+)
+def test_los_errores_dicen_si_vale_la_pena_reintentar(codigo: int, temporal: bool) -> None:
+    ia = _ia(httpx.MockTransport(lambda _: httpx.Response(codigo, json={"error": {}})))
+    with pytest.raises(ErrorDeIA) as fallo:
+        asyncio.run(ia.generar("x", "m"))
+    assert fallo.value.temporal is temporal
+    assert "clave-inventada" not in str(fallo.value)
+
+
+def test_sin_conexion_es_temporal_y_sin_candidatos_no() -> None:
+    def cortar(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("x")
+
+    with pytest.raises(ErrorDeIA) as fallo:
+        asyncio.run(_ia(httpx.MockTransport(cortar)).generar("x", "m"))
+    assert fallo.value.temporal is True
+    bloqueada = httpx.MockTransport(lambda _: httpx.Response(200, json={"candidates": []}))
+    with pytest.raises(ErrorDeIA) as fallo:
+        asyncio.run(_ia(bloqueada).generar("x", "m"))
+    assert fallo.value.temporal is False
+
+
+def test_un_documento_que_se_infla_al_abrirlo_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "bomba.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", b"0" * (MAXIMO_DESCOMPRIMIDO + 1))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)
+
+
+def test_una_hoja_con_filas_lejanas_se_corta(tmp_path: Path) -> None:
+    libro = openpyxl.Workbook()
+    libro.active["A1"] = "principio"
+    libro.active.cell(row=MAXIMO_DE_FILAS + 5, column=1, value="lejos")
+    libro.save(tmp_path / "h.xlsx")
+    texto = extraer_texto("hoja", tmp_path / "h.xlsx")
+    assert "principio" in texto and "lejos" not in texto
+
+
+def test_un_zip_que_miente_sobre_su_tamano_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "mentira.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", b"0" * 5_000_000)
+    datos = bytearray(ruta.read_bytes())
+    for firma, donde in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        inicio = datos.index(firma) + donde
+        datos[inicio : inicio + 4] = (10).to_bytes(4, "little")  # dice pesar 10 octetos
+    ruta.write_bytes(bytes(datos))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)
+
+
+def test_un_zip_con_entradas_solapadas_se_rechaza_sin_descomprimirlas(tmp_path: Path) -> None:
+    ruta = tmp_path / "solapado.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", hashlib.shake_256(b"ficticio").digest(10_000))
+        paquete.filelist.extend([paquete.filelist[0]] * 20)  # 21 entradas, los mismos octetos
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)

@@ -97,7 +97,12 @@ class Chat:
 
 
 @contextmanager
-def bot(base: str, tmp_path: Path, ejecutable: Path) -> Iterator[Chat]:  # noqa: F811
+def bot(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    otras: dict[str, str] | None = None,
+) -> Iterator[Chat]:
     (tmp_path / "uno").mkdir()
     semilla = tmp_path / "rclone.conf"
     semilla.write_text(f"[uno]\ntype = alias\nremote = {(tmp_path / 'uno').as_posix()}\n")
@@ -111,6 +116,7 @@ def bot(base: str, tmp_path: Path, ejecutable: Path) -> Iterator[Chat]:  # noqa:
             "RAG_RCLONE": str(ejecutable),
             "RAG_CUENTAS": "uno:uno:1",
             "RAG_URL_PUBLICA": "https://ejemplo.test",
+            **(otras or {}),
         }
     )
     chat = Chat()

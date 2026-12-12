@@ -1,0 +1,124 @@
+"""Texto de Word, Excel y texto plano, sin IA (C04 §6)."""
+
+import os
+import struct
+import zipfile
+import zlib
+from collections.abc import Iterator
+from itertools import islice
+from pathlib import Path
+from typing import BinaryIO
+
+import docx
+import openpyxl  # type: ignore[import-untyped]
+
+MAXIMO_DE_TEXTO = 200_000  # caracteres por archivo: la base gratuita no es infinita
+# Un Word o un Excel es un ZIP: poco en disco puede ser enorme al abrirlo (hay 512 MB).
+MAXIMO_DESCOMPRIMIDO = 20 * 1024 * 1024  # el XML ocupa varias veces más en memoria
+TROZO = 65_536
+MAXIMO_DE_PARTES = 2000
+MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
+MAXIMO_DE_COLUMNAS = 100
+
+
+class DocumentoExcesivo(ValueError):
+    """Al abrirlo ocuparía demasiado: se conserva sin leer."""
+
+
+def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
+    """Descomprime por trozos y cuenta: lo que el ZIP declara puede ser mentira."""
+    if parte.compress_type == zipfile.ZIP_STORED:
+        return parte.compress_size
+    if parte.compress_type != zipfile.ZIP_DEFLATED:
+        raise DocumentoExcesivo()
+    archivo.seek(parte.header_offset)
+    cabecera = archivo.read(30)
+    largo_nombre, largo_extra = struct.unpack("<HH", cabecera[26:30])
+    archivo.seek(largo_nombre + largo_extra, os.SEEK_CUR)
+    descompresor = zlib.decompressobj(-zlib.MAX_WBITS)
+    pendiente, peso = parte.compress_size, 0
+    while pendiente > 0 and not descompresor.eof:
+        entrada = archivo.read(min(pendiente, TROZO))
+        if not entrada:
+            break
+        pendiente -= len(entrada)
+        while True:
+            salida = descompresor.decompress(entrada, TROZO)
+            peso += len(salida)
+            if peso > tope:
+                raise DocumentoExcesivo()
+            entrada = descompresor.unconsumed_tail
+            if not entrada and len(salida) < TROZO:
+                break
+    return peso
+
+
+def _comprobar_tamano(ruta: Path) -> None:
+    with zipfile.ZipFile(ruta) as paquete:
+        partes = paquete.infolist()
+    # Entradas que comparten octetos harían descomprimir lo mismo miles de veces.
+    comprimido = sum(parte.compress_size for parte in partes)
+    if len(partes) > MAXIMO_DE_PARTES or comprimido > ruta.stat().st_size:
+        raise DocumentoExcesivo()
+    total = 0
+    try:
+        with ruta.open("rb") as archivo:
+            for parte in partes:
+                peso = _peso_real(archivo, parte, MAXIMO_DESCOMPRIMIDO - total)
+                total += peso
+                if peso != parte.file_size or total > MAXIMO_DESCOMPRIMIDO:
+                    raise DocumentoExcesivo()
+    except struct.error, zlib.error:
+        raise DocumentoExcesivo() from None
+
+
+def _word(ruta: Path) -> Iterator[str]:
+    _comprobar_tamano(ruta)
+    documento = docx.Document(str(ruta))
+    yield from (p.text for p in documento.paragraphs if p.text.strip())
+    filas = (fila for tabla in documento.tables for fila in tabla.rows)
+    for fila in islice(filas, MAXIMO_DE_FILAS):
+        # Las celdas que hay, no las que dice abarcar cada una: «fila.cells» las repite.
+        celdas = fila._tr.tc_lst[:MAXIMO_DE_COLUMNAS]
+        yield " | ".join("".join(celda.itertext()).strip() for celda in celdas)
+
+
+def _hoja(ruta: Path) -> Iterator[str]:
+    _comprobar_tamano(ruta)
+    libro = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
+    try:
+        quedan = MAXIMO_DE_FILAS
+        for hoja in libro.worksheets:
+            yield f"# {hoja.title}"
+            filas = hoja.iter_rows(max_col=MAXIMO_DE_COLUMNAS, values_only=True)
+            for fila in islice(filas, quedan):
+                quedan -= 1
+                if any(valor is not None for valor in fila):
+                    yield " | ".join("" if v is None else str(v) for v in fila).rstrip(" |")
+            if quedan <= 0:
+                return
+    finally:
+        libro.close()
+
+
+def _texto(ruta: Path) -> Iterator[str]:
+    with ruta.open("rb") as archivo:
+        crudo = archivo.read(MAXIMO_DE_TEXTO * 4)
+    try:
+        yield crudo.decode("utf-8")
+    except UnicodeDecodeError:
+        yield crudo.decode("latin-1")
+
+
+LECTORES = {"word": _word, "hoja": _hoja, "texto": _texto}
+
+
+def extraer_texto(clase: str, ruta: Path) -> str:
+    partes: list[str] = []
+    total = 0
+    for parte in LECTORES[clase](ruta):
+        partes.append(parte)
+        total += len(parte) + 1
+        if total >= MAXIMO_DE_TEXTO:
+            break
+    return "\n".join(partes)[:MAXIMO_DE_TEXTO]

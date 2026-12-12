@@ -48,6 +48,7 @@ from rag.dominio.organizacion import (
     clave as clave_de,
 )
 from rag.puertos.canal import Canal, ErrorDeCanal
+from rag.puertos.correccion import RepositorioDeCorrecciones
 from rag.puertos.ia import IA, ErrorDeIA
 from rag.puertos.organizacion import (
     Contexto,
@@ -146,6 +147,7 @@ def _pedido(catalogo: Catalogo, material: Material, tanda: Sequence[tuple[str, P
     datos = {
         "proposito_del_espacio": material.proposito,
         "dicho_en_el_envio": material.dicho,
+        "correcciones_anteriores": material.aclaraciones,
         **_catalogo_para(catalogo, material),
         "archivos": [
             {
@@ -410,6 +412,7 @@ class Organizador:
         reloj: Reloj,
         modelo: str,
         preguntas: RepositorioDePreguntas | None = None,
+        correcciones: RepositorioDeCorrecciones | None = None,
     ) -> None:
         self._repo = repositorio
         self._ia = ia
@@ -417,6 +420,7 @@ class Organizador:
         self._reloj = reloj
         self._modelo = modelo
         self._preguntas = preguntas
+        self._correcciones = correcciones
 
     async def procesar_pendientes(self) -> None:
         while (contexto := await self._repo.tomar(self._reloj.ahora())) is not None:
@@ -498,4 +502,12 @@ class Organizador:
         if not await self._repo.puede_recibir(contexto):
             return
         with suppress(ErrorDeCanal):
-            await self._canal.enviar(contexto.conversacion, texto, botones)
+            enviado = await self._canal.enviar(contexto.conversacion, texto, botones)
+            if self._correcciones:  # para que responderle corrija lo que anuncia
+                await self._correcciones.ligar(
+                    contexto.espacio_id,
+                    contexto.conversacion,
+                    enviado,
+                    [f.archivo_id for f in hecho.fichas],
+                    hecho.preguntas[0].id if hecho.preguntas else None,
+                )

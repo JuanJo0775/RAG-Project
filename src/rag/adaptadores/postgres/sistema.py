@@ -686,6 +686,8 @@ CONTENIDO = (
     "pregunta",
     "relacion",
     "afirmacion",
+    "mensaje_ligado",
+    "aclaracion",
     "version",
     "elemento",
     "entidad",

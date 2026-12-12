@@ -96,9 +96,10 @@ class CanalFalso:
         self.vistos.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
 
-    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
+    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> str:
         self._comprobar()
         self.entregados.append((conversacion, nombre, ruta.read_bytes()))
+        return f"doc{len(self.entregados)}"
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         self._comprobar()

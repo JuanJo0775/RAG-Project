@@ -1,6 +1,6 @@
 """Contextos y lo organizado sobre PostgreSQL: cada espacio dentro de en_espacio (ADR-017)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID, uuid7
@@ -48,6 +48,9 @@ async def unir_a_contexto(
             (nuevo, espacio_id, usuario_id, conversacion),
         )
     return UUID(str(nuevo))
+
+
+ACLARACIONES = 10
 
 
 class OrganizacionPostgres:
@@ -101,7 +104,12 @@ class OrganizacionPostgres:
                 Pieza(f[0], f[1], f[2], f[3], f[4], f[5].astimezone(HORA_LOCAL).date())
                 for f in await cursor.fetchall()
             )
-        return Material(proposito[0] if proposito else "", dicho, piezas)
+            cursor = await c.execute(
+                "SELECT texto FROM aclaracion ORDER BY creada DESC, id LIMIT %s",
+                (ACLARACIONES,),
+            )
+            aclaraciones = tuple(f[0] for f in await cursor.fetchall())
+        return Material(proposito[0] if proposito else "", dicho, piezas, aclaraciones)
 
     async def catalogo(self, espacio_id: UUID) -> Catalogo:
         async with en_espacio(self._url, espacio_id) as c:
@@ -122,31 +130,9 @@ class OrganizacionPostgres:
             if not await cursor.fetchone():
                 return None  # ya se hizo, o el espacio se vació entretanto
             registro = aplicar(await _catalogo(c), await _previos(c))
-            for dimension in registro.dimensiones:
-                await c.execute(
-                    "INSERT INTO dimension (id, espacio_id, nombre, llano) VALUES (%s, %s, %s, %s)",
-                    (dimension.id, espacio, dimension.nombre, clave(dimension.nombre)),
-                )
-            for entidad in registro.entidades:
-                await c.execute(
-                    "INSERT INTO entidad (id, espacio_id, dimension_id, nombre, llano, clase)"
-                    " VALUES (%s, %s, %s, %s, %s, %s)",
-                    (
-                        entidad.id,
-                        espacio,
-                        entidad.dimension,
-                        entidad.nombre,
-                        clave(entidad.nombre),
-                        entidad.clase,
-                    ),
-                )
-            for entidad_id, alias in registro.alias:
-                await c.execute(
-                    "UPDATE entidad SET alias = array_append(alias, %s),"
-                    " llano_alias = llano_alias || ' | ' || %s"
-                    " WHERE id = %s AND NOT %s = ANY (alias)",
-                    (alias, clave(alias), entidad_id, alias),
-                )
+            await guardar_nombres(
+                c, espacio, registro.dimensiones, registro.entidades, registro.alias
+            )
             elementos, nuevos = {}, set()
             for ficha in registro.fichas:
                 elementos[ficha.archivo_id], nuevo = await _guardar(c, contexto, ficha)
@@ -214,6 +200,41 @@ class OrganizacionPostgres:
                 "UPDATE contexto SET cerrado = now() WHERE conversacion = %s AND cerrado IS NULL",
                 (conversacion,),
             )
+
+
+async def guardar_nombres(
+    c: psycopg.AsyncConnection,
+    espacio: UUID,
+    dimensiones: Sequence[Dimension],
+    entidades: Sequence[Entidad],
+    alias: Sequence[tuple[UUID, str]],
+) -> None:
+    """Las dimensiones, entidades y alias que resultaron de resolver."""
+    for dimension in dimensiones:
+        await c.execute(
+            "INSERT INTO dimension (id, espacio_id, nombre, llano) VALUES (%s, %s, %s, %s)",
+            (dimension.id, espacio, dimension.nombre, clave(dimension.nombre)),
+        )
+    for entidad in entidades:
+        await c.execute(
+            "INSERT INTO entidad (id, espacio_id, dimension_id, nombre, llano, clase)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (
+                entidad.id,
+                espacio,
+                entidad.dimension,
+                entidad.nombre,
+                clave(entidad.nombre),
+                entidad.clase,
+            ),
+        )
+    for entidad_id, otro in alias:
+        await c.execute(
+            "UPDATE entidad SET alias = array_append(alias, %s),"
+            " llano_alias = llano_alias || ' | ' || %s"
+            " WHERE id = %s AND NOT %s = ANY (alias)",
+            (otro, clave(otro), entidad_id, otro),
+        )
 
 
 async def _catalogo(c: psycopg.AsyncConnection) -> Catalogo:

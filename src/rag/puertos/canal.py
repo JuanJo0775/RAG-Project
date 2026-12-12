@@ -29,9 +29,7 @@ class Canal(Protocol):
         """Muestra «escribiendo…» mientras se trabaja; si falla no pasa nada."""
         ...
 
-    async def enviar_archivo(
-        self, conversacion: str, ruta: Path, nombre: str, pie: str
-    ) -> None: ...
+    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> str: ...
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         """Quita un mensaje del chat (p. ej. el que trae un código); falla con ErrorDeCanal."""

@@ -23,6 +23,7 @@ from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
+from rag.adaptadores.postgres.correccion import CorreccionesPostgres
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
@@ -41,10 +42,12 @@ from rag.aplicacion.control import Control
 from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
+from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.ia import IA
 from rag.puertos.reloj import Reloj
 from rag.trabajadores.cola import TrabajadorDeCola
 from rag.trabajadores.conservacion import Trabajador
@@ -102,6 +105,7 @@ class _Lectura:
     despertar: Callable[[], None] | None = None
     tareas: tuple[Callable[[], Coroutine[Any, Any, None]], ...] = ()
     cierres: tuple[Callable[[], Awaitable[None]], ...] = ()
+    organizar: IA | None = None  # también entiende las correcciones
 
 
 def _analisis(
@@ -134,7 +138,13 @@ def _analisis(
     )
     propia = IAGemini(datos.ia.organizar, cliente)
     organizador = Organizador(
-        organizacion, propia, canal, reloj, datos.ia.modelo, PreguntasPostgres(url)
+        organizacion,
+        propia,
+        canal,
+        reloj,
+        datos.ia.modelo,
+        PreguntasPostgres(url),
+        CorreccionesPostgres(url),
     )
     organiza = TrabajadorDeCola(organizador, reloj, "organizacion")
     # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
@@ -144,7 +154,9 @@ def _analisis(
         entiende.despertar()
         organiza.despertar()
 
-    return _Lectura(despertar, (entiende.ejecutar, organiza.ejecutar), (ia.cerrar, propia.cerrar))
+    return _Lectura(
+        despertar, (entiende.ejecutar, organiza.ejecutar), (ia.cerrar, propia.cerrar), propia
+    )
 
 
 def _cierre_de_envio(
@@ -212,6 +224,13 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         despertar=mantenimiento.despertar,
         analiza=datos.ia is not None,
         preguntas=PreguntasPostgres(url),
+        correcciones=PantallasDeCorreccion(
+            CorreccionesPostgres(url),
+            PreguntasPostgres(url),
+            canal,
+            lectura.organizar,
+            datos.ia.modelo if datos.ia else "",
+        ),
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),

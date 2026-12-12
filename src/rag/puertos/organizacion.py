@@ -38,6 +38,7 @@ class Material:
     proposito: str
     dicho: tuple[str, ...]  # pies de foto y mensajes del contexto
     piezas: tuple[Pieza, ...]
+    aclaraciones: tuple[str, ...] = ()  # lo que la persona corrigió antes
 
 
 @dataclass(frozen=True)

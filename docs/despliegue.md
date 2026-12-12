@@ -60,6 +60,14 @@ Un borrado de nubes que falla (nube caída) no se pierde ni borra nada a medias:
 solo cada pocos minutos. Para comprobar que no queda nada, mira las carpetas de las nubes
 después de la depuración; las filas del espacio ya no existen en la base.
 
+## Cómo se ve el bot
+
+- Los mensajes usan negrita y barras de uso (🟩, o 🟥 desde el 90 %). Al tocar un botón, el bot cambia ese mismo mensaje.
+- **Primera vez:** quien entra con una invitación recibe una introducción y pone nombre a su primer espacio, que tiene toda su nube. Al crear otro que no cabe, el bot enseña cómo quedaría cada uno y pide confirmar; nada guardado se borra.
+- **Limpiar chat:** ⚙️ Ajustes → 🧹 Limpiar chat, o `/limpiar`. Telegram solo deja borrar mensajes de las últimas 48 horas; lo más antiguo se queda. No borra archivos.
+- **Código de Control:** se marca en el teclado de botones (el chat solo muestra círculos). Para un código de respaldo, «Usar código de respaldo» y escribirlo; el bot borra el mensaje.
+- El nombre, la descripción y la lista de órdenes del bot se actualizan solos al arrancar.
+
 ## Límites de Render gratis (decisión del 11-dic-2026)
 
 - **Archivos de hasta 20 MB:** es el máximo que Telegram deja bajar a un bot; por eso ningún

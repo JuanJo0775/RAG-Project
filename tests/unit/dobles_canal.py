@@ -46,6 +46,8 @@ class CanalFalso:
         self.nuevos: list[tuple[str, str]] = []  # solo los mensajes que se enviaron
         self.no_edita = False
         self.acciones: list[str] = []  # conversaciones marcadas como «escribiendo»
+        self.lotes: list[list[int]] = []  # borrados en bloque
+        self.no_borra_en_bloque = False
         self.vistos: list[tuple[str, str]] = []  # enviados y editados, en orden
         self.entregados: list[tuple[str, str, bytes]] = []
         self.toques: list[str] = []
@@ -72,6 +74,11 @@ class CanalFalso:
         if menu:
             self.menus[conversacion] = [opcion for fila in menu for opcion in fila]
         return str(len(self.enviados))
+
+    async def borrar_varios(self, conversacion: str, ids: Sequence[int]) -> None:
+        if self.no_borra_en_bloque:
+            raise ErrorDeCanal("no se puede borrar")
+        self.lotes.append(list(ids))
 
     async def escribiendo(self, conversacion: str) -> None:
         self.acciones.append(conversacion)

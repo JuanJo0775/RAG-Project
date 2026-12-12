@@ -27,7 +27,7 @@ from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
-from rag.puertos.canal import Canal
+from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
@@ -63,7 +63,9 @@ HORA_LOCAL = timezone(timedelta(hours=-5))  # Colombia, sin cambio de horario
 
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
-AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
+AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
+AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
+LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
 
 
 def _fecha(momento: datetime) -> str:
@@ -166,6 +168,8 @@ class Pantallas:
             await self._espacios.toque(persona, mensaje, "inv")
         elif orden == "/revocar":
             await self._quitar(persona, mensaje, resto)
+        elif orden == "/limpiar":
+            await self._confirmar_limpieza(mensaje)
         elif orden == "/ajustes":
             await self._ajustes(persona, mensaje)
         elif orden == "/sensible":
@@ -200,6 +204,10 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "limpiar":
+            await self._confirmar_limpieza(mensaje)
+        elif accion == "limpiar_si":
+            await self._limpiar(persona, mensaje)
         elif accion == "ctl":
             if self._control:
                 await self._control.toque(persona, mensaje, resto)
@@ -347,8 +355,34 @@ class Pantallas:
             if espacio.sensible
             else Boton("🔒 Marcar como sensible", "sens:1")
         )
-        filas = ((Boton("✏️ Cambiar propósito", "prop"),), (marca,), (Boton("💾 Copias", "copias"),))
+        filas = (
+            (Boton("✏️ Cambiar propósito", "prop"),),
+            (marca,),
+            (Boton("💾 Copias", "copias"),),
+            (Boton("🧹 Limpiar chat", "limpiar"),),
+        )
         await self._decir(mensaje, texto, filas)
+
+    async def _confirmar_limpieza(self, mensaje: Mensaje) -> None:
+        botones = (Boton("Sí, limpiar", "limpiar_si"), Boton("No", "nada"))
+        await self._decir(
+            mensaje,
+            "🧹 Borro los mensajes recientes de este chat. Telegram solo deja borrar los de "
+            "las últimas 48 horas. No toca tus archivos. ¿Limpio?",
+            (botones,),
+        )
+
+    async def _limpiar(self, persona: Persona, mensaje: Mensaje) -> None:
+        """Telegram numera los mensajes en orden: se borran hacia atrás desde el del botón."""
+        ultimo = int(mensaje.id) if mensaje.id.isdecimal() else 0
+        primero = max(1, ultimo - LOTE_DE_BORRADO * LOTES_DE_BORRADO + 1)
+        for tope in range(ultimo, primero - 1, -LOTE_DE_BORRADO):
+            ids = range(tope, max(primero, tope - LOTE_DE_BORRADO + 1) - 1, -1)
+            try:
+                await self._canal.borrar_varios(mensaje.conversacion, list(ids))
+            except ErrorDeCanal:
+                registro.info("limpieza_parcial", exc_info=True)
+        await self._canal.enviar(mensaje.conversacion, "✨ Chat limpio.", menu=menu_de(persona))
 
     async def _sensible(self, persona: Persona, mensaje: Mensaje, sensible: bool) -> None:
         await self._directorio.marcar_sensible(persona, sensible)

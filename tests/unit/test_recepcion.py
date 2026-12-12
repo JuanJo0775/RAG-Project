@@ -100,13 +100,13 @@ class Escena:
             "" if toque else texto,
             self.reloj.ahora(),
             adjuntos,
-            toque="t" if toque else "",
+            toque=f"t{next(_ids)}" if toque else "",  # único, como en Telegram
             dato=toque,
         )
         return asyncio.run(self.recepcion.atender(mensaje))
 
-    def tocar(self, remitente: str, dato: str) -> None:
-        self.enviar(remitente, toque=dato)
+    def tocar(self, remitente: str, dato: str, id_: str = "") -> None:
+        self.enviar(remitente, toque=dato, id_=id_)
 
     def ultimo(self, remitente: str) -> str:
         return self.canal.pantalla(remitente)[-1]
@@ -506,3 +506,43 @@ def test_rqf66_recibir_un_archivo_marca_escribiendo() -> None:
     assert escena.canal.acciones == []
     escena.enviar(ADMIN, "", foto())
     assert escena.canal.acciones == [ADMIN]
+
+
+def test_rqf66_limpiar_pide_confirmacion_y_avisa_el_limite() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "⚙️ Ajustes")
+    assert "limpiar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "limpiar")
+    assert "48" in escena.ultimo(ADMIN) and "limpiar_si" in escena.canal.botones[ADMIN]
+    assert escena.canal.lotes == []  # todavía no borra nada
+
+
+def test_rqf66_limpiar_borra_los_anteriores_en_lotes_de_cien() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "limpiar_si", id_="250")
+    ids = [i for lote in escena.canal.lotes for i in lote]
+    assert all(1 <= i <= 250 for i in ids) and 250 in ids and 1 in ids
+    assert all(len(lote) <= 100 for lote in escena.canal.lotes)
+    assert len(ids) == len(set(ids)) == 250
+
+
+def test_rqf66_limpiar_siempre_deja_el_menu_aunque_falle_el_borrado() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.canal.no_borra_en_bloque = True
+    escena.canal.menus = {}
+    escena.tocar(ADMIN, "limpiar_si", id_="90")
+    assert "📊 Estado" in escena.canal.menus[ADMIN]
+
+
+def test_rqf66_limpiar_no_toca_archivos_y_el_comando_tambien_pregunta() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "", foto())
+    antes = len(escena.bandeja.recibidos)
+    escena.enviar(ADMIN, "/limpiar")
+    assert "limpiar_si" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "limpiar_si", id_="90")
+    assert len(escena.bandeja.recibidos) >= antes

@@ -314,3 +314,14 @@ def test_rqf66_escribiendo_avisa_la_accion_y_un_fallo_no_se_propaga() -> None:
 def test_rqf66_las_ordenes_incluyen_limpiar() -> None:
     assert "limpiar" in [orden for orden, _ in ORDENES]
     assert "limpiar" in [orden for orden, _ in ORDENES_ADMIN]
+
+
+def test_rqf66_borrar_varios_usa_delete_messages() -> None:
+    cuerpos: list[tuple[str, dict[str, Any]]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        cuerpos.append((pedido.url.path.rsplit("/", 1)[-1], json.loads(pedido.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    asyncio.run(canal_con(telegram).borrar_varios("100", [3, 2, 1]))
+    assert cuerpos == [("deleteMessages", {"chat_id": "100", "message_ids": [3, 2, 1]})]

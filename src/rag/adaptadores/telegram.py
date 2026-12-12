@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,9 @@ class CanalTelegram:
         await self._llamar(
             "deleteMessage", {"chat_id": conversacion, "message_id": int(mensaje_id)}
         )
+
+    async def borrar_varios(self, conversacion: str, ids: Sequence[int]) -> None:
+        await self._llamar("deleteMessages", {"chat_id": conversacion, "message_ids": list(ids)})
 
     async def atender_toque(self, toque: str) -> None:
         try:

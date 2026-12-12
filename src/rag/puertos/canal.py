@@ -1,5 +1,6 @@
 """Salida y descarga por el canal de mensajes (DK-01)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -34,6 +35,10 @@ class Canal(Protocol):
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         """Quita un mensaje del chat (p. ej. el que trae un código); falla con ErrorDeCanal."""
+        ...
+
+    async def borrar_varios(self, conversacion: str, ids: Sequence[int]) -> None:
+        """Borra hasta 100 mensajes; los que no existen se ignoran. Falla con ErrorDeCanal."""
         ...
 
     async def atender_toque(self, toque: str) -> None:

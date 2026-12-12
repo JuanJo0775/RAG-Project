@@ -4,6 +4,7 @@ from uuid import UUID
 
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
+from rag.dominio.busqueda import formas
 from rag.dominio.persona import Persona
 
 
@@ -16,9 +17,14 @@ class CatalogoPostgres:
             cursor = await c.execute(
                 # Un original repetido aparece una vez, con su envío más reciente.
                 "SELECT * FROM (SELECT DISTINCT ON (t.archivo_id) t.archivo_id,"
-                " t.adjunto ->> 'nombre', t.adjunto ->> 'tipo', r.fecha, coalesce(u.nombre, '')"
+                " t.adjunto ->> 'nombre', t.adjunto ->> 'tipo', r.fecha, coalesce(u.nombre, ''),"
+                " CASE WHEN el.titulo_origen <> 'nombre' THEN el.titulo ELSE '' END,"
+                " CASE WHEN el.fecha_origen <> 'envio' THEN el.fecha END,"
+                " CASE WHEN el.fecha_origen <> 'envio' THEN el.precision END"
                 " FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
                 " JOIN usuario u ON u.id = r.usuario_id"
+                " LEFT JOIN version v ON v.archivo_id = t.archivo_id"
+                " LEFT JOIN elemento el ON el.id = v.elemento_id"
                 " WHERE t.estado = 'hecha' AND t.archivo_id IS NOT NULL"
                 " ORDER BY t.archivo_id, r.fecha DESC) AS guardados ORDER BY fecha DESC"
             )
@@ -45,9 +51,20 @@ class CatalogoPostgres:
         return Detalle(*fila) if fila else None
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
+        """Por lo que dice dentro, su título o los temas con que se relaciona."""
         async with en_espacio(self._url, persona.espacio_id) as c:
             # strpos y no LIKE: lo que escribe la persona nunca es un comodín.
             cursor = await c.execute(
-                "SELECT archivo_id FROM analisis WHERE strpos(llano, %s) > 0", (palabra,)
+                "WITH buscadas AS (SELECT unnest(%s::text[]) AS p)"
+                " SELECT a.archivo_id FROM analisis a, buscadas WHERE strpos(a.llano, p) > 0"
+                " UNION SELECT v.archivo_id FROM version v"
+                " JOIN elemento e ON e.id = v.elemento_id, buscadas WHERE strpos(e.llano, p) > 0"
+                " UNION SELECT v.archivo_id FROM version v"
+                " JOIN relacion r ON r.origen_id = v.elemento_id AND r.estado <> 'rechazada'"
+                " JOIN entidad n ON n.id = r.destino_id"
+                " LEFT JOIN dimension d ON d.id = n.dimension_id, buscadas"
+                " WHERE strpos(n.llano || ' | ' || n.llano_alias || ' | '"
+                " || coalesce(d.llano, ''), p) > 0",
+                (list(formas(palabra)),),
             )
             return {fila[0] for fila in await cursor.fetchall()}

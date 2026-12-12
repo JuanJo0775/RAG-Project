@@ -17,5 +17,5 @@ class Catalogo(Protocol):
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
-        """Los originales cuyo contenido tiene esa palabra (ya sin tildes ni mayúsculas)."""
+        """Los originales que dicen esa palabra, por dentro, en su título o en sus temas."""
         ...

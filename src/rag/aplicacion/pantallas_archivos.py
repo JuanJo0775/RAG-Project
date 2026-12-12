@@ -18,6 +18,7 @@ from rag.dominio.busqueda import (
 )
 from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
 from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
@@ -32,7 +33,10 @@ VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
 
 def _fila(guardado: Guardado) -> tuple[Boton, ...]:
     icono = ICONOS[categoria(guardado.tipo, guardado.nombre)]
-    etiqueta = f"{icono} {guardado.nombre[:32]} · {fecha_corta(guardado.fecha)}"
+    cuando = fecha_corta(guardado.fecha)
+    if guardado.acontecio:
+        cuando = fecha_legible(guardado.acontecio, guardado.precision)
+    etiqueta = f"{icono} {guardado.visible[:32]} · {cuando}"
     return (Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),)
 
 
@@ -157,7 +161,7 @@ class PantallasDeArchivos:
         if not hallados:
             texto = (
                 f"🔎 No encontré nada con «{pedido}».\n"
-                "Prueba con parte del nombre, una fecha o un tipo."
+                "Prueba con un tema, parte del título, una fecha o un tipo."
             )
             await self._decir(mensaje, texto, (botones,))
             return

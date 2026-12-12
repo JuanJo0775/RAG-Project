@@ -60,6 +60,11 @@ def test_rqf14_al_terminar_de_guardar_se_organiza_y_se_avisa(
         aviso, _ = chat.ver("100", "Organizado")
         assert "Taller de lectura · 12 jul 2026" in aviso
         assert "Asignatura: Castellano (nuevo)" in aviso
+        for pedido in ("castellano", "asignatura julio", "talleres de lectura 12 julio"):
+            antes = len(chat.salida)
+            chat.enviar("100", text=pedido)
+            _, botones = chat.ver("100", "1 resultado", antes)
+            assert any(b.startswith("ver:") for b in botones), pedido
     with psycopg.connect(base) as c:
         assert c.execute("SELECT titulo, fecha_origen FROM elemento").fetchall() == [
             ("Taller de lectura", "usuario")

@@ -55,7 +55,12 @@ _RELLENO = {
     "en",
     "envia",
     "enviame",
+    "con",
     "favor",
+    "fue",
+    "hay",
+    "hicimos",
+    "hizo",
     "la",
     "las",
     "los",
@@ -66,7 +71,14 @@ _RELLENO = {
     "muestrame",
     "necesito",
     "por",
+    "que",
     "quiero",
+    "se",
+    "sobre",
+    "toda",
+    "todas",
+    "todo",
+    "todos",
     "un",
     "una",
     "ver",
@@ -141,17 +153,36 @@ def interpretar(texto: str, hoy: date) -> Consulta:
 Contenido = Mapping[str, set[UUID]]  # por palabra, los que la dicen por dentro
 
 
+def formas(palabra: str) -> tuple[str, ...]:
+    """La palabra y sus posibles singulares: «talleres» encuentra «taller»."""
+    vistas = [palabra]
+    if len(palabra) > 4 and palabra.endswith("es"):
+        vistas.append(palabra[:-2])
+    if len(palabra) > 3 and palabra.endswith("s"):
+        vistas.append(palabra[:-1])
+    return tuple(vistas)
+
+
+def _en_fecha(consulta: Consulta, guardado: Guardado) -> bool:
+    """El día, mes o año pedidos son los del acontecimiento; si no se sabe, los de llegada."""
+    llegada = guardado.fecha.astimezone(HORA_LOCAL).date()
+    cuando, precision = guardado.acontecio or llegada, guardado.precision or "dia"
+    return (
+        consulta.fecha in (None, llegada)  # «hoy» y «ayer» hablan de cuándo se envió
+        and (consulta.dia is None or (precision == "dia" and consulta.dia == cuando.day))
+        and (consulta.mes is None or (precision != "anio" and consulta.mes == cuando.month))
+        and consulta.anio in (None, cuando.year)
+    )
+
+
 def coincide(consulta: Consulta, guardado: Guardado, contenido: Contenido | None = None) -> bool:
-    local = guardado.fecha.astimezone(HORA_LOCAL).date()
-    nombre = llano(guardado.nombre)
+    nombres = llano(f"{guardado.nombre}\n{guardado.titulo}")
     return (
         consulta.tipo in (None, categoria(guardado.tipo, guardado.nombre))
-        and consulta.dia in (None, local.day)
-        and consulta.mes in (None, local.month)
-        and consulta.anio in (None, local.year)
-        and consulta.fecha in (None, local)
+        and _en_fecha(consulta, guardado)
         and all(
-            palabra in nombre or guardado.archivo_id in (contenido or {}).get(palabra, ())
+            any(forma in nombres for forma in formas(palabra))
+            or guardado.archivo_id in (contenido or {}).get(palabra, ())
             for palabra in consulta.palabras
         )
     )

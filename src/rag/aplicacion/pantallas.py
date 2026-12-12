@@ -312,13 +312,15 @@ class Pantallas:
                 await self._entregar_texto(mensaje, guardado, texto)
                 return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
+            if guardado.titulo:
+                pie = f"{guardado.titulo}\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
 
     async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
         """Una nota, o la transcripción de un audio ya borrado (AC-12)."""
-        encabezado = f"📝 {guardado.nombre} · {fecha_corta(guardado.fecha)}"
+        encabezado = f"📝 {guardado.visible} · {fecha_corta(guardado.fecha)}"
         if len(texto) <= TEXTO_EN_UN_MENSAJE:
             entero = f"{esc(encabezado)}\n\n{esc(texto)}"
             await self._canal.enviar(mensaje.conversacion, entero)

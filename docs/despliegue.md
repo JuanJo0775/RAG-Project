@@ -82,6 +82,10 @@ conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase 
 Cada archivo se guarda una vez. La administración puede elegir doble copia en ⚙️ Ajustes; `RAG_COPIAS` es
 solo el valor inicial (ADR-022).
 
+**IA (Gemini):** `RAG_GEMINI_API_KEY_TRANSCRIBIR` en Render (secreta). Sin ella no se analiza nada y lo
+recibido queda en cola. `RAG_IA_MODELO` y `RAG_IA_VERIFICADOR` cambian los modelos (ADR-029). Las dos
+claves deben ser de proyectos propios, sin sumar cuentas para multiplicar el cupo (ADR-011).
+
 **Páginas públicas:** `/` y `/privacidad` (`src/rag/adaptadores/paginas.py`). Si cambia lo que el
 sistema hace con los datos, se actualizan antes de publicar el cambio.
 

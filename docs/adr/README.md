@@ -32,3 +32,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-026](ADR-026-papelera-y-depuracion-de-espacios.md) | Papelera de 7 días y depuración de espacios | Aceptado |
 | [ADR-027](ADR-027-experiencia-del-chat.md) | Experiencia del chat: formato, teclado numérico, limpieza y reparto | Aceptado |
 | [ADR-028](ADR-028-minimo-de-500-mb-por-espacio.md) | Un espacio tiene como mínimo 500 MB | Aceptado |
+| [ADR-029](ADR-029-texto-entendido-y-cola-de-analisis.md) | Lo entendido se guarda como texto en la base, con su propia cola | Aceptado |

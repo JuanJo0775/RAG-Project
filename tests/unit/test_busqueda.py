@@ -51,3 +51,10 @@ def test_rqf24_un_mes_abreviado_solo_cuenta_detras_de_un_dia() -> None:
 def test_rqf24_una_frase_sin_criterios_no_es_una_busqueda() -> None:
     assert interpretar("muéstrame mis archivos", HOY).vacia
     assert not interpretar("julio", HOY).vacia
+
+
+def test_rqf07_una_palabra_vale_si_esta_en_el_nombre_o_en_el_contenido() -> None:
+    contenido = {"arriendo": {ARCHIVOS[1].archivo_id}}
+    hallados = buscar(ARCHIVOS, interpretar("arriendo", HOY), contenido)
+    assert [g.nombre for g in hallados] == ["foto_3.jpg", "Contrato de Arriendo.pdf"]
+    assert buscar(ARCHIVOS, interpretar("arriendo mayo", HOY), contenido) == []

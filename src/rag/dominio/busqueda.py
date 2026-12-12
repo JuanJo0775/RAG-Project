@@ -5,9 +5,10 @@ Sin IA todavía: cuando el sistema lea el contenido de cada archivo, se buscará
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from uuid import UUID
 
 from rag.dominio.archivo import Guardado, categoria
 
@@ -135,7 +136,10 @@ def interpretar(texto: str, hoy: date) -> Consulta:
     return Consulta(tipo, dia, mes, anio, fecha, tuple(palabras))
 
 
-def coincide(consulta: Consulta, guardado: Guardado) -> bool:
+Contenido = Mapping[str, set[UUID]]  # por palabra, los que la dicen por dentro
+
+
+def coincide(consulta: Consulta, guardado: Guardado, contenido: Contenido | None = None) -> bool:
     local = guardado.fecha.astimezone(HORA_LOCAL).date()
     nombre = llano(guardado.nombre)
     return (
@@ -144,7 +148,10 @@ def coincide(consulta: Consulta, guardado: Guardado) -> bool:
         and consulta.mes in (None, local.month)
         and consulta.anio in (None, local.year)
         and consulta.fecha in (None, local)
-        and all(palabra in nombre for palabra in consulta.palabras)
+        and all(
+            palabra in nombre or guardado.archivo_id in (contenido or {}).get(palabra, ())
+            for palabra in consulta.palabras
+        )
     )
 
 
@@ -153,5 +160,7 @@ def recientes(guardados: Iterable[Guardado]) -> list[Guardado]:
     return sorted(guardados, key=lambda g: g.fecha, reverse=True)
 
 
-def buscar(guardados: Iterable[Guardado], consulta: Consulta) -> list[Guardado]:
-    return recientes(g for g in guardados if coincide(consulta, g))
+def buscar(
+    guardados: Iterable[Guardado], consulta: Consulta, contenido: Contenido | None = None
+) -> list[Guardado]:
+    return recientes(g for g in guardados if coincide(consulta, g, contenido))

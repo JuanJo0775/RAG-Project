@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psycopg
 from starlette.testclient import TestClient
 
 from rag.adaptadores.telegram import secreto_de_webhook
@@ -93,6 +94,10 @@ def test_un_envio_queda_cifrado_en_dos_cuentas_y_confirmado(
         for _ in range(2):  # Telegram puede entregar dos veces lo mismo
             assert cliente.post("/telegram", json=entrada, headers=cabeceras).status_code == 200
         esperar(lambda: "✅ Guardado: 1 foto" in enviados)
+        # El aviso sale antes de cerrar la tarea (RQF-13): hay que esperar a la base.
+        with psycopg.connect(base, autocommit=True) as c:
+            hechas = "SELECT count(*) FROM tarea WHERE estado = 'hecha'"
+            esperar(lambda: c.execute(hechas).fetchone() == (1,))
 
         def tocar(dato: str) -> None:
             toque = {

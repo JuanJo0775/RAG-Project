@@ -4,6 +4,7 @@ import asyncio
 import logging
 import tempfile
 import zipfile
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
@@ -42,7 +43,15 @@ def _motivo_de_rechazo(tarea: Tarea, ruta: Path) -> str | None:
 
 
 class Trabajador:
-    def __init__(self, cola: ColaDeTareas, almacen: Almacen, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        cola: ColaDeTareas,
+        almacen: Almacen,
+        canal: Canal,
+        reloj: Reloj,
+        al_conservar: Callable[[], None] | None = None,
+    ) -> None:
+        self._al_conservar = al_conservar
         self._cola = cola
         self._almacen = almacen
         self._canal = canal
@@ -93,6 +102,8 @@ class Trabajador:
             # Si no se puede confirmar, la tarea se repite: la persona debe enterarse.
             await self._avisar(tarea, hecha=True)
             await self._cola.terminar(tarea, archivo.id)
+            if self._al_conservar is not None:
+                self._al_conservar()
             await self._avisar_cuota(tarea, antes)
         except Exception as error:
             # Cualquier fallo deja la tarea para después: nada recibido se abandona (RQF-13).

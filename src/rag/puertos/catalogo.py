@@ -1,8 +1,9 @@
 """Lo que hay guardado en un espacio, para mostrarlo."""
 
 from typing import Protocol
+from uuid import UUID
 
-from rag.dominio.archivo import Guardado
+from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.persona import Persona
 
 
@@ -12,3 +13,9 @@ class Catalogo(Protocol):
         ...
 
     async def pendientes(self, persona: Persona) -> int: ...
+
+    async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
+
+    async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
+        """Los originales cuyo contenido tiene esa palabra (ya sin tildes ni mayúsculas)."""
+        ...

@@ -75,3 +75,16 @@ def test_adr022_una_copia_por_defecto_y_dos_si_se_pide() -> None:
     dos = cargar({**ENTORNO, "RAG_COPIAS": "2"}).recepcion
     assert una is not None and dos is not None
     assert (una.almacen.copias, dos.almacen.copias) == (1, 2)
+
+
+def test_la_ia_se_activa_con_su_clave_y_no_la_muestra() -> None:
+    sin = cargar(ENTORNO).recepcion
+    assert sin is not None and sin.ia is None
+    for variable in ("RAG_GEMINI_API_KEY_TRANSCRIBIR", "RAG_GEMINI_API_KEY"):
+        ajustes = cargar({**ENTORNO, variable: " clave-inventada "})
+        assert ajustes.recepcion is not None and ajustes.recepcion.ia is not None
+        assert ajustes.recepcion.ia.clave == "clave-inventada"
+        assert "clave-inventada" not in repr(ajustes)
+    ia = cargar({**ENTORNO, "RAG_GEMINI_API_KEY": "x", "RAG_IA_MODELO": "otro"}).recepcion
+    assert ia is not None and ia.ia is not None
+    assert (ia.ia.modelo, ia.ia.verificador) == ("otro", "gemini-flash-latest")

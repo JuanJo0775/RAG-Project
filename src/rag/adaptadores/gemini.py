@@ -1,0 +1,66 @@
+"""Gemini por HTTP (ADR-011). La clave va en la cabecera, nunca en la dirección."""
+
+import asyncio
+import base64
+import json
+
+import httpx
+
+from rag.puertos.ia import ErrorDeIA, Respuesta
+
+BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+ESPERA_S = 180.0
+# Una clave mal puesta o sin cupo se arregla sin perder el trabajo pendiente.
+TEMPORALES = {401, 403, 404, 408, 409, 429}
+
+
+class IAGemini:
+    def __init__(self, clave: str, cliente: httpx.AsyncClient | None = None) -> None:
+        self._clave = clave
+        self._cliente = cliente or httpx.AsyncClient(timeout=ESPERA_S)
+
+    async def generar(
+        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+    ) -> Respuesta:
+        partes: list[dict[str, object]] = [{"text": instruccion}]
+        if datos:
+            codificado = await asyncio.to_thread(lambda: base64.b64encode(datos).decode())
+            partes.append({"inline_data": {"mime_type": mime, "data": codificado}})
+        cuerpo = {
+            "contents": [{"parts": partes}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
+        }
+        try:
+            respuesta = await self._cliente.post(
+                f"{BASE}/{modelo}:generateContent",
+                headers={"x-goog-api-key": self._clave},
+                json=cuerpo,
+                timeout=ESPERA_S,
+            )
+        except httpx.HTTPError as error:
+            raise ErrorDeIA(type(error).__name__, temporal=True) from None
+        codigo = respuesta.status_code
+        if codigo != 200:
+            temporal = codigo >= 500 or codigo in TEMPORALES
+            raise ErrorDeIA(f"respuesta {codigo}", temporal)
+        return _leer(respuesta)
+
+    async def cerrar(self) -> None:
+        await self._cliente.aclose()
+
+
+def _leer(respuesta: httpx.Response) -> Respuesta:
+    try:
+        cuerpo = respuesta.json()
+        candidato = cuerpo["candidates"][0]
+        texto = "".join(p.get("text", "") for p in candidato["content"]["parts"])
+    except LookupError, TypeError, ValueError:
+        raise ErrorDeIA("sin respuesta", temporal=False) from None
+    fichas = int(cuerpo.get("usageMetadata", {}).get("totalTokenCount", 0))
+    try:
+        datos = json.loads(texto)
+    except ValueError:
+        return Respuesta({}, False, fichas)
+    if not isinstance(datos, dict):
+        return Respuesta({}, False, fichas)
+    return Respuesta(datos, candidato.get("finishReason") == "STOP", fichas)

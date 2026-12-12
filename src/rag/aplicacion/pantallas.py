@@ -60,6 +60,12 @@ AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
+AYUDA_IA = (
+    "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
+    "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
+    "cuando compruebo que está completa."
+)
+TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
 
 
@@ -77,6 +83,7 @@ class Pantallas:
         espacios: Espacios | None = None,
         despertar: Callable[[], None] | None = None,
         control: Control | None = None,
+        analiza: bool = False,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -87,6 +94,7 @@ class Pantallas:
         self._reloj = reloj
         self._copias = copias_por_defecto
         self._control = control
+        self._ayuda = AYUDA_TEXTO + (AYUDA_IA if analiza else "")
         self._despertar = despertar
         self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
         self._espacios = (
@@ -114,7 +122,7 @@ class Pantallas:
             await self._directorio.pedir_proposito(persona, None)  # el texto será el nombre
             await self._espacios.introducir(persona, mensaje)
             return
-        saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
+        saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{self._ayuda}"
         await self._decir(mensaje, saludo, menu=menu_de(persona))
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
@@ -174,7 +182,7 @@ class Pantallas:
         elif orden == "/sensible":
             await self._sensible(persona, mensaje, resto != "no")
         else:
-            await self._decir(mensaje, AYUDA_TEXTO, menu=menu_de(persona))
+            await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
         if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
@@ -260,6 +268,10 @@ class Pantallas:
         guardado = await self._buscar(persona, identificador)
         if guardado is None:
             return
+        detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
+        if detalle and detalle.descartado:
+            await self._entregar_texto(mensaje, guardado, detalle.texto)
+            return
         with tempfile.TemporaryDirectory() as temporal:
             destino = Path(temporal) / "original"
             try:
@@ -269,7 +281,22 @@ class Pantallas:
                 await self._decir(mensaje, "⚠️ No pude recuperarlo ahora. Intenta más tarde.")
                 return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
+            if detalle and detalle.resumen:
+                pie += f"\n\n{detalle.resumen[:600]}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
+
+    async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
+        """De un audio ya borrado se entrega la transcripción (AC-12)."""
+        encabezado = f"📝 {guardado.nombre} · {fecha_corta(guardado.fecha)}"
+        if len(texto) <= TEXTO_EN_UN_MENSAJE:
+            entero = f"{esc(encabezado)}\n\n{esc(texto)}"
+            await self._canal.enviar(mensaje.conversacion, entero)
+            return
+        nombre = f"{guardado.nombre.rsplit('.', 1)[0]}.txt"
+        with tempfile.TemporaryDirectory() as temporal:
+            destino = Path(temporal) / "transcripcion"
+            destino.write_bytes(texto.encode())
+            await self._canal.enviar_archivo(mensaje.conversacion, destino, nombre, encabezado)
 
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
         archivos = len(await self._catalogo.listar(persona))

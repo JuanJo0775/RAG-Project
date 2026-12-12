@@ -38,7 +38,7 @@ PRIVACIDAD = PLANTILLA.format(
     cuerpo="""
 <h1>Política de privacidad</h1>
 <p>RAG-Project es un proyecto personal, sin fines comerciales y en construcción. Solo lo usan las
-personas que su administrador invita. Última actualización: 7 de diciembre de 2026.</p>
+personas que su administrador invita. Última actualización: 11 de diciembre de 2026.</p>
 
 <h2>Qué datos trata</h2>
 <ul>
@@ -71,12 +71,16 @@ permiso se puede retirar en cualquier momento desde
 <a href="https://myaccount.google.com/permissions">la cuenta de Google</a>.</p>
 
 <h2>Inteligencia artificial</h2>
-<p>El sistema todavía no envía contenido a ningún proveedor. Cuando incorpore la interpretación
-automática, enviará a proveedores externos de inteligencia artificial las partes necesarias para
-entender y buscar la información. Algunos niveles gratuitos permiten que personas del proveedor
-revisen lo enviado. Lo que se marque como sensible solo irá a proveedores que no lo permitan:
-marcarlo
-es responsabilidad de quien lo envía.</p>
+<p>Para que puedas encontrar las cosas por lo que dicen, el sistema envía a la inteligencia
+artificial de Google (API de Gemini) las fotos, documentos y audios que se le mandan: de ellos
+obtiene una descripción, un resumen o la transcripción. En el nivel gratuito, <strong>Google puede
+hacer que personas revisen lo enviado y usarlo para mejorar sus productos</strong>. No envíes aquí
+lo que no quieras que ocurra así.</p>
+<p>Lo que está en un espacio marcado como sensible <strong>no se envía</strong>. Marcarlo es
+responsabilidad de quien usa el espacio y solo vale para lo que todavía no se ha enviado.</p>
+<p>De los audios se guarda la transcripción y <strong>se borra el audio</strong> cuando dos lecturas
+independientes coinciden y cubren toda su duración; si no, se conserva. El texto que se obtiene de
+tus archivos se guarda en la base de datos, separado de los originales cifrados.</p>
 
 <h2>Conservación y derechos</h2>
 <p>La información se conserva hasta que se pida borrarla. Cada persona puede pedir conocer, corregir

@@ -26,7 +26,7 @@ from rag.puertos.reloj import Reloj
 SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
 MESES_POR_PAGINA = 6
 ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
-PISTA = "Escribe lo que buscas: un nombre, una fecha («12 jul», «julio») o un tipo («fotos»)."
+PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
 VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
 
 
@@ -147,7 +147,11 @@ class PantallasDeArchivos:
         if consulta.vacia:
             await self.resumen(persona, mensaje)
             return
-        hallados = buscar(await self._catalogo.listar(persona), consulta)
+        contenido = {
+            palabra: await self._catalogo.con_palabra(persona, palabra)
+            for palabra in consulta.palabras
+        }
+        hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
         pedido = esc(escrito[:40])
         botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
         if not hallados:

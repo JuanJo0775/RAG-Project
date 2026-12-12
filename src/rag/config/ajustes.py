@@ -33,11 +33,19 @@ class AjustesAlmacen:
 
 
 @dataclass(frozen=True)
+class AjustesIA:
+    clave: str = field(repr=False)
+    modelo: str  # transcribe, describe y resume
+    verificador: str  # la segunda escucha que autoriza a borrar un audio
+
+
+@dataclass(frozen=True)
 class AjustesRecepcion:
     token: str = field(repr=False)
     admin: str
     almacen: AjustesAlmacen
     url_publica: str | None
+    ia: AjustesIA | None = None  # sin clave no se analiza nada
 
 
 @dataclass(frozen=True)
@@ -119,6 +127,17 @@ def cargar_almacen(entorno: Mapping[str, str]) -> AjustesAlmacen:
     )
 
 
+def _ia(entorno: Mapping[str, str]) -> AjustesIA | None:
+    clave = entorno.get("RAG_GEMINI_API_KEY_TRANSCRIBIR") or entorno.get("RAG_GEMINI_API_KEY")
+    if not clave or not clave.strip():
+        return None
+    return AjustesIA(
+        clave=clave.strip(),
+        modelo=entorno.get("RAG_IA_MODELO") or "gemini-flash-lite-latest",
+        verificador=entorno.get("RAG_IA_VERIFICADOR") or "gemini-flash-latest",
+    )
+
+
 def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
     token = entorno.get("RAG_TELEGRAM_TOKEN")
     if not token:
@@ -133,6 +152,7 @@ def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
         admin=admin,
         almacen=cargar_almacen(entorno),
         url_publica=url.rstrip("/") if url else None,
+        ia=_ia(entorno),
     )
 
 

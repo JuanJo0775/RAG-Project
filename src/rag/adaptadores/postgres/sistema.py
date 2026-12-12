@@ -126,6 +126,34 @@ async def proxima_tarea(url: str) -> datetime | None:
     return fila[0] if fila else None
 
 
+async def tomar_analisis(url: str, ahora: datetime) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        "WITH elegida AS (SELECT a.archivo_id FROM analisis a"
+        " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' WHERE"
+        " (a.estado IN ('pendiente', 'reintentar') AND a.no_antes_de <= %s)"
+        " OR (a.estado = 'en_curso' AND a.bloqueada_hasta <= %s)"
+        " ORDER BY a.no_antes_de, a.archivo_id FOR UPDATE OF a SKIP LOCKED LIMIT 1)"
+        " UPDATE analisis a SET estado = 'en_curso', intentos = a.intentos + 1,"
+        " bloqueada_hasta = %s FROM elegida, espacio e"
+        " WHERE a.archivo_id = elegida.archivo_id AND e.id = a.espacio_id"
+        " RETURNING a.espacio_id, a.archivo_id, a.clase, a.nombre, a.conversacion, a.intentos,"
+        " e.sensible, a.descartar, a.duracion",
+        (ahora, ahora, ahora + BLOQUEO_DE_TAREA),
+    )
+
+
+async def proximo_analisis(url: str) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(CASE WHEN a.estado = 'en_curso' THEN a.bloqueada_hasta ELSE a.no_antes_de END)"
+        " FROM analisis a JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo'"
+        " WHERE a.estado IN ('pendiente', 'en_curso', 'reintentar')",
+        (),
+    )
+    return fila[0] if fila else None
+
+
 async def leer_credencial(url: str, nombre: str) -> tuple[Any, ...] | None:
     return await _una(url, "SELECT contenido, semilla FROM credencial WHERE nombre = %s", (nombre,))
 
@@ -154,7 +182,8 @@ async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
     return await _todas(
         url,
         "SELECT a.espacio_id, a.id, (SELECT t.adjunto ->> 'nombre' FROM tarea t"
-        " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado ORDER BY a.id",
+        " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado"
+        " AND a.descartado_en IS NULL ORDER BY a.id",  # de un audio así queda solo el texto
     )
 
 

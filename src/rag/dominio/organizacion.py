@@ -6,13 +6,13 @@ Sin entidades repetidas la recuperación es completa: esa regla vive aquí y no 
 import math
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from difflib import SequenceMatcher
 from typing import Any
 from uuid import UUID, uuid7
 
-from rag.dominio.busqueda import llano
+from rag.dominio.busqueda import MESES, llano
 
 CLASES = ("valor", "acontecimiento", "persona", "lugar", "documento")
 ORIGENES = ("usuario", "documento", "inferido")
@@ -84,6 +84,7 @@ class Resolucion:
     entidades_nuevas: tuple[Entidad, ...]
     dimensiones_nuevas: tuple[Dimension, ...]
     alias_nuevos: tuple[tuple[UUID, str], ...]
+    catalogo: Catalogo  # con lo nuevo, para resolver lo siguiente
 
 
 def _texto(valor: Any, largo: int) -> str:
@@ -179,7 +180,47 @@ def _buscar(nombre: str, clase: str, entidades: Sequence[Entidad]) -> tuple[Enti
     return mejor[1], "errata" if errata else "parecido"
 
 
-def resolver(catalogo: Catalogo, valores: Sequence[Valor]) -> Resolucion:
+def verificar_origen(valor: Valor, dicho: str, leido: str) -> Valor:
+    """«Lo dijo la persona» o «está escrito» solo si de verdad aparece (ADR-015, AC-11)."""
+    if valor.origen == "inferido":
+        return valor
+    nombre = llano(valor.nombre)
+    if valor.origen == "usuario" and nombre in llano(dicho):
+        return valor
+    escrito = nombre in llano(leido) or nombre in llano(dicho)
+    return replace(valor, origen="documento" if escrito else "inferido")
+
+
+def tipo_de_relacion(clase: str, categoria: str) -> str:
+    """De la lista cerrada de C01; no se le pregunta a la IA."""
+    if clase == "acontecimiento":
+        return "es_evidencia_de" if categoria == "foto" else "es_material_de"
+    return "pertenece_a" if clase == "valor" else "hace_referencia_a"
+
+
+def fecha_del_elemento(
+    fecha: date | None, precision: str | None, origen: str, enviado: date
+) -> tuple[date, str, str]:
+    """Sin fecha del acontecimiento queda la de envío, dicha como tal."""
+    if fecha and precision:
+        return fecha, precision, origen
+    return enviado, "dia", "envio"
+
+
+def fecha_legible(fecha: date, precision: str | None) -> str:
+    mes = MESES[fecha.month - 1]
+    if precision == "anio":
+        return str(fecha.year)
+    if precision == "mes":
+        return f"{mes} {fecha.year}"
+    return f"{fecha.day} {mes[:3]} {fecha.year}"
+
+
+def resolver(
+    catalogo: Catalogo,
+    valores: Sequence[Valor],
+    dimensiones_libres: int = DIMENSIONES_NUEVAS_POR_ENVIO,
+) -> Resolucion:
     entidades = list(catalogo.entidades)
     dimensiones = {llano(d.nombre): d for d in catalogo.dimensiones}
     asignados: dict[UUID, Asignado] = {}
@@ -196,7 +237,7 @@ def resolver(catalogo: Catalogo, valores: Sequence[Valor]) -> Resolucion:
             estado = "propuesta"
         if entidad is None:
             dimension = dimensiones.get(llano(valor.dimension)) if valor.dimension else None
-            cabe = len(nuevas_dimensiones) < DIMENSIONES_NUEVAS_POR_ENVIO
+            cabe = len(nuevas_dimensiones) < dimensiones_libres
             if dimension is None and valor.dimension and dicho and cabe:
                 dimension = Dimension(uuid7(), valor.dimension)
                 dimensiones[llano(valor.dimension)] = dimension
@@ -208,6 +249,18 @@ def resolver(catalogo: Catalogo, valores: Sequence[Valor]) -> Resolucion:
         asignados.setdefault(
             entidad.id, Asignado(entidad, estado, valor.confianza, valor.evidencia)
         )
+    con_alias = {e: tuple(a for i, a in alias if i == e) for e, _ in alias}
+    despues = Catalogo(
+        (*catalogo.dimensiones, *nuevas_dimensiones),
+        tuple(
+            replace(e, alias=(*e.alias, *con_alias[e.id])) if e.id in con_alias else e
+            for e in entidades
+        ),
+    )
     return Resolucion(
-        tuple(asignados.values()), tuple(nuevas), tuple(nuevas_dimensiones), tuple(alias)
+        tuple(asignados.values()),
+        tuple(nuevas),
+        tuple(nuevas_dimensiones),
+        tuple(alias),
+        despues,
     )

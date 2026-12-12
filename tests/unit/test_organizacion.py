@@ -9,8 +9,12 @@ from rag.dominio.organizacion import (
     Dimension,
     Entidad,
     Valor,
+    fecha_del_elemento,
+    fecha_legible,
     leer_propuestas,
     resolver,
+    tipo_de_relacion,
+    verificar_origen,
 )
 
 ASIGNATURA = Dimension(uuid7(), "Asignatura")
@@ -123,3 +127,32 @@ def test_adr015_lo_que_no_valida_se_descarta() -> None:
     assert len(propuesta.valores) == MAXIMO_DE_VALORES
     assert leer_propuestas({"elementos": "x"}, {"n1"}) == []
     assert leer_propuestas({}, {"n1"}) == []
+
+
+def test_adr015_el_origen_se_comprueba_contra_lo_dicho_y_lo_escrito() -> None:
+    valor = _valor("Castellano")
+    assert verificar_origen(valor, "clase de CASTELLANO", "").origen == "usuario"
+    assert verificar_origen(valor, "", "Área: castellano").origen == "documento"
+    assert verificar_origen(valor, "nada", "nada").origen == "inferido"
+    assert verificar_origen(_valor("x", origen="inferido"), "x", "x").origen == "inferido"
+
+
+def test_las_relaciones_salen_de_la_lista_cerrada_de_c01() -> None:
+    assert tipo_de_relacion("acontecimiento", "foto") == "es_evidencia_de"
+    assert tipo_de_relacion("acontecimiento", "documento") == "es_material_de"
+    assert tipo_de_relacion("valor", "foto") == "pertenece_a"
+    assert tipo_de_relacion("persona", "nota") == "hace_referencia_a"
+
+
+def test_sin_fecha_queda_la_de_envio_y_se_dice_segun_su_precision() -> None:
+    enviado = date(2026, 12, 12)
+    assert fecha_del_elemento(None, None, "inferido", enviado) == (enviado, "dia", "envio")
+    assert fecha_legible(date(2026, 7, 1), "mes") == "julio 2026"
+    assert fecha_legible(date(2026, 7, 1), "anio") == "2026"
+    assert fecha_legible(date(2026, 7, 12), "dia") == "12 jul 2026"
+
+
+def test_lo_nuevo_queda_en_el_catalogo_para_lo_siguiente() -> None:
+    hecho = resolver(CATALOGO, [_valor("Castelano"), _valor("Lectura", "")])
+    assert [e.nombre for e in hecho.catalogo.entidades][-1] == "Lectura"
+    assert "Castelano" in hecho.catalogo.entidades[0].alias

@@ -465,6 +465,7 @@ class SesionesFalso:
     def __init__(self) -> None:
         self.modos: dict[UUID, tuple[str, datetime | None]] = {}
         self.codigo: set[UUID] = set()
+        self.digitos: dict[UUID, str] = {}
 
     async def modo(self, usuario_id: UUID) -> tuple[str, datetime | None]:
         return self.modos.get(usuario_id, (MI_ESPACIO, None))
@@ -485,6 +486,14 @@ class SesionesFalso:
 
     async def esperar_codigo(self, usuario_id: UUID, esperando: bool) -> None:
         (self.codigo.add if esperando else self.codigo.discard)(usuario_id)
+        self.digitos.pop(usuario_id, None)
+
+    async def teclear(self, usuario_id: UUID, tecla: str) -> str | None:
+        actual = self.digitos.get(usuario_id, "")
+        if usuario_id not in self.codigo or (tecla != "b" and len(actual) >= 6):
+            return None
+        self.digitos[usuario_id] = actual[:-1] if tecla == "b" else actual + tecla
+        return self.digitos[usuario_id]
 
     async def esperando_codigo(self, usuario_id: UUID) -> bool:
         return usuario_id in self.codigo

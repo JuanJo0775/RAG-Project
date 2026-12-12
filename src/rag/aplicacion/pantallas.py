@@ -204,6 +204,9 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "pin":
+            if self._control:
+                await self._control.tecla(persona, mensaje, resto)
         elif accion == "limpiar":
             await self._confirmar_limpieza(mensaje)
         elif accion == "limpiar_si":

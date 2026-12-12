@@ -12,6 +12,7 @@ from rag.aplicacion.pantallas_control import PantallasDeControl
 from rag.dominio import totp
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import Persona
+from rag.dominio.teclado import LARGO, mascara, teclas
 from rag.puertos.administracion import Administracion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -21,10 +22,7 @@ from rag.puertos.sesiones import VIGENCIA_CONTROL, Sesiones
 
 BLOQUEO = "24 horas"
 RESPALDO = re.compile(r"[a-z0-9]{5}-[a-z0-9]{5}")
-PEDIR = (
-    "Escribe el código de 6 dígitos de tu app autenticadora (o un código de respaldo). "
-    "Borraré tu mensaje."
-)
+PEDIR = "Marca el código de 6 dígitos de tu app autenticadora (o escríbelo; borraré tu mensaje)."
 
 
 class Control:
@@ -81,7 +79,8 @@ class Control:
                 mensaje, f"{antes}Control está bloqueado por {BLOQUEO} tras varios fallos."
             )
         else:
-            await self._decir(mensaje, antes + PEDIR)
+            texto = f"{antes}{PEDIR}\n\n{mascara('')}"
+            await self._canal.enviar(mensaje.conversacion, texto, teclas())
 
     async def _borrar(self, mensaje: Mensaje) -> bool:
         try:
@@ -89,6 +88,53 @@ class Control:
         except ErrorDeCanal:
             return False
         return True
+
+    async def tecla(self, persona: Persona, mensaje: Mensaje, tecla: str) -> None:
+        """Un toque del teclado numérico; los dígitos se guardan en el servidor (RNF-45)."""
+        usuario = persona.usuario_id
+        if not persona.sistema or not await self._sesiones.esperando_codigo(usuario):
+            return
+        if tecla == "x":
+            await self._sesiones.esperar_codigo(usuario, False)
+            await self._editar(mensaje, "Cancelado.")
+        elif tecla == "r":
+            await self._editar(mensaje, "Escribe tu código de respaldo. Borraré tu mensaje.")
+        elif tecla == "b" or (len(tecla) == 1 and tecla.isdigit()):
+            digitos = await self._sesiones.teclear(usuario, tecla)
+            if digitos is None:
+                return
+            if len(digitos) < LARGO:
+                await self._editar(mensaje, f"{PEDIR}\n\n{mascara(digitos)}", teclas())
+            else:
+                await self._validar_teclado(persona, mensaje, digitos)
+
+    async def _editar(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
+        try:
+            await self._canal.editar(mensaje.conversacion, mensaje.id, texto, botones)
+        except ErrorDeCanal:
+            await self._canal.enviar(mensaje.conversacion, texto, botones)
+
+    async def _validar_teclado(self, persona: Persona, mensaje: Mensaje, digitos: str) -> None:
+        usuario, ahora = persona.usuario_id, self._reloj.ahora()
+        factor = await self._segundo_paso.abrir(usuario)
+        await self._sesiones.esperar_codigo(usuario, False)
+        if factor is None:
+            return
+        if factor.bloqueado_hasta is not None and factor.bloqueado_hasta > ahora:
+            await self._editar(mensaje, f"Control está bloqueado por {BLOQUEO} tras varios fallos.")
+            return
+        paso = totp.verificar(factor.secreto, digitos, ahora, factor.ultimo_paso)
+        if paso is not None and await self._segundo_paso.aceptar(usuario, paso, ahora):
+            await self._sesiones.entrar_control(usuario, ahora + VIGENCIA_CONTROL)
+            await self._editar(mensaje, "✅ Control abierto.")
+            await self._inicio(mensaje)
+        elif await self._segundo_paso.fallar(usuario, ahora):
+            aviso = f"⚠️ Cinco códigos incorrectos: Control quedó bloqueado {BLOQUEO}."
+            await self._editar(mensaje, aviso)
+        else:
+            await self._sesiones.esperar_codigo(usuario, True)
+            aviso = f"❌ Ese código no es válido. {PEDIR}\n\n{mascara('')}"
+            await self._editar(mensaje, aviso, teclas())
 
     async def codigo(self, persona: Persona, mensaje: Mensaje) -> None:
         """El mensaje que sigue a la petición: un código de la app o de respaldo."""

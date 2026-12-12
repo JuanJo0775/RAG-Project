@@ -491,12 +491,13 @@ def test_rqf66_dos_creaciones_a_la_vez_no_pasan_de_la_asignacion(base: str) -> N
             await c.execute("UPDATE usuario SET max_espacios = 5")
         espacios = EspaciosPostgres(base)
         resultados = await asyncio.gather(
-            espacios.crear_con_reparto(ana, "Uno", 3 * GB),
+            # Iguales y casi totales: en cualquier orden la segunda ya no cabe.
+            espacios.crear_con_reparto(ana, "Uno", 5 * GB - 10**8),
             espacios.crear_con_reparto(ana, "Dos", 5 * GB - 10**8),
             return_exceptions=True,
         )
         assert sum(isinstance(r, LimiteExcedido) for r in resultados) == 1
-        assert sum(r.tamano_bytes for r in await espacios.listar(ana)) <= 5 * GB
+        assert sum(r.tamano_bytes for r in await espacios.listar(ana)) == 5 * GB
 
     ejecutar(caso())
 

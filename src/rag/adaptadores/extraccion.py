@@ -109,9 +109,13 @@ class _Diapositiva:
         self._actual: list[str] = []
         self._hondo = 0
         self._en_texto = False
+        self._largo = 0
 
     def leer(self, datos: bytes) -> list[str]:
-        lector = expat.ParserCreate(namespace_separator="}")
+        # Sin resolver espacios de nombres: copiaría su dirección, del largo que quieran, en
+        # cada elemento. Y con los trozos de texto juntos: cada salto de línea sería uno.
+        lector = expat.ParserCreate()
+        lector.buffer_text = True
         # Office no usa DTD, y son la puerta de las entidades que se inflan. Lo decide el
         # analizador, no una búsqueda de octetos: en UTF-16 no se verían.
         lector.StartDoctypeDeclHandler = self._rechazar
@@ -128,18 +132,19 @@ class _Diapositiva:
         self._hondo += 1
         if self._hondo > MAXIMO_DE_HONDURA:
             raise DocumentoExcesivo()
-        self._en_texto = nombre.endswith("}t")
+        self._en_texto = nombre.rpartition(":")[2] == "t"
 
     def _cierra(self, nombre: str) -> None:
         self._hondo -= 1
         self._en_texto = False
-        if nombre.endswith("}p"):
+        if nombre.rpartition(":")[2] == "p":
             if texto := "".join(self._actual).strip():
                 self.parrafos.append(texto)
             self._actual = []
 
     def _letras(self, letras: str) -> None:
-        if self._en_texto:
+        if self._en_texto and self._largo < MAXIMO_DE_TEXTO:
+            self._largo += len(letras)
             self._actual.append(letras)
 
 

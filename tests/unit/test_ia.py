@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import tracemalloc
 import zipfile
 from pathlib import Path
 
@@ -227,3 +228,26 @@ def test_cada_diapositiva_se_lee_una_sola_vez(tmp_path: Path) -> None:
     with zipfile.ZipFile(ruta, "a") as paquete, pytest.warns(UserWarning):
         paquete.writestr("ppt/slides/slide1.xml", _diapositiva("uno"))  # nombre repetido
     assert extraer_texto("diapositivas", ruta) == "# Diapositiva 1\nuno"
+
+
+def _memoria_al_leer(ruta: Path) -> tuple[str, int]:
+    tracemalloc.start()
+    try:
+        texto = extraer_texto("diapositivas", ruta)
+        return texto, tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def test_un_espacio_de_nombres_enorme_no_se_copia_en_cada_elemento(tmp_path: Path) -> None:
+    hijos = "".join(f"<n:e{i}/>" for i in range(2000))
+    xml = f'<x xmlns:n="http://{"a" * 100_000}">{hijos}</x>'
+    _, memoria = _memoria_al_leer(_pptx(tmp_path, slide1=xml.encode()))
+    assert memoria < 20 * 1024 * 1024
+
+
+def test_un_texto_partido_en_millones_de_trozos_no_se_acumula(tmp_path: Path) -> None:
+    xml = '<a:p xmlns:a="http://a"><a:t>' + "x\n" * 1_000_000 + "</a:t></a:p>"
+    texto, memoria = _memoria_al_leer(_pptx(tmp_path, slide1=xml.encode()))
+    assert len(texto) == MAXIMO_DE_TEXTO
+    assert memoria < 20 * 1024 * 1024

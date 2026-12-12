@@ -7,7 +7,7 @@ from typing import Literal
 from uuid import UUID
 
 DIAS_DE_PAPELERA = 7
-TAMANO_MINIMO = 10**8  # al repartir, ningún espacio queda por debajo de 100 MB
+TAMANO_MINIMO = 5 * 10**8  # ningún espacio se crea ni se reduce por debajo de 500 MB
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ def plan_de_reparto(
 ) -> Reparto | None:
     """`espacios` son (id, nombre, tamaño, piso). Si el nuevo no cabe, encoge primero el de más
     holgura y solo lo justo; None si no hay de dónde liberar."""
-    if nuevo <= 0:
+    if nuevo < TAMANO_MINIMO:
         return None
     falta = sum(tamano for _, _, tamano, _ in espacios) + nuevo - asignacion
     quedan = {ident: tamano for ident, _, tamano, _ in espacios}
@@ -47,7 +47,7 @@ def plan_de_reparto(
 
 def motivo_de_creacion(
     asignacion: int, maximo: int, tamanos: Sequence[int], nuevo: int, activos: int | None = None
-) -> Literal["espacios", "asignacion"] | None:
+) -> Literal["espacios", "minimo", "asignacion"] | None:
     """Por qué no se puede crear un espacio de `nuevo` bytes, o None si se puede.
 
     `tamanos` incluye lo que está en la papelera (su tamaño sigue contado); `activos` es cuántos
@@ -55,15 +55,19 @@ def motivo_de_creacion(
     """
     if (len(tamanos) if activos is None else activos) >= maximo:
         return "espacios"
-    if nuevo <= 0 or sum(tamanos) + nuevo > asignacion:
+    if nuevo < TAMANO_MINIMO:
+        return "minimo"
+    if sum(tamanos) + nuevo > asignacion:
         return "asignacion"
     return None
 
 
 def motivo_de_tamano(
     asignacion: int, otros: int, ocupado: int, nuevo: int
-) -> Literal["asignacion", "ocupado"] | None:
+) -> Literal["minimo", "asignacion", "ocupado"] | None:
     """Por qué un espacio no puede pasar a `nuevo` bytes: nunca bajo lo que ya ocupa."""
+    if nuevo < TAMANO_MINIMO:
+        return "minimo"
     if nuevo < ocupado:
         return "ocupado"
     if otros + nuevo > asignacion:

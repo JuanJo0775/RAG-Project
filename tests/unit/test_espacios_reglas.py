@@ -19,7 +19,7 @@ def test_rqf65_crear_dentro_de_la_asignacion_y_del_maximo() -> None:
     assert motivo_de_creacion(5 * GB, 2, [3 * GB], 2 * GB) is None
     assert motivo_de_creacion(5 * GB, 2, [3 * GB, 2 * GB], 1) == "espacios"
     assert motivo_de_creacion(5 * GB, 3, [3 * GB], 3 * GB) == "asignacion"
-    assert motivo_de_creacion(5 * GB, 2, [], 0) == "asignacion"  # un espacio sin tamaño no sirve
+    assert motivo_de_creacion(5 * GB, 2, [], 0) == "minimo"  # un espacio sin tamaño no sirve
 
 
 def test_rqf65_redimensionar_no_baja_de_lo_ocupado_ni_pasa_la_asignacion() -> None:
@@ -31,7 +31,7 @@ def test_rqf65_redimensionar_no_baja_de_lo_ocupado_ni_pasa_la_asignacion() -> No
 
 def test_rqf65_una_asignacion_bajada_por_debajo_de_lo_repartido_no_deja_agrandar() -> None:
     assert motivo_de_tamano(4 * GB, otros=2 * GB, ocupado=0, nuevo=3 * GB) == "asignacion"
-    assert motivo_de_creacion(4 * GB, 5, [3 * GB, 2 * GB], 1) == "asignacion"
+    assert motivo_de_creacion(4 * GB, 5, [3 * GB, 2 * GB], GB) == "asignacion"
 
 
 def test_rqf65_motivos_de_borrado() -> None:
@@ -76,3 +76,13 @@ def test_rqf66_el_plan_es_none_si_no_hay_de_donde_liberar() -> None:
     assert plan_de_reparto([(A, "a", 5 * GB, 5 * GB)], 5 * GB, GB) is None
     assert plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, 5 * GB) is None  # queda un mínimo
     assert plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, 0) is None
+
+
+def test_rqf66_ningun_espacio_baja_de_500_mb() -> None:
+    medio = 5 * 10**8
+    assert motivo_de_creacion(5 * GB, 2, [], medio) is None
+    assert motivo_de_creacion(5 * GB, 2, [], medio - 1) == "minimo"
+    assert motivo_de_tamano(5 * GB, otros=0, ocupado=0, nuevo=medio - 1) == "minimo"
+    assert plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, medio - 1) is None
+    plan = plan_de_reparto([(A, "a", 5 * GB, 0)], 5 * GB, 5 * GB - medio)
+    assert plan is not None and plan.despues == ((A, "a", medio),)

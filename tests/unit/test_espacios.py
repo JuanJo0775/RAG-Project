@@ -405,3 +405,27 @@ def test_rqf66_sin_holgura_ofrece_borrar_o_vaciar() -> None:
     escena.tocar(ADMIN, "esp:nuevo")
     assert "guardado" in escena.ultimo(ADMIN)
     assert escena.canal.botones[ADMIN] == ["esp:vaciar"]  # con uno solo no se puede borrar
+
+
+def test_rqf66_start_con_un_enlace_ya_usado_deja_el_menu() -> None:
+    """Quien borra el chat y vuelve por su enlace recupera el teclado de abajo."""
+    escena = _admin()
+    codigo = escena.invitar()
+    escena.enviar("300", f"/start {codigo}")
+    escena.canal.menus = {}
+    escena.enviar("300", f"/start {codigo}")
+    assert "📊 Estado" in escena.canal.menus["300"]
+    escena.canal.menus = {}
+    escena.enviar(ADMIN, "/start")
+    assert "📊 Estado" in escena.canal.menus[ADMIN]
+
+
+def test_rqf66_un_espacio_no_puede_tener_menos_de_500_mb() -> None:
+    escena = _admin()
+    escena.tocar(ADMIN, f"esp:t:{4 * 10**8}")
+    assert "500 MB" in escena.ultimo(ADMIN)
+    assert [r.tamano_bytes for r in _lista(escena)] == [5 * GB]
+    escena.tocar(ADMIN, f"esp:n:{4 * 10**8}")
+    assert "500 MB" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "esp:nuevo")
+    assert f"esp:n:{5 * 10**8}" in escena.canal.botones[ADMIN]

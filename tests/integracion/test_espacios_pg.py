@@ -1,5 +1,6 @@
 """RQF-53, RQF-65, RNF-47: espacios de un usuario sobre PostgreSQL."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
@@ -439,5 +440,28 @@ def test_rqf65_vaciar_exige_el_nombre_y_marca_el_espacio(base: str) -> None:
                 )
             ).fetchone()
         assert fila == (True,)
+
+    ejecutar(caso())
+
+
+def test_rqf62_renombrar_solo_lo_hace_el_dueno_y_deja_evento(base: str) -> None:
+    async def caso() -> None:
+        directorio, espacios = DirectorioPostgres(base), EspaciosPostgres(base)
+        ana = await directorio.crear_administrador("telegram", "100", "Ana")
+        assert not await espacios.introduccion_vista(ana.usuario_id)
+        await espacios.marcar_introduccion(ana.usuario_id)
+        assert await espacios.introduccion_vista(ana.usuario_id)
+        await espacios.renombrar(ana, "Personal")
+        assert [r.nombre for r in await espacios.listar(ana)] == ["Personal"]
+        await espacios.pedir_primer_nombre(ana, True)
+        assert await espacios.esperando_primer_nombre(ana)
+        await espacios.pedir_primer_nombre(ana, False)
+        assert not await espacios.esperando_primer_nombre(ana)
+        otra = replace(ana, usuario_id=uuid7())
+        await espacios.renombrar(otra, "Robado")
+        assert [r.nombre for r in await espacios.listar(ana)] == ["Personal"]
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            filas = await (await c.execute("SELECT accion FROM evento")).fetchall()
+        assert ("renombrar",) in filas
 
     ejecutar(caso())

@@ -464,6 +464,16 @@ async def quitar_copia(url: str, espacio_id: UUID, archivo_id: UUID, cuenta: str
             )
 
 
+async def introduccion_vista(url: str, usuario_id: UUID) -> bool:
+    fila = await _una(url, "SELECT introduccion_vista FROM usuario WHERE id = %s", (usuario_id,))
+    return bool(fila and fila[0])
+
+
+async def marcar_introduccion(url: str, usuario_id: UUID) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        await c.execute("UPDATE usuario SET introduccion_vista = true WHERE id = %s", (usuario_id,))
+
+
 async def dueno_de(url: str, espacio_id: UUID) -> tuple[str, str] | None:
     fila = await _una(
         url,

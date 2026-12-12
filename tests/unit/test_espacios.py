@@ -317,3 +317,57 @@ def test_rqf66_cada_espacio_de_la_lista_trae_su_barra() -> None:
     assert texto.count("⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜") == len(
         escena.espacios.todos[_persona(escena).usuario_id]
     )
+
+
+def _nueva(escena: Escena) -> Persona:
+    """«300» entra como persona nueva, con su propia invitación."""
+    escena.enviar("300", f"/start {escena.invitar()}")
+    return escena.directorio.personas["300"]
+
+
+def _espacio_de(escena: Escena, persona: Persona) -> Resumen:
+    return next(
+        r for r in escena.espacios.todos[persona.usuario_id] if r.espacio_id == persona.espacio_id
+    )
+
+
+def test_rqf62_la_persona_nueva_recibe_la_introduccion_en_pasos() -> None:
+    escena = _admin()
+    _nueva(escena)
+    assert "Soy tu archivo" in escena.canal.pantalla("300")[-2]
+    assert escena.canal.botones["300"] == ["intro:2", "intro:no"]
+    escena.tocar("300", "intro:2")
+    assert "5 GB" in escena.ultimo("300") and "intro:nombre" in escena.canal.botones["300"]
+
+
+def test_rqf62_el_primer_espacio_se_renombra_y_conserva_toda_la_nube() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    antes = _espacio_de(escena, persona).tamano_bytes
+    escena.tocar("300", "intro:2")
+    escena.enviar("300", "Personal <b>x&y")
+    espacio = _espacio_de(escena, persona)
+    assert espacio.nombre == "Personal <b>x&y" and espacio.tamano_bytes == antes
+    assert "Personal &lt;b&gt;x&amp;y" in escena.ultimo("300")  # se ve literal
+    assert len(escena.espacios.todos[persona.usuario_id]) == 1
+    assert "📊 Estado" in escena.canal.menus["300"]
+
+
+def test_rqf62_ahora_no_marca_la_introduccion_como_vista() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    escena.tocar("300", "intro:no")
+    assert persona.usuario_id not in escena.espacios.sin_ver
+    assert "📊 Estado" in escena.canal.menus["300"]
+
+
+def test_rqf62_start_repetido_no_cambia_espacios_ni_tamanos() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    escena.tocar("300", "intro:2")
+    escena.tocar("300", "intro:nombre")
+    assert _espacio_de(escena, persona).nombre == "Mi espacio"
+    antes = list(escena.espacios.todos[persona.usuario_id])
+    escena.enviar("300", "/start")
+    assert escena.espacios.todos[persona.usuario_id] == antes
+    assert "intro:2" not in escena.canal.botones.get("300", [])

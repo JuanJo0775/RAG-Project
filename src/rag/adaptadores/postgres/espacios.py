@@ -12,6 +12,7 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Cupo, Persona, Resumen
 from rag.puertos.espacios import LimiteExcedido
 
+PRIMER_NOMBRE = "primer_nombre"
 PREFIJO_NUEVO = "nuevo:"
 
 
@@ -102,6 +103,35 @@ class EspaciosPostgres:
             await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id, "espacio"
             )
+
+    async def renombrar(self, persona: Persona, nombre: str) -> None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cambio = await c.execute(
+                "UPDATE espacio SET nombre = %s WHERE id = %s AND dueno_id = %s",
+                (nombre, persona.espacio_id, persona.usuario_id),
+            )
+            if cambio.rowcount:
+                await anotar_evento(
+                    c,
+                    persona.espacio_id,
+                    persona.usuario_id,
+                    "renombrar",
+                    persona.espacio_id,
+                    "espacio",
+                )
+
+    async def introduccion_vista(self, usuario_id: UUID) -> bool:
+        return await sistema.introduccion_vista(self._url, usuario_id)
+
+    async def marcar_introduccion(self, usuario_id: UUID) -> None:
+        await sistema.marcar_introduccion(self._url, usuario_id)
+
+    async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
+        pendiente = PRIMER_NOMBRE if esperando else None
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def esperando_primer_nombre(self, persona: Persona) -> bool:
+        return await sistema.leer_pendiente(self._url, persona.usuario_id) == PRIMER_NOMBRE
 
     async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
         return await sistema.dueno_de(self._url, espacio_id)

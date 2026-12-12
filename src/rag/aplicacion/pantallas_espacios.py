@@ -315,8 +315,74 @@ class PantallasDeEspacios:
             await self._espacios.pedir_nombre(persona, tamano)
             await self._decir(mensaje, f"Espacio de {gb(tamano)}. ¿Cómo se llamará? Escríbelo.")
 
+    async def introduccion_pendiente(self, persona: Persona) -> bool:
+        return not await self._espacios.introduccion_vista(persona.usuario_id)
+
+    async def introducir(self, persona: Persona, mensaje: Mensaje) -> None:
+        """Primer paso de la introducción: saludo con menú y qué viene (RQF-62)."""
+        await self._canal.enviar(
+            mensaje.conversacion,
+            f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo en la nube: guardo cifrado "
+            "todo lo que me envíes.",
+            menu=menu_de(persona),
+        )
+        await self._canal.enviar(
+            mensaje.conversacion,
+            f"{negrita('Te preparo tu espacio en dos pasos')}\n"
+            "Así sabrás cuánta nube tienes y dónde queda cada cosa.",
+            ((Boton("Siguiente ▶", "intro:2"), Boton("Ahora no", "intro:no")),),
+        )
+
+    async def introduccion(self, persona: Persona, mensaje: Mensaje, paso: str) -> None:
+        if not await self.introduccion_pendiente(persona):
+            return
+        if paso == "2":
+            asignacion = (await self._espacios.cupo(persona)).asignacion
+            await self._espacios.pedir_primer_nombre(persona, True)
+            await self._decir(
+                mensaje,
+                f"Tienes {negrita(gb(asignacion))} de nube. Puedes dividirlos en espacios "
+                "(Personal, Trabajo, Familia…).\n\nEmpecemos por el primero: "
+                "¿cómo se llamará? Escríbelo.",
+                (
+                    (Boton("Usar «Mi espacio»", "intro:nombre"),),
+                    (Boton("Ahora no", "intro:no"),),
+                ),
+            )
+        elif paso == "nombre":
+            await self._primer_espacio(persona, mensaje, "Mi espacio")
+        elif paso == "no":
+            await self._espacios.pedir_primer_nombre(persona, False)
+            await self._espacios.marcar_introduccion(persona.usuario_id)
+            await self._canal.enviar(
+                mensaje.conversacion,
+                "Listo. Cuando quieras, envíame un archivo. /ayuda te cuenta cómo funciona.",
+                menu=menu_de(persona),
+            )
+
+    async def _primer_espacio(self, persona: Persona, mensaje: Mensaje, nombre: str) -> None:
+        nombre = nombre.strip()[:MAXIMO_NOMBRE] or "Mi espacio"
+        await self._espacios.pedir_primer_nombre(persona, False)
+        await self._espacios.renombrar(persona, nombre)
+        await self._espacios.marcar_introduccion(persona.usuario_id)
+        actual = await self.actual(persona)
+        uso = ""
+        if actual is not None:
+            ocupado, tamano = actual.ocupado_bytes, actual.tamano_bytes
+            uso = f"💾 {gb(ocupado)} de {gb(tamano)}\n{barra(ocupado, tamano)}\n\n"
+        await self._canal.enviar(
+            mensaje.conversacion,
+            f"✅ Tu primer espacio {negrita(nombre)} está listo y tiene toda tu nube.\n{uso}"
+            "Envíame una foto, un documento o un audio y lo guardo ahí. "
+            "Con 📂 Espacios puedes crear más.",
+            menu=menu_de(persona),
+        )
+
     async def nombre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """True si ese texto era el nombre que se estaba esperando."""
+        if await self._espacios.esperando_primer_nombre(persona):
+            await self._primer_espacio(persona, mensaje, escrito)
+            return True
         if (esperada := await self._espacios.confirmacion(persona)) is not None:
             await self._confirmar_con_nombre(persona, mensaje, escrito, *esperada)
             return True

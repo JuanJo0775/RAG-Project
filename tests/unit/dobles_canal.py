@@ -244,6 +244,8 @@ class EspaciosFalso:
         self.doble = True
         self.confirmaciones: dict[UUID, tuple[Literal["borrar", "vaciar"], UUID] | None] = {}
         self.vaciados: list[UUID] = []
+        self.sin_ver: set[UUID] = set()  # quien todavía no vio la introducción
+        self.primer_nombre: set[UUID] = set()
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -373,6 +375,24 @@ class EspaciosFalso:
         if self._personas(persona.espacio_id) >= self.max_personas:
             raise LimiteExcedido("personas")
         self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def renombrar(self, persona: Persona, nombre: str) -> None:
+        lista = self.todos.get(persona.usuario_id, [])
+        for n, r in enumerate(lista):
+            if r.espacio_id == persona.espacio_id and r.rol == "administrador":
+                lista[n] = replace(r, nombre=nombre)
+
+    async def introduccion_vista(self, usuario_id: UUID) -> bool:
+        return usuario_id not in self.sin_ver
+
+    async def marcar_introduccion(self, usuario_id: UUID) -> None:
+        self.sin_ver.discard(usuario_id)
+
+    async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
+        (self.primer_nombre.add if esperando else self.primer_nombre.discard)(persona.usuario_id)
+
+    async def esperando_primer_nombre(self, persona: Persona) -> bool:
+        return persona.usuario_id in self.primer_nombre
 
     async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
         for remitente, persona in self.directorio.personas.items():
@@ -585,4 +605,6 @@ class AdministracionFalsa:
         self.directorio.personas[id_en_canal] = persona
         self.directorio.nombres[id_en_canal] = nombre
         self.directorio.espacios[persona.espacio_id] = Espacio(None, "", False, None)
+        self.espacios._de(persona)
+        self.espacios.sin_ver.add(persona.usuario_id)
         return persona

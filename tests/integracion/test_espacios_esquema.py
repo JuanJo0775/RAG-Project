@@ -124,3 +124,21 @@ def test_rqf65_los_eventos_solo_se_borran_dentro_de_una_depuracion(base: str) ->
     with psycopg.connect(base) as c:
         c.execute("SET LOCAL rag.depuracion = 'on'")
         c.execute("DELETE FROM evento")
+
+
+def test_rqf62_quien_ya_usaba_el_sistema_no_vuelve_a_ver_la_introduccion(base_vacia: str) -> None:
+    migrar(base_vacia, "0007")
+    with psycopg.connect(base_vacia) as c:
+        c.execute(
+            "INSERT INTO usuario (id, canal, id_en_canal) VALUES (%s, 'telegram', '1')",
+            (uuid7(),),
+        )
+    migrar(base_vacia)
+    with psycopg.connect(base_vacia) as c:
+        assert c.execute("SELECT introduccion_vista FROM usuario").fetchall() == [(True,)]
+        c.execute(
+            "INSERT INTO usuario (id, canal, id_en_canal) VALUES (%s, 'telegram', '2')",
+            (uuid7(),),
+        )
+        nueva = c.execute("SELECT introduccion_vista FROM usuario WHERE id_en_canal = '2'")
+        assert nueva.fetchone() == (False,)

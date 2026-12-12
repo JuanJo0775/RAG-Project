@@ -109,7 +109,7 @@ class Escena:
         self.enviar(remitente, toque=dato)
 
     def ultimo(self, remitente: str) -> str:
-        return self.canal.textos(remitente)[-1]
+        return self.canal.pantalla(remitente)[-1]
 
     def abrir_control(self) -> None:
         """La administración con la sesión de Control abierta (el código se prueba aparte)."""

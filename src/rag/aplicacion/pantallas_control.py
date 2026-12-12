@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Any, Literal, cast
 from uuid import UUID
 
+from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.formato import esc
@@ -65,7 +66,7 @@ class PantallasDeControl:
         self._cuentas = cuentas
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones)
+        await responder(self._canal, mensaje, texto, botones)
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
         accion, _, dato = resto.partition(":")

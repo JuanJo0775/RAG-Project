@@ -8,6 +8,7 @@ from typing import Literal
 from uuid import UUID
 
 from rag.aplicacion.menus import menu_de
+from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import gb
 from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
 from rag.dominio.formato import esc, negrita
@@ -58,7 +59,7 @@ class PantallasDeEspacios:
     async def _decir(
         self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
+        await responder(self._canal, mensaje, texto, botones, menu)
 
     async def etiqueta(self, persona: Persona) -> str:
         """«📂 Nombre\n» si la persona tiene más de un espacio; si no, nada."""

@@ -20,6 +20,7 @@ from rag.aplicacion.menus import (
     menu_de,
 )
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
+from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
 from rag.dominio.formato import esc, negrita
@@ -109,7 +110,7 @@ class Pantallas:
     async def _decir(
         self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
+        await responder(self._canal, mensaje, texto, botones, menu)
 
     async def bienvenida(self, persona: Persona, mensaje: Mensaje) -> None:
         saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{AYUDA_TEXTO}"

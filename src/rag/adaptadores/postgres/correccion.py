@@ -93,9 +93,10 @@ class CorreccionesPostgres:
             for elemento in elementos:
                 await _corregir_uno(c, persona, elemento, correccion, resolucion)
             await c.execute(
-                "INSERT INTO aclaracion (id, espacio_id, usuario_id, texto)"
-                " VALUES (%s, %s, %s, %s)",
-                (uuid7(), espacio, persona.usuario_id, texto),
+                # Con la marca de ahora: lo escrito siendo sensible no irá a la IA (DS-10).
+                "INSERT INTO aclaracion (id, espacio_id, usuario_id, texto, sensible)"
+                " SELECT %s, id, %s, %s, sensible FROM espacio WHERE id = %s",
+                (uuid7(), persona.usuario_id, texto, espacio),
             )
 
 

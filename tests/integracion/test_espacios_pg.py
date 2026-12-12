@@ -14,6 +14,7 @@ from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.dominio.formato import barra
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.espacios import LimiteExcedido
@@ -523,5 +524,29 @@ def test_rqf66_no_reduce_por_debajo_de_lo_guardado(base: str) -> None:
             await espacios.crear_con_reparto(ana, "Trabajo", 2 * GB)
         plan = await espacios.vista_previa(ana, GB)
         assert plan is not None and [t for *_, t in plan.despues] == [4 * GB]
+
+    ejecutar(caso())
+
+
+def test_rqf66_con_archivos_guardados_la_barra_se_puede_dibujar(base: str) -> None:
+    """La base suma en `numeric`: lo ocupado debe llegar como entero, o la pantalla se cae."""
+
+    async def caso() -> None:
+        ana, espacios = await _admin(base), EspaciosPostgres(base)
+        archivo = uuid7()
+        async with en_espacio(base, ana.espacio_id) as c:
+            await c.execute(
+                "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
+                " VALUES (%s, %s, 'h', 85, '\\x00', true)",
+                (archivo, ana.espacio_id),
+            )
+            await c.execute(
+                "INSERT INTO copia (espacio_id, archivo_id, cuenta, objeto, huella_cifrada,"
+                " tamano) VALUES (%s, %s, 'a', 'o', 'x', 85)",
+                (ana.espacio_id, archivo),
+            )
+        (resumen,) = await espacios.listar(ana)
+        assert type(resumen.ocupado_bytes) is int and resumen.ocupado_bytes == 85
+        assert barra(resumen.ocupado_bytes, resumen.tamano_bytes).startswith("🟩")
 
     ejecutar(caso())

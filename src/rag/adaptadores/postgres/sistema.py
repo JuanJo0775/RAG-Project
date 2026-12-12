@@ -160,10 +160,10 @@ async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
 
 # --- Espacios de un usuario: la asignación se reparte entre varios, por eso va aquí (ADR-020).
 
-OCUPADO = (
-    "(SELECT coalesce(sum(c.tamano), 0) FROM copia c WHERE c.espacio_id = e.id)"
+OCUPADO = (  # `sum` devuelve numeric: sin el ::bigint llega como Decimal y la barra falla
+    "((SELECT coalesce(sum(c.tamano), 0) FROM copia c WHERE c.espacio_id = e.id)"
     " + (SELECT coalesce(sum(t.reservado), 0) FROM tarea t WHERE t.espacio_id = e.id"
-    " AND t.estado NOT IN ('hecha', 'rechazada'))"
+    " AND t.estado NOT IN ('hecha', 'rechazada')))::bigint"
 )
 
 

@@ -23,7 +23,7 @@ LARGO_DE_EVIDENCIA = 200
 MAXIMO_DE_VALORES = 20  # por elemento
 DIMENSIONES_NUEVAS_POR_ENVIO = 3  # contra la fragmentación
 ERRATA = 0.87  # «castelano» y «castellano»; una sola letra en una palabra larga
-PARECIDO = 0.62  # «lengua castellana» y «castellano»
+PARECIDO = 0.8  # casi las mismas letras; si uno contiene al otro cuenta aparte
 LARGO_PARA_ERRATA = 6  # en lo corto, una letra cambia la palabra
 
 
@@ -156,8 +156,8 @@ def _parecido(uno: str, otro: str) -> float:
     palabras, otras = set(uno.split()), set(otro.split())
     raices, otras_raices = {p[:6] for p in palabras}, {p[:6] for p in otras}
     incluidas = raices.issubset(otras_raices) or otras_raices.issubset(raices)
-    contenido = 0.7 if incluidas else 0.0
-    return max(letras, contenido)
+    # «lengua castellana» contiene a «castellano»; «torta de vainilla» no es la de chocolate.
+    return max(letras, PARECIDO if incluidas else 0.0)
 
 
 def _buscar(nombre: str, clase: str, entidades: Sequence[Entidad]) -> tuple[Entidad | None, str]:
@@ -192,9 +192,25 @@ def verificar_origen(valor: Valor, dicho: str, leido: str) -> Valor:
     return replace(valor, origen="documento" if escrito else "inferido")
 
 
+_GRADOS = (
+    "primero", "segundo", "tercero", "cuarto", "quinto", "sexto", "septimo", "octavo", "noveno",
+    "decimo", "undecimo",
+)  # fmt: skip
+_CURSO = re.compile(rf"\b({'|'.join(_GRADOS)}|\d{{1,2}}) ([a-f])\b")
+
+
+def _curso(hallado: re.Match[str]) -> str:
+    grado, letra = hallado.groups()
+    return f"{_GRADOS.index(grado) + 1 if grado in _GRADOS else grado}{letra}"
+
+
 def clave(nombre: str) -> str:
-    """Con lo que se comparan dos nombres: sin tildes, mayúsculas, símbolos ni espacios de más."""
-    return " ".join(re.sub(r"[^\w\s]|[ºª]", "", llano(nombre)).split())
+    """Con lo que se comparan dos nombres: sin tildes, mayúsculas, símbolos ni espacios de más.
+
+    «Noveno B», «9 B» y «9°B» son el mismo curso.
+    """
+    limpio = " ".join(re.sub(r"[^\w\s]|[ºª]", " ", llano(nombre).replace("°", "")).split())
+    return _CURSO.sub(_curso, limpio)
 
 
 def aparece(formas: Sequence[str], texto: str) -> bool:

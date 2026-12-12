@@ -11,6 +11,7 @@ from rag.dominio.organizacion import (
     Entidad,
     Valor,
     aparece,
+    clave,
     fecha_del_elemento,
     fecha_legible,
     leer_propuestas,
@@ -184,3 +185,15 @@ def test_un_nombre_o_una_dimension_sin_letras_no_se_guardan() -> None:
     hecho = resolver(Catalogo((), ()), [_valor("!!!"), _valor("???"), _valor("Ana", "...")])
     assert [e.nombre for e in hecho.entidades_nuevas] == ["Ana"]
     assert hecho.dimensiones_nuevas == () and hecho.entidades_nuevas[0].dimension is None
+
+
+def test_un_curso_dicho_con_palabras_es_el_mismo() -> None:
+    assert clave("Noveno B") == clave("9°B") == clave("grado 9 b").removeprefix("grado ") == "9b"
+    assert clave("octavo A") == "8a"
+    assert clave("primero de mayo") == "primero de mayo"  # sin letra de curso no se toca
+
+
+def test_dos_cosas_que_comparten_parte_del_nombre_no_se_unen() -> None:
+    choco = Entidad(uuid7(), "Torta de chocolate", None, "valor")
+    hecho = resolver(Catalogo((), (choco,)), [_valor("Torta de vainilla", "")])
+    assert [e.nombre for e in hecho.entidades_nuevas] == ["Torta de vainilla"]

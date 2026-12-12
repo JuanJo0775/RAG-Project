@@ -77,6 +77,7 @@ PEDIDO = (
     "4. TIPO de trabajo cuando sirva para buscar: «Planeación», «Evaluación», «Receta», "
     "«Cotización», «Taller de lectura».\n"
     "5. PERSONAS (clase «persona») y lugares con nombre propio.\n"
+    "Si un archivo nombra su materia, curso, proveedor o producto, ponlo siempre. "
     "Lo dicho en el envío vale para TODOS sus archivos: repite en cada uno el acontecimiento, "
     "el grupo y las personas que correspondan. Usa EXACTAMENTE los nombres de dimensiones y "
     "entidades que ya existen cuando sean lo mismo, aunque el archivo lo escriba distinto, y "
@@ -152,23 +153,29 @@ def _comprobadas(propuesta: Propuesta, pieza: Pieza, material: Material) -> Prop
     return replace(propuesta, valores=valores)
 
 
+def _respaldo(pieza: Pieza, material: Material) -> str:
+    """Dónde puede estar mencionado algo ya conocido: lo dicho y el propio archivo.
+
+    Una foto sin texto se apoya además en lo que la acompaña.
+    """
+    suyas = [pieza] if pieza.texto.strip() else list(material.piezas)
+    return "\n".join([*material.dicho, *(f"{p.nombre}\n{p.resumen}\n{p.texto}" for p in suyas)])
+
+
 def _armar(catalogo: Catalogo, material: Material, propuestas: dict[str, Propuesta]) -> Registro:
     fichas: list[Ficha] = []
     entidades: list[Entidad] = []
     dimensiones: list[Dimension] = []
     alias: list[tuple[UUID, str]] = []
     previo = catalogo  # lo que existía antes de este envío
-    envio = llano(
-        "\n".join(
-            [*material.dicho, *(f"{p.nombre}\n{p.resumen}\n{p.texto}" for p in material.piezas)]
-        )
-    )
     for clave, pieza in _numeradas(material):
         propuesta = propuestas.get(clave) or Propuesta(clave, "", None, None, "inferido", ())
         comprobada = _comprobadas(propuesta, pieza, material)
         hecho = resolver(
             catalogo,
-            tuple(v for v in comprobada.valores if not es_copia(v, previo, envio)),
+            tuple(
+                v for v in comprobada.valores if not es_copia(v, previo, _respaldo(pieza, material))
+            ),
             DIMENSIONES_NUEVAS_POR_ENVIO - len(dimensiones),
         )
         catalogo = hecho.catalogo  # lo nuevo de un archivo ya sirve para el siguiente

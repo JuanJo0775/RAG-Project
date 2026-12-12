@@ -246,3 +246,19 @@ def test_mencionarlo_con_otra_terminacion_tambien_cuenta() -> None:
     _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Clase", _valor("Castellano"))]}))
     assert repo.registro is not None
     assert [a.entidad for a, _ in repo.registro.fichas[0].valores] == [CASTELLANO]
+
+
+def test_lo_de_otro_archivo_del_envio_no_se_hereda_si_el_propio_dice_otra_cosa() -> None:
+    choco = Entidad(uuid7(), "Torta de chocolate", None, "valor")
+    uno = Pieza(uuid7(), "documento", "a.docx", "Receta", "torta de chocolate", ENVIADO)
+    dos = Pieza(uuid7(), "documento", "b.docx", "Receta", "torta de vainilla", ENVIADO)
+    repo = Repositorio(uno, dos)
+    repo.del_espacio = Catalogo((), (choco,))
+    repo.material_ = Material("x", (), (uno, dos))
+    valor = _valor("Torta de chocolate", origen="documento")
+    _organizar(
+        repo,
+        IAFalsa({"elementos": [_propuesta("n1", "A", valor), _propuesta("n2", "B", valor)]}),
+    )
+    assert repo.registro is not None
+    assert [len(f.valores) for f in repo.registro.fichas] == [1, 0]

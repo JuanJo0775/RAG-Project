@@ -51,23 +51,23 @@ def test_rqf65_crear_dentro_de_la_asignacion_y_del_maximo(base: str) -> None:
 def test_rqf65_no_se_baja_por_debajo_de_lo_ocupado_ni_se_borra_nada(base: str) -> None:
     async def caso() -> None:
         persona, espacios = await _admin(base), EspaciosPostgres(base)
-        await espacios.redimensionar(persona, 100)
+        await espacios.redimensionar(persona, GB)
         archivo = uuid7()
         async with en_espacio(base, persona.espacio_id) as c:
             await c.execute(
                 "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
-                " VALUES (%s, %s, 'h', 85, '\\x00', true)",
+                " VALUES (%s, %s, 'h', 850000000, '\\x00', true)",
                 (archivo, persona.espacio_id),
             )
             await c.execute(
                 "INSERT INTO copia (espacio_id, archivo_id, cuenta, objeto, huella_cifrada,"
-                " tamano) VALUES (%s, %s, 'a', 'o', 'x', 85)",
+                " tamano) VALUES (%s, %s, 'a', 'o', 'x', 850000000)",
                 (persona.espacio_id, archivo),
             )
         with pytest.raises(LimiteExcedido) as error:
-            await espacios.redimensionar(persona, 80)
+            await espacios.redimensionar(persona, 8 * 10**8)
         assert error.value.motivo == "ocupado"
-        await espacios.redimensionar(persona, 85)
+        await espacios.redimensionar(persona, 850000000)
         async with en_espacio(base, persona.espacio_id) as c:
             fila = await (await c.execute("SELECT count(*) FROM copia")).fetchone()
         assert fila == (1,)
@@ -81,7 +81,7 @@ def test_rqf65_bajar_la_asignacion_no_borra_ni_deja_crear_ni_agrandar(base: str)
         async with await psycopg.AsyncConnection.connect(base) as c:
             await c.execute("UPDATE usuario SET asignacion_bytes = %s", (GB,))
         with pytest.raises(LimiteExcedido) as error:
-            await espacios.crear(persona, "Nuevo", 1)
+            await espacios.crear(persona, "Nuevo", GB)
         assert error.value.motivo in ("asignacion", "espacios")
         with pytest.raises(LimiteExcedido):
             await espacios.redimensionar(persona, 6 * GB)
@@ -492,8 +492,8 @@ def test_rqf66_dos_creaciones_a_la_vez_no_pasan_de_la_asignacion(base: str) -> N
         espacios = EspaciosPostgres(base)
         resultados = await asyncio.gather(
             # Iguales y casi totales: en cualquier orden la segunda ya no cabe.
-            espacios.crear_con_reparto(ana, "Uno", 5 * GB - 10**8),
-            espacios.crear_con_reparto(ana, "Dos", 5 * GB - 10**8),
+            espacios.crear_con_reparto(ana, "Uno", 5 * GB - 5 * 10**8),
+            espacios.crear_con_reparto(ana, "Dos", 5 * GB - 5 * 10**8),
             return_exceptions=True,
         )
         assert sum(isinstance(r, LimiteExcedido) for r in resultados) == 1

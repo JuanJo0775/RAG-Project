@@ -9,7 +9,7 @@ from rag.dominio.persona import Cupo, Persona, Resumen
 
 
 class LimiteExcedido(Exception):  # noqa: N818 - es una regla de negocio, no un fallo
-    """`motivo`: espacios, asignacion, ocupado, dueno o personas."""
+    """`motivo`: espacios, minimo, asignacion, ocupado, dueno o personas."""
 
     def __init__(self, motivo: str) -> None:
         super().__init__(motivo)

@@ -85,9 +85,9 @@ def test_rqf64_bajar_la_asignacion_no_borra_ni_deja_crear_ni_agrandar(base: str)
         with pytest.raises(LimiteExcedido):
             await espacios.redimensionar(alba, 6 * GB)
         await espacios.redimensionar(alba, GB // 2)  # achicar siempre se puede
-        await espacios.crear(alba, "Otro", GB // 4)  # y al liberar vuelve a poder crear
+        await espacios.crear(alba, "Otro", GB // 2)  # y al liberar vuelve a poder crear
         u = next(u for u in await administracion.usuarios() if u.nombre == "Alba")
-        assert u.repartido_bytes == GB // 2 + GB // 4 <= u.asignacion_bytes
+        assert u.repartido_bytes == GB <= u.asignacion_bytes
 
     ejecutar(caso())
 

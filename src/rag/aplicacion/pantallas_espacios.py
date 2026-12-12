@@ -27,7 +27,7 @@ from rag.puertos.reloj import Reloj
 registro = logging.getLogger(__name__)
 
 GB = 10**9
-TAMANOS = (1 * GB, 2 * GB, 5 * GB, 10 * GB)
+TAMANOS = (TAMANO_MINIMO, 1 * GB, 2 * GB, 5 * GB, 10 * GB)
 MAXIMO_NOMBRE = 40
 VIGENCIA_INVITACION = timedelta(hours=24)
 AVISO_DE_COMPARTIR = (
@@ -37,6 +37,7 @@ AVISO_DE_COMPARTIR = (
 EXPLICACION = {
     "espacios": "Ya tienes el máximo de espacios que te permite la administración.",
     "asignacion": "Eso no cabe en tu nube: la suma de tus espacios no puede pasar de lo asignado.",
+    "minimo": "Un espacio no puede tener menos de 500 MB.",
     "ocupado": "No puedo dejarlo más pequeño de lo que ya ocupa. Nada se borra.",
     "dueno": "Eso solo lo hace el dueño del espacio.",
     "personas": "Este espacio ya tiene el máximo de personas que permite la administración.",
@@ -220,7 +221,12 @@ class PantallasDeEspacios:
             persona.usuario_id, huella_de_codigo(codigo), self._reloj.ahora()
         )
         if espacio_id is None:
-            await self._decir(mensaje, "Esa invitación no es válida o ya venció.")
+            await self._decir(
+                mensaje,
+                "Esa invitación no es válida o ya venció. Sigues como estabas: "
+                "abajo tienes los botones.",
+                menu=menu_de(persona),  # quien borró el chat recupera el teclado
+            )
             return
         nueva = await self._espacios.activar(persona, espacio_id)
         nombre = next(
@@ -310,7 +316,9 @@ class PantallasDeEspacios:
                 (tuple(botones),),
             )
             return
-        opciones = {t for t in TAMANOS if t <= tope} | ({libre} if libre > 0 else set())
+        opciones = {t for t in TAMANOS if t <= tope} | (
+            {libre} if libre >= TAMANO_MINIMO else set()
+        )
         botones_de_tamano = tuple(Boton(gb(t), f"esp:n:{t}") for t in sorted(opciones or {tope}))
         if libre > 0:
             texto = (
@@ -330,6 +338,8 @@ class PantallasDeEspacios:
         cupo = await self._espacios.cupo(persona)
         if cupo.espacios >= cupo.maximo:
             await self._decir(mensaje, EXPLICACION["espacios"])
+        elif tamano < TAMANO_MINIMO:
+            await self._decir(mensaje, EXPLICACION["minimo"])
         elif await self._espacios.vista_previa(persona, tamano) is None:
             await self._decir(mensaje, EXPLICACION["asignacion"])
         else:
@@ -511,6 +521,7 @@ class PantallasDeEspacios:
         )
         tope = cupo.asignacion - (cupo.repartido - actual.tamano_bytes)
         opciones = sorted({t for t in TAMANOS if actual.ocupado_bytes <= t <= tope} | {tope})
+        opciones = [t for t in opciones if t >= TAMANO_MINIMO]
         botones = tuple(Boton(gb(t), f"esp:t:{t}") for t in opciones if t != actual.tamano_bytes)
         await self._decir(
             mensaje,

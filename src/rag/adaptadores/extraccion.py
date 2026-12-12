@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 from typing import BinaryIO
-from xml.etree import ElementTree
+from xml.parsers import expat
 
 import docx
 import openpyxl  # type: ignore[import-untyped]
@@ -24,7 +24,9 @@ MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
 MAXIMO_DE_COLUMNAS = 100
 MAXIMO_EN_UN_ZIP = 60 * 1024 * 1024  # de un ZIP se escribe a disco, no a memoria
 MAXIMO_DE_ARCHIVOS_EN_ZIP = 100
-_DIAPOSITIVA = re.compile(r"ppt/slides/slide(\d+)\.xml")
+# Solo el nombre canónico, sin ceros delante: cada diapositiva tiene una única forma de llamarse.
+_DIAPOSITIVA = re.compile(r"ppt/slides/slide([1-9][0-9]{0,3})\.xml")
+MAXIMO_DE_HONDURA = 200
 
 
 class DocumentoExcesivo(ValueError):
@@ -99,18 +101,51 @@ def abrir_zip(ruta: Path, carpeta: Path) -> list[tuple[str, Path | None]]:
     return partes
 
 
+class _Diapositiva:
+    """Lee el XML de corrido: cada texto una sola vez, sin armar el árbol en memoria."""
+
+    def __init__(self) -> None:
+        self.parrafos: list[str] = []
+        self._actual: list[str] = []
+        self._hondo = 0
+        self._en_texto = False
+
+    def leer(self, datos: bytes) -> list[str]:
+        lector = expat.ParserCreate(namespace_separator="}")
+        # Office no usa DTD, y son la puerta de las entidades que se inflan. Lo decide el
+        # analizador, no una búsqueda de octetos: en UTF-16 no se verían.
+        lector.StartDoctypeDeclHandler = self._rechazar
+        lector.StartElementHandler = self._abre
+        lector.EndElementHandler = self._cierra
+        lector.CharacterDataHandler = self._letras
+        lector.Parse(datos, True)
+        return self.parrafos
+
+    def _rechazar(self, *_: object) -> None:
+        raise DocumentoExcesivo()
+
+    def _abre(self, nombre: str, _: dict[str, str]) -> None:
+        self._hondo += 1
+        if self._hondo > MAXIMO_DE_HONDURA:
+            raise DocumentoExcesivo()
+        self._en_texto = nombre.endswith("}t")
+
+    def _cierra(self, nombre: str) -> None:
+        self._hondo -= 1
+        self._en_texto = False
+        if nombre.endswith("}p"):
+            if texto := "".join(self._actual).strip():
+                self.parrafos.append(texto)
+            self._actual = []
+
+    def _letras(self, letras: str) -> None:
+        if self._en_texto:
+            self._actual.append(letras)
+
+
 def _xml(paquete: zipfile.ZipFile, nombre: str) -> list[str]:
     """Los párrafos de una diapositiva."""
-    datos = paquete.read(nombre)
-    if b"<!DOCTYPE" in datos:  # Office no los usa; son la puerta de las entidades que se inflan
-        raise DocumentoExcesivo()
-    parrafos = []
-    for elemento in ElementTree.fromstring(datos).iter():  # noqa: S314 - sin DTD
-        if elemento.tag.endswith("}p"):
-            texto = "".join(t.text or "" for t in elemento.iter() if t.tag.endswith("}t"))
-            if texto.strip():
-                parrafos.append(texto.strip())
-    return parrafos
+    return _Diapositiva().leer(paquete.read(nombre))
 
 
 def _diapositivas(ruta: Path) -> Iterator[str]:

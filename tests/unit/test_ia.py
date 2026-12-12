@@ -194,3 +194,36 @@ def test_un_zip_que_al_abrirse_ocupa_demasiado_se_rechaza(tmp_path: Path) -> Non
         paquete.writestr("ceros.bin", bytes(61 * 1024 * 1024))
     with pytest.raises(DocumentoExcesivo):
         abrir_zip(ruta, tmp_path)
+
+
+def _pptx(tmp_path: Path, **partes: bytes) -> Path:
+    ruta = tmp_path / "x.pptx"
+    with zipfile.ZipFile(ruta, "w") as paquete:
+        for nombre, datos in partes.items():
+            paquete.writestr(f"ppt/slides/{nombre}.xml", datos)
+    return ruta
+
+
+def test_un_dtd_escrito_en_utf16_tambien_se_rechaza(tmp_path: Path) -> None:
+    xml = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "bb">]><x>&a;</x>'
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode("utf-16")))
+
+
+def test_parrafos_anidados_no_multiplican_el_texto(tmp_path: Path) -> None:
+    xml = '<a:p xmlns:a="http://a">' + "<a:p>" * 40 + "<a:t>uno</a:t>" + "</a:p>" * 41
+    texto = extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode()))
+    assert texto == "# Diapositiva 1\nuno"
+
+
+def test_un_xml_demasiado_hondo_se_rechaza(tmp_path: Path) -> None:
+    xml = "<x>" * 5000 + "</x>" * 5000
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("diapositivas", _pptx(tmp_path, slide1=xml.encode()))
+
+
+def test_cada_diapositiva_se_lee_una_sola_vez(tmp_path: Path) -> None:
+    ruta = _pptx(tmp_path, slide1=_diapositiva("uno").encode(), slide01=b"<no-es-una/>")
+    with zipfile.ZipFile(ruta, "a") as paquete, pytest.warns(UserWarning):
+        paquete.writestr("ppt/slides/slide1.xml", _diapositiva("uno"))  # nombre repetido
+    assert extraer_texto("diapositivas", ruta) == "# Diapositiva 1\nuno"

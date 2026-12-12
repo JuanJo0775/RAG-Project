@@ -107,6 +107,7 @@ def test_un_envio_queda_cifrado_en_dos_cuentas_y_confirmado(
         entrada_chat = {"id": 100, "type": "private"}
         tocar("arch:t:0")
         esperar(lambda: any(b.startswith("ver:") for b in botones))
+        assert any(b.startswith("ver:") for b in botones), enviados  # qué se vio si no hay lista
         tocar(next(b for b in botones if b.startswith("ver:")))
         esperar(lambda: devueltos)
 

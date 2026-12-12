@@ -43,6 +43,12 @@ class CanalFalso:
         self.botones: dict[str, list[str]] = {}
         self.menus: dict[str, list[str]] = {}
         self.editados: list[tuple[str, str]] = []
+        self.nuevos: list[tuple[str, str]] = []  # solo los mensajes que se enviaron
+        self.no_edita = False
+        self.acciones: list[str] = []  # conversaciones marcadas como «escribiendo»
+        self.lotes: list[list[int]] = []  # borrados en bloque
+        self.no_borra_en_bloque = False
+        self.vistos: list[tuple[str, str]] = []  # enviados y editados, en orden
         self.entregados: list[tuple[str, str, bytes]] = []
         self.toques: list[str] = []
         self.archivos: dict[str, bytes] = {}
@@ -62,16 +68,29 @@ class CanalFalso:
         if conversacion in self.sin_entrega:
             raise ErrorDeCanal("sin entrega")
         self.enviados.append((conversacion, texto))
+        self.nuevos.append((conversacion, texto))
+        self.vistos.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
         if menu:
             self.menus[conversacion] = [opcion for fila in menu for opcion in fila]
         return str(len(self.enviados))
 
+    async def borrar_varios(self, conversacion: str, ids: Sequence[int]) -> None:
+        if self.no_borra_en_bloque:
+            raise ErrorDeCanal("no se puede borrar")
+        self.lotes.append(list(ids))
+
+    async def escribiendo(self, conversacion: str) -> None:
+        self.acciones.append(conversacion)
+
     async def editar(
         self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
     ) -> None:
         self._comprobar()
+        if self.no_edita:
+            raise ErrorDeCanal("no se puede editar")
         self.editados.append((mensaje_id, texto))
+        self.vistos.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
 
     async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
@@ -96,6 +115,10 @@ class CanalFalso:
 
     def textos(self, conversacion: str) -> list[str]:
         return [texto for destino, texto in self.enviados if destino == conversacion]
+
+    def pantalla(self, conversacion: str) -> list[str]:
+        """Lo que la persona ve: lo enviado y lo editado, en orden."""
+        return [texto for destino, texto in self.vistos if destino == conversacion]
 
 
 class DirectorioFalso:
@@ -442,6 +465,7 @@ class SesionesFalso:
     def __init__(self) -> None:
         self.modos: dict[UUID, tuple[str, datetime | None]] = {}
         self.codigo: set[UUID] = set()
+        self.digitos: dict[UUID, str] = {}
 
     async def modo(self, usuario_id: UUID) -> tuple[str, datetime | None]:
         return self.modos.get(usuario_id, (MI_ESPACIO, None))
@@ -462,6 +486,14 @@ class SesionesFalso:
 
     async def esperar_codigo(self, usuario_id: UUID, esperando: bool) -> None:
         (self.codigo.add if esperando else self.codigo.discard)(usuario_id)
+        self.digitos.pop(usuario_id, None)
+
+    async def teclear(self, usuario_id: UUID, tecla: str) -> str | None:
+        actual = self.digitos.get(usuario_id, "")
+        if usuario_id not in self.codigo or (tecla != "b" and len(actual) >= 6):
+            return None
+        self.digitos[usuario_id] = actual[:-1] if tecla == "b" else actual + tecla
+        return self.digitos[usuario_id]
 
     async def esperando_codigo(self, usuario_id: UUID) -> bool:
         return usuario_id in self.codigo

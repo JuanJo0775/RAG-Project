@@ -6,6 +6,7 @@ from dataclasses import replace
 from rag.aplicacion.pantallas import Pantallas
 from rag.dominio.cuota import Rechazo, gb
 from rag.dominio.espacios import huella_de_codigo
+from rag.dominio.formato import esc
 from rag.dominio.mensaje import Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.administracion import Administracion
@@ -27,10 +28,10 @@ def _aviso(rechazo: Rechazo, admision: Admision) -> str:
     if rechazo.motivo == "video":
         return "El video no se admite; no lo guardé."
     if rechazo.motivo == "tamano":
-        return f"{nombre} pasa de {admision.maximo // (1024 * 1024)} MB; no lo recibí."
+        return f"{esc(nombre)} pasa de {admision.maximo // (1024 * 1024)} MB; no lo recibí."
     if rechazo.motivo == "tipo":
-        return f"{nombre}: ese tipo de archivo no está permitido en este espacio."
-    return f"{nombre}: no cabe. Usado {gb(admision.ocupado)} de {gb(admision.tamano)}."
+        return f"{esc(nombre)}: ese tipo de archivo no está permitido en este espacio."
+    return f"{esc(nombre)}: no cabe. Usado {gb(admision.ocupado)} de {gb(admision.tamano)}."
 
 
 class Recepcion:
@@ -91,6 +92,8 @@ class Recepcion:
         guardable = mensaje
         if mensaje.texto and await self._pantallas.esperando_codigo(persona):
             guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
+        if mensaje.adjuntos:
+            await self._canal.escribiendo(mensaje.conversacion)
         admision = await self._bandeja.registrar(persona, guardable, mensaje.adjuntos)
         if not admision.nuevo:
             return False
@@ -132,7 +135,7 @@ class Recepcion:
         try:
             await self._canal.enviar(
                 self._admin,
-                f"{mensaje.nombre} ({mensaje.remitente}) usó una invitación de persona nueva.",
+                f"{esc(mensaje.nombre)} ({mensaje.remitente}) usó una invitación de persona nueva.",
             )
         except ErrorDeCanal:  # el aviso nunca bloquea la entrada
             registro.warning("aviso_de_ingreso_fallido", exc_info=True)

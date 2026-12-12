@@ -590,6 +590,36 @@ async def anotar_pendiente(url: str, usuario_id: UUID, pendiente: str | None) ->
     )
 
 
+async def teclear_codigo(
+    url: str, usuario_id: UUID, tecla: str, prefijo: str, largo: int
+) -> str | None:
+    """Una sola sentencia: dos toques a la vez no pasan del largo. `b` borra el último."""
+    corte = len(prefijo) + 2  # donde empiezan los dígitos tras «codigo:»
+    fila = await _una(
+        url,
+        "UPDATE sesion SET pendiente = %s || ':' || CASE WHEN %s = 'b'"
+        " THEN left(substr(pendiente, %s), -1) ELSE substr(pendiente, %s) || %s END"
+        " WHERE usuario_id = %s AND (pendiente = %s OR starts_with(pendiente, %s || ':'))"
+        " AND (%s = 'b' OR length(substr(pendiente, %s)) < %s)"
+        " RETURNING substr(pendiente, %s)",
+        (
+            prefijo,
+            tecla,
+            corte,
+            corte,
+            tecla,
+            usuario_id,
+            prefijo,
+            prefijo,
+            tecla,
+            corte,
+            largo,
+            corte,
+        ),
+    )
+    return fila[0] if fila else None
+
+
 async def leer_pendiente(url: str, usuario_id: UUID) -> str | None:
     fila = await _una(url, "SELECT pendiente FROM sesion WHERE usuario_id = %s", (usuario_id,))
     return fila[0] if fila else None

@@ -20,12 +20,14 @@ from rag.aplicacion.menus import (
     menu_de,
 )
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
+from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
+from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
-from rag.puertos.canal import Canal
+from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
@@ -61,7 +63,9 @@ HORA_LOCAL = timezone(timedelta(hours=-5))  # Colombia, sin cambio de horario
 
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
-AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad."
+AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
+AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
+LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
 
 
 def _fecha(momento: datetime) -> str:
@@ -108,10 +112,10 @@ class Pantallas:
     async def _decir(
         self, mensaje: Mensaje, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones, menu)
+        await responder(self._canal, mensaje, texto, botones, menu)
 
     async def bienvenida(self, persona: Persona, mensaje: Mensaje) -> None:
-        saludo = f"👋 Hola, {mensaje.nombre}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
+        saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
         await self._decir(mensaje, saludo, menu=menu_de(persona))
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
@@ -164,6 +168,8 @@ class Pantallas:
             await self._espacios.toque(persona, mensaje, "inv")
         elif orden == "/revocar":
             await self._quitar(persona, mensaje, resto)
+        elif orden == "/limpiar":
+            await self._confirmar_limpieza(mensaje)
         elif orden == "/ajustes":
             await self._ajustes(persona, mensaje)
         elif orden == "/sensible":
@@ -198,6 +204,13 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "pin":
+            if self._control:
+                await self._control.tecla(persona, mensaje, resto)
+        elif accion == "limpiar":
+            await self._confirmar_limpieza(mensaje)
+        elif accion == "limpiar_si":
+            await self._limpiar(persona, mensaje)
         elif accion == "ctl":
             if self._control:
                 await self._control.toque(persona, mensaje, resto)
@@ -294,10 +307,11 @@ class Pantallas:
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
         archivos = len(await self._catalogo.listar(persona))
         pendientes = await self._catalogo.pendientes(persona)
-        lineas = ["📊 Estado", f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
+        lineas = [negrita("📊 Estado"), f"📁 {archivos} archivos · ⏳ {pendientes} pendientes"]
         actual = await self._espacios.actual(persona) if self._espacios else None
         if actual is not None:
             lineas.append(f"💾 {gb(actual.ocupado_bytes)} de {gb(actual.tamano_bytes)}")
+            lineas.append(barra(actual.ocupado_bytes, actual.tamano_bytes))
             copias = (await self._directorio.espacio(persona)).copias or self._copias
             if copias == 2:
                 lineas.append(
@@ -313,15 +327,15 @@ class Pantallas:
         await self._decir(mensaje, "\n".join(lineas))
 
     async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
-        lineas, filas = ["👥 Personas"], []
+        lineas, filas = [negrita("👥 Personas")], []
         for m in await self._directorio.miembros(persona):
             if m.rol == ADMINISTRADOR:
-                lineas.append(f"• {m.nombre} · administración")
+                lineas.append(f"• {esc(m.nombre)} · administración")
                 continue
             actividad = (
                 f"último envío {_fecha(m.ultima_actividad)}" if m.ultima_actividad else "sin envíos"
             )
-            lineas.append(f"• {m.nombre} ({m.id_en_canal}) · {actividad}")
+            lineas.append(f"• {esc(m.nombre)} ({m.id_en_canal}) · {actividad}")
             filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))
         filas.append((Boton("➕ Invitar", "inv"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
@@ -336,7 +350,7 @@ class Pantallas:
         espacio = await self._directorio.espacio(persona)
         copias = "Doble" if (espacio.copias or self._copias) == 2 else "Simple"
         texto = (
-            f"⚙️ Ajustes\nPropósito: {espacio.proposito or 'sin escribir'}\n"
+            f"{negrita('⚙️ Ajustes')}\nPropósito: {esc(espacio.proposito or 'sin escribir')}\n"
             f"Espacio sensible: {'sí' if espacio.sensible else 'no'}\nCopias: {copias}"
         )
         marca = (
@@ -344,8 +358,34 @@ class Pantallas:
             if espacio.sensible
             else Boton("🔒 Marcar como sensible", "sens:1")
         )
-        filas = ((Boton("✏️ Cambiar propósito", "prop"),), (marca,), (Boton("💾 Copias", "copias"),))
+        filas = (
+            (Boton("✏️ Cambiar propósito", "prop"),),
+            (marca,),
+            (Boton("💾 Copias", "copias"),),
+            (Boton("🧹 Limpiar chat", "limpiar"),),
+        )
         await self._decir(mensaje, texto, filas)
+
+    async def _confirmar_limpieza(self, mensaje: Mensaje) -> None:
+        botones = (Boton("Sí, limpiar", "limpiar_si"), Boton("No", "nada"))
+        await self._decir(
+            mensaje,
+            "🧹 Borro los mensajes recientes de este chat. Telegram solo deja borrar los de "
+            "las últimas 48 horas. No toca tus archivos. ¿Limpio?",
+            (botones,),
+        )
+
+    async def _limpiar(self, persona: Persona, mensaje: Mensaje) -> None:
+        """Telegram numera los mensajes en orden: se borran hacia atrás desde el del botón."""
+        ultimo = int(mensaje.id) if mensaje.id.isdecimal() else 0
+        primero = max(1, ultimo - LOTE_DE_BORRADO * LOTES_DE_BORRADO + 1)
+        for tope in range(ultimo, primero - 1, -LOTE_DE_BORRADO):
+            ids = range(tope, max(primero, tope - LOTE_DE_BORRADO + 1) - 1, -1)
+            try:
+                await self._canal.borrar_varios(mensaje.conversacion, list(ids))
+            except ErrorDeCanal:
+                registro.info("limpieza_parcial", exc_info=True)
+        await self._canal.enviar(mensaje.conversacion, "✨ Chat limpio.", menu=menu_de(persona))
 
     async def _sensible(self, persona: Persona, mensaje: Mensaje, sensible: bool) -> None:
         await self._directorio.marcar_sensible(persona, sensible)

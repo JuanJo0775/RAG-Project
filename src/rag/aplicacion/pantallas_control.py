@@ -6,8 +6,10 @@ from datetime import timedelta
 from typing import Any, Literal, cast
 from uuid import UUID
 
+from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
+from rag.dominio.formato import esc
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import Persona, transicion_valida
 from rag.puertos.administracion import Administracion, ResumenUsuario
@@ -64,7 +66,7 @@ class PantallasDeControl:
         self._cuentas = cuentas
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones)
+        await responder(self._canal, mensaje, texto, botones)
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
         accion, _, dato = resto.partition(":")
@@ -105,7 +107,8 @@ class PantallasDeControl:
         lineas, filas = ["👥 Usuarios"], []
         for u in await self._administracion.usuarios():
             lineas.append(
-                f"• {u.nombre or 'sin nombre'} · {u.estado} · repartido {gb(u.repartido_bytes)}"
+                f"• {esc(u.nombre or 'sin nombre')} · {u.estado}"
+                f" · repartido {gb(u.repartido_bytes)}"
                 f" de {gb(u.asignacion_bytes)} · en uso {gb(u.ocupado_bytes)}"
             )
             filas.append(
@@ -121,7 +124,7 @@ class PantallasDeControl:
         if u is None:
             return
         lineas = [
-            f"{aviso}⚙️ {u.nombre or 'sin nombre'} ({u.estado})",
+            f"{aviso}⚙️ {esc(u.nombre or 'sin nombre')} ({u.estado})",
             f"☁️ Nube {gb(u.asignacion_bytes)} · repartido {gb(u.repartido_bytes)}"
             f" · en uso {gb(u.ocupado_bytes)}",
         ]
@@ -131,7 +134,7 @@ class PantallasDeControl:
             )
         for e in u.espacios:
             lineas.append(
-                f"• {e.nombre} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
+                f"• {esc(e.nombre)} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
                 f" · {e.miembros} persona{'s' if e.miembros != 1 else ''}"
             )
         valores = {
@@ -180,7 +183,7 @@ class PantallasDeControl:
             )
             await self._decir(
                 mensaje,
-                f"{titulo} de {u.nombre or 'esta persona'}{nota}. ¿Cuánto?",
+                f"{titulo} de {esc(u.nombre or 'esta persona')}{nota}. ¿Cuánto?",
                 (botones, (Boton("⬅️ Atrás", f"ctl:u:{hexa}"),)),
             )
             return
@@ -191,9 +194,9 @@ class PantallasDeControl:
             botones = (Boton("Sí, bajar", f"ctl:si:a:{hexa}:{nuevo}"), Boton("No", f"ctl:u:{hexa}"))
             await self._decir(
                 mensaje,
-                f"Vas a bajar la nube de {u.nombre or 'esta persona'} a {gb(nuevo)}. No se borra "
-                "nada, pero no podrá crear ni agrandar espacios hasta liberar lo que pase. "
-                "¿Seguro?",
+                f"Vas a bajar la nube de {esc(u.nombre or 'esta persona')} a {gb(nuevo)}. "
+                "No se borra nada, pero no podrá crear ni agrandar espacios hasta liberar lo "
+                "que pase. ¿Seguro?",
                 (botones,),
             )
             return
@@ -210,8 +213,8 @@ class PantallasDeControl:
         botones = (Boton("Sí, solo simple", f"ctl:si:c:{hexa}:0"), Boton("No", f"ctl:u:{hexa}"))
         await self._decir(
             mensaje,
-            f"{u.nombre or 'Esta persona'} podrá guardar solo con una copia: ocupa menos, pero "
-            "es menos seguro. ¿Seguro?",
+            f"{esc(u.nombre or 'Esta persona')} podrá guardar solo con una copia: ocupa menos, "
+            "pero es menos seguro. ¿Seguro?",
             (botones,),
         )
 
@@ -263,7 +266,7 @@ class PantallasDeControl:
             return
         nombre = u.nombre or "esta persona"
         botones = (Boton("Sí, confirmar", f"ctl:si:x:{hexa}:{letra}"), Boton("No", f"ctl:u:{hexa}"))
-        await self._decir(mensaje, f"¿Seguro? {aviso.format(nombre=nombre)}", (botones,))
+        await self._decir(mensaje, f"¿Seguro? {aviso.format(nombre=esc(nombre))}", (botones,))
 
     async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
         codigo = secrets.token_urlsafe(9)

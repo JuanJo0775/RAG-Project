@@ -126,12 +126,12 @@ class PreguntasPostgres:
 
     async def por_recordar(self, ahora: datetime) -> list[Recordatorio]:
         recordatorios = []
-        for espacio_id in await sistema.espacios_por_recordar(self._url, ahora):
+        for espacio_id, ids in await sistema.preguntas_por_recordar(self._url, ahora):
             async with en_espacio(self._url, espacio_id) as c:
                 cursor = await c.execute(
-                    "UPDATE pregunta SET recordada = true WHERE estado = 'abierta'"
-                    " AND NOT recordada AND creada <= %s - interval '7 days' RETURNING id",
-                    (ahora,),
+                    "UPDATE pregunta SET recordada = true WHERE id = ANY (%s)"
+                    " AND estado = 'abierta' AND NOT recordada RETURNING id",
+                    (ids,),
                 )
                 marcadas = [f[0] for f in await cursor.fetchall()]
                 cursor = await c.execute(

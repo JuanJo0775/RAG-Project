@@ -129,3 +129,16 @@ def test_adr026_vaciar_se_lleva_las_preguntas(base: str) -> None:
         assert await PreguntasPostgres(base).abiertas(persona) == []
 
     ejecutar(caso())
+
+
+def test_rnf31_a_quien_ya_no_esta_en_el_espacio_no_se_le_recuerda_nada(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _organizado(base, persona)
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE membresia SET baja = now()")
+        preguntas = PreguntasPostgres(base)
+        assert await preguntas.por_recordar(datetime.now(UTC) + timedelta(days=8)) == []
+        assert await preguntas.proximo_recordatorio() is None
+
+    ejecutar(caso())

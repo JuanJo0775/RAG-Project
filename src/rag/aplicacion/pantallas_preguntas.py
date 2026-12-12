@@ -1,0 +1,137 @@
+"""Las dudas sobre lo organizado: botones, /pendientes, /deshacer y el recordatorio (C07 §6)."""
+
+from contextlib import suppress
+from datetime import datetime
+from uuid import UUID
+
+from rag.aplicacion.respuesta import responder
+from rag.dominio.formato import esc
+from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.persona import Persona
+from rag.puertos.canal import Canal, ErrorDeCanal
+from rag.puertos.organizacion import Pregunta
+from rag.puertos.preguntas import RepositorioDePreguntas
+
+TITULOS_AL_DESHACER = 5
+
+
+def texto_de(pregunta: Pregunta) -> str:
+    return f"❓ ¿«{esc(pregunta.dicho)}» es lo mismo que «{esc(pregunta.entidad.nombre)}»?"
+
+
+def botones_de(pregunta: Pregunta) -> Filas:
+    marca = pregunta.id.hex
+    return (
+        (Boton("Sí, es lo mismo", f"preg:s:{marca}"), Boton("No, es otra", f"preg:n:{marca}")),
+        (Boton("Después", "preg:l:"),),
+    )
+
+
+def _uuid(texto: str) -> UUID | None:
+    try:
+        return UUID(hex=texto)
+    except ValueError:
+        return None
+
+
+class PantallasDePreguntas:
+    def __init__(self, preguntas: RepositorioDePreguntas, canal: Canal) -> None:
+        self._preguntas = preguntas
+        self._canal = canal
+
+    async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
+        await responder(self._canal, mensaje, texto, botones)
+
+    async def orden(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
+        """Verdadero si la orden era de aquí y ya quedó atendida."""
+        if orden == "/pendientes":
+            await self._pendientes(persona, mensaje)
+        elif orden == "/deshacer":
+            await self._confirmar_deshacer(persona, mensaje)
+        else:
+            return False
+        return True
+
+    async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> bool:
+        if accion == "preg":
+            await self._contestar(persona, mensaje, resto)
+        elif accion == "desh":
+            await self._deshacer(persona, mensaje, resto)
+        else:
+            return False
+        return True
+
+    async def _pendientes(self, persona: Persona, mensaje: Mensaje) -> None:
+        abiertas = await self._preguntas.abiertas(persona)
+        if not abiertas:
+            await self._decir(mensaje, "✅ No tienes preguntas pendientes.")
+            return
+        primera, resto = abiertas[0], len(abiertas) - 1
+        cola = f"\n\nQuedan {resto} más después de esta." if resto else ""
+        await self._decir(mensaje, texto_de(primera) + cola, botones_de(primera))
+
+    async def _contestar(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
+        que, _, marca = resto.partition(":")
+        if que == "l":
+            await self._decir(mensaje, "👌 Queda en /pendientes.")
+            return
+        if que == "ver":
+            await self._pendientes(persona, mensaje)
+            return
+        if que not in ("s", "n") or (pregunta_id := _uuid(marca)) is None:
+            return
+        hecha = await self._preguntas.responder(persona, pregunta_id, que == "s")
+        if hecha is None:
+            await self._decir(mensaje, "Esa pregunta ya estaba respondida.")
+            return
+        dicho, ya = esc(hecha.dicho), esc(hecha.entidad.nombre)
+        texto = (
+            f"✅ Anotado: «{dicho}» es lo mismo que «{ya}»."
+            if que == "s"
+            else f"✅ Anotado: «{dicho}» y «{ya}» son cosas distintas."
+        )
+        mas = await self._preguntas.abiertas(persona)
+        botones = ((Boton(f"❓ Siguiente ({len(mas)})", "preg:ver:"),),) if mas else ()
+        await self._decir(mensaje, texto, botones)
+
+    async def _confirmar_deshacer(self, persona: Persona, mensaje: Mensaje) -> None:
+        ultima = await self._preguntas.ultima(persona)
+        if ultima is None:
+            await self._decir(mensaje, "No hay nada organizado que deshacer.")
+            return
+        lineas = [f"• {esc(t)}" for t in ultima.titulos[:TITULOS_AL_DESHACER]]
+        if len(ultima.titulos) > TITULOS_AL_DESHACER:
+            lineas.append(f"… y {len(ultima.titulos) - TITULOS_AL_DESHACER} más")
+        texto = (
+            "↩️ ¿Deshago la última organización?\n"
+            + "\n".join(lineas)
+            + "\n\nLos archivos no se tocan: pierden el título, la fecha y los temas."
+        )
+        marca = ultima.contexto_id.hex
+        botones = (Boton("Sí, deshacer", f"desh:{marca}"), Boton("No", "desh:no"))
+        await self._decir(mensaje, texto, (botones,))
+
+    async def _deshacer(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
+        if (contexto_id := _uuid(resto)) is None:
+            await self._decir(mensaje, "👌 No cambié nada.")
+            return
+        cuantos = await self._preguntas.deshacer(persona, contexto_id)
+        texto = (
+            f"↩️ Deshecho: {cuantos} {'archivo volvió' if cuantos == 1 else 'archivos volvieron'}"
+            " a como llegó."
+            if cuantos
+            else "Eso ya no se puede deshacer."
+        )
+        await self._decir(mensaje, texto)
+
+
+async def recordar(preguntas: RepositorioDePreguntas, canal: Canal, ahora: datetime) -> None:
+    """Una sola vez, a los siete días (RQF-41)."""
+    for recordatorio in await preguntas.por_recordar(ahora):
+        pregunta = recordatorio.pregunta
+        with suppress(ErrorDeCanal):
+            await canal.enviar(
+                recordatorio.conversacion,
+                f"⏰ Sigue pendiente:\n{texto_de(pregunta)}",
+                botones_de(pregunta),
+            )

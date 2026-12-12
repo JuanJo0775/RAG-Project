@@ -10,12 +10,13 @@ from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid7
 
+from rag.aplicacion.pantallas_preguntas import botones_de, recordar, texto_de
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import llano
 from rag.dominio.formato import esc
-from rag.dominio.mensaje import Boton
+from rag.dominio.mensaje import Boton, Filas
 from rag.dominio.organizacion import (
     CLASES,
     DIMENSIONES_NUEVAS_POR_ENVIO,
@@ -32,6 +33,9 @@ from rag.dominio.organizacion import (
     tipo_de_relacion,
     verificar_origen,
 )
+from rag.dominio.organizacion import (
+    clave as clave_de,
+)
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.ia import IA, ErrorDeIA
 from rag.puertos.organizacion import (
@@ -39,9 +43,11 @@ from rag.puertos.organizacion import (
     Ficha,
     Material,
     Pieza,
+    Pregunta,
     Registro,
     RepositorioDeOrganizacion,
 )
+from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -201,7 +207,24 @@ def _armar(catalogo: Catalogo, material: Material, propuestas: dict[str, Propues
                 ),
             )
         )
-    return Registro(tuple(fichas), tuple(entidades), tuple(dimensiones), tuple(alias))
+    return Registro(
+        tuple(fichas), tuple(entidades), tuple(dimensiones), tuple(alias), _dudas(fichas)
+    )
+
+
+def _dudas(fichas: Sequence[Ficha]) -> tuple[Pregunta, ...]:
+    """Una por cada nombre que solo se parece a algo, con todo lo que lo usó."""
+    dudas: dict[tuple[str, UUID], tuple[str, Entidad, list[UUID]]] = {}
+    for ficha in fichas:
+        for asignado, _ in ficha.valores:
+            if asignado.dicho:
+                marca = clave_de(asignado.dicho), asignado.entidad.id
+                _, _, archivos = dudas.setdefault(marca, (asignado.dicho, asignado.entidad, []))
+                archivos.append(ficha.archivo_id)
+    return tuple(
+        Pregunta(uuid7(), dicho, entidad, tuple(archivos))
+        for dicho, entidad, archivos in dudas.values()
+    )
 
 
 def _numeradas(material: Material) -> list[tuple[str, Pieza]]:
@@ -240,19 +263,26 @@ class Organizador:
         canal: Canal,
         reloj: Reloj,
         modelo: str,
+        preguntas: RepositorioDePreguntas | None = None,
     ) -> None:
         self._repo = repositorio
         self._ia = ia
         self._canal = canal
         self._reloj = reloj
         self._modelo = modelo
+        self._preguntas = preguntas
 
     async def procesar_pendientes(self) -> None:
         while (contexto := await self._repo.tomar(self._reloj.ahora())) is not None:
             await self._hacer(contexto)
+        if self._preguntas:
+            await recordar(self._preguntas, self._canal, self._reloj.ahora())
 
     async def proxima(self) -> datetime | None:
-        return await self._repo.proxima()
+        momentos = [await self._repo.proxima()]
+        if self._preguntas:
+            momentos.append(await self._preguntas.proximo_recordatorio())
+        return min((m for m in momentos if m), default=None)
 
     async def _hacer(self, contexto: Contexto) -> None:
         try:
@@ -306,9 +336,15 @@ class Organizador:
 
         hecho = await self._repo.registrar(contexto, aplicar)
         if hecho and hecho.fichas and preguntado:
-            with suppress(ErrorDeCanal):
-                await self._canal.enviar(
-                    contexto.conversacion,
-                    _aviso(hecho, visto[0]),
-                    ((Boton("📁 Ver", "arch:t:0"),),),
-                )
+            await self._avisar(contexto, hecho, visto[0])
+
+    async def _avisar(self, contexto: Contexto, hecho: Registro, catalogo: Catalogo) -> None:
+        texto = _aviso(hecho, catalogo)
+        botones: Filas = ((Boton("📁 Ver", "arch:t:0"),),)
+        if hecho.preguntas:  # una por envío; las demás esperan en /pendientes (AC-19)
+            primera, resto = hecho.preguntas[0], len(hecho.preguntas) - 1
+            texto += f"\n\n{texto_de(primera)}"
+            texto += f"\n({resto} más en /pendientes)" if resto else ""
+            botones = (*botones_de(primera), *botones)
+        with suppress(ErrorDeCanal):
+            await self._canal.enviar(contexto.conversacion, texto, botones)

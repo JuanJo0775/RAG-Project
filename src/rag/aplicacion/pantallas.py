@@ -24,6 +24,7 @@ from rag.aplicacion.menus import (
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
+from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
@@ -37,6 +38,7 @@ from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
+from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -69,7 +71,9 @@ AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
 AYUDA_IA = (
     "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
-    "cuando compruebo que está completa."
+    "cuando compruebo que está completa.\n"
+    "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
+    "/deshacer: lo último que organicé."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -91,6 +95,7 @@ class Pantallas:
         control: Control | None = None,
         analiza: bool = False,
         al_cerrar_envio: Callable[[UUID, str], Awaitable[None]] | None = None,
+        preguntas: RepositorioDePreguntas | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -103,6 +108,7 @@ class Pantallas:
         self._control = control
         self._ayuda = AYUDA_TEXTO + (AYUDA_IA if analiza else "")
         self._despertar = despertar
+        self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
         self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
@@ -180,6 +186,8 @@ class Pantallas:
             await self._texto_libre(persona, mensaje, escrito)
 
     async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
+        if self._preguntas and await self._preguntas.orden(persona, mensaje, orden):
+            return
         if orden == "/archivos":
             await self._archivos.resumen(persona, mensaje)
         elif orden == "/estado":
@@ -221,9 +229,19 @@ class Pantallas:
                 return
         await self._archivos.buscar(persona, mensaje, escrito)
 
+    async def _toque_de_un_modo(
+        self, persona: Persona, mensaje: Mensaje, accion: str, resto: str
+    ) -> bool:
+        """Guardar cierra su modo si toca; las preguntas atienden sus botones."""
+        if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
+            return True
+        return bool(
+            self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)
+        )
+
     async def toque(self, persona: Persona, mensaje: Mensaje) -> None:
         accion, _, resto = mensaje.dato.partition(":")
-        if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
+        if await self._toque_de_un_modo(persona, mensaje, accion, resto):
             return
         if accion in BOTONES_ADMIN and persona.rol != ADMINISTRADOR:
             await self._decir(mensaje, SOLO_ADMINISTRACION)

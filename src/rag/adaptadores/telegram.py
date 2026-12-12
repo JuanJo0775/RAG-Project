@@ -97,6 +97,8 @@ ORDENES = [
     ("archivos", "Ver y recuperar lo guardado"),
     ("estado", "Cuántos archivos hay"),
     ("espacio", "Tus espacios: cambiar, crear o compartir"),
+    ("pendientes", "Preguntas sobre lo que guardaste"),
+    ("deshacer", "Deshacer lo último que organicé"),
     ("ayuda", "Cómo usar el bot"),
     ("limpiar", "Limpiar el chat"),
 ]

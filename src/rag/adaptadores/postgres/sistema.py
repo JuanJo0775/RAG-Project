@@ -197,24 +197,31 @@ async def proximo_contexto(url: str, ventana: timedelta) -> datetime | None:
     return fila[0] if fila else None
 
 
-async def espacios_por_recordar(url: str, ahora: datetime) -> list[UUID]:
+# A quien ya no está en el espacio, o no puede entrar, no se le recuerda nada de él (RNF-31).
+_RECORDABLES = (
+    " FROM pregunta p JOIN contexto c ON c.id = p.contexto_id"
+    " JOIN usuario u ON u.id = c.usuario_id AND u.estado = 'activo'"
+    " JOIN espacio e ON e.id = p.espacio_id"
+    " JOIN membresia m ON m.espacio_id = p.espacio_id AND m.usuario_id = c.usuario_id"
+    " AND m.baja IS NULL" + DUENO + " WHERE p.estado = 'abierta' AND NOT p.recordada" + ACCESO
+)
+
+
+async def preguntas_por_recordar(url: str, ahora: datetime) -> list[tuple[UUID, list[UUID]]]:
     filas = await _todas(
         url,
-        "SELECT DISTINCT p.espacio_id FROM pregunta p"
-        " JOIN espacio e ON e.id = p.espacio_id AND e.estado = 'activo'"
-        " WHERE p.estado = 'abierta' AND NOT p.recordada"
-        " AND p.creada <= %s - interval '7 days'",
+        "SELECT p.espacio_id, array_agg(p.id)"
+        + _RECORDABLES  # noqa: S608 - textos fijos
+        + " AND p.creada <= %s - interval '7 days' GROUP BY p.espacio_id",
         (ahora,),
     )
-    return [f[0] for f in filas]
+    return [(f[0], f[1]) for f in filas]
 
 
 async def proximo_recordatorio(url: str) -> datetime | None:
     fila = await _una(
         url,
-        "SELECT min(p.creada) + interval '7 days' FROM pregunta p"
-        " JOIN espacio e ON e.id = p.espacio_id AND e.estado = 'activo'"
-        " WHERE p.estado = 'abierta' AND NOT p.recordada",
+        "SELECT min(p.creada) + interval '7 days'" + _RECORDABLES,  # noqa: S608 - textos fijos
         (),
     )
     return fila[0] if fila else None

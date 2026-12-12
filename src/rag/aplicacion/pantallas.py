@@ -3,7 +3,7 @@
 import logging
 import tempfile
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -19,9 +19,11 @@ from rag.aplicacion.menus import (
     PERSONAS,
     menu_de,
 )
+from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.respuesta import responder
-from rag.dominio.archivo import Guardado, categoria
+from rag.dominio.archivo import Guardado
+from rag.dominio.busqueda import fecha_corta
 from rag.dominio.cuota import gb
 from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
@@ -54,23 +56,11 @@ BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego"}
 SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 
 VIGENCIA_INVITACION = timedelta(hours=24)
-POR_PAGINA = 6
-FILTROS = {"t": "Todo", "f": "🖼 Fotos", "d": "📄 Documentos", "a": "🎧 Audios"}
-CATEGORIAS = {"f": "foto", "d": "documento", "a": "audio"}
-ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
-MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
-HORA_LOCAL = timezone(timedelta(hours=-5))  # Colombia, sin cambio de horario
-
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
-AYUDA_TEXTO += "Usa los botones de abajo para ver lo guardado.\n"
+AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
-
-
-def _fecha(momento: datetime) -> str:
-    local = momento.astimezone(HORA_LOCAL)
-    return f"{local.day} {MESES[local.month - 1]}"
 
 
 class Pantallas:
@@ -98,6 +88,7 @@ class Pantallas:
         self._copias = copias_por_defecto
         self._control = control
         self._despertar = despertar
+        self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
@@ -162,7 +153,7 @@ class Pantallas:
 
     async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
         if orden == "/archivos":
-            await self._archivos(persona, mensaje, "t", 0)
+            await self._archivos.resumen(persona, mensaje)
         elif orden == "/estado":
             await self._estado(persona, mensaje)
         elif orden == "/control":
@@ -196,20 +187,14 @@ class Pantallas:
                 pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
                 await self._decir(mensaje, pregunta, (botones,))
                 return
-        await self._decir(
-            mensaje,
-            "Todavía no respondo preguntas. Puedes enviarme archivos o usar los botones.",
-            menu=menu_de(persona),
-        )
+        await self._archivos.buscar(persona, mensaje, escrito)
 
     async def toque(self, persona: Persona, mensaje: Mensaje) -> None:
         accion, _, resto = mensaje.dato.partition(":")
         if accion in BOTONES_ADMIN and persona.rol != ADMINISTRADOR:
             await self._decir(mensaje, SOLO_ADMINISTRACION)
-        elif accion in ("arch", "pag"):
-            filtro, _, pagina = resto.partition(":")
-            if filtro in FILTROS and pagina.isdecimal():
-                await self._archivos(persona, mensaje, filtro, int(pagina))
+        elif accion in ("arc", "arch", "pag"):
+            await self._archivos.toque(persona, mensaje, accion, resto)
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
         elif accion == "intro":
@@ -260,35 +245,6 @@ class Pantallas:
         elif await self._directorio.confirmar_proposito(persona):
             await self._decir(mensaje, "✅ Propósito guardado.", menu=menu_de(persona))
 
-    async def _archivos(self, persona: Persona, mensaje: Mensaje, filtro: str, pagina: int) -> None:
-        # Se filtra aquí: en el MVP un espacio tiene cientos de archivos, no millones.
-        todos = await self._catalogo.listar(persona)
-        buscada = CATEGORIAS.get(filtro)
-        lista = [g for g in todos if buscada in (None, categoria(g.tipo, g.nombre))]
-        paginas = max(1, -(-len(lista) // POR_PAGINA))
-        pagina = min(pagina, paginas - 1)
-        filtros = tuple(Boton(texto, f"pag:{clave}:0") for clave, texto in FILTROS.items())
-        filas = [filtros[:2], filtros[2:]]
-        for guardado in lista[pagina * POR_PAGINA : (pagina + 1) * POR_PAGINA]:
-            icono = ICONOS[categoria(guardado.tipo, guardado.nombre)]
-            etiqueta = f"{icono} {guardado.nombre[:32]} · {_fecha(guardado.fecha)}"
-            filas.append((Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),))
-        if paginas > 1:
-            filas.append(
-                (
-                    Boton("◀", f"pag:{filtro}:{max(0, pagina - 1)}"),
-                    Boton(f"{pagina + 1} / {paginas}", "nada"),
-                    Boton("▶", f"pag:{filtro}:{min(paginas - 1, pagina + 1)}"),
-                )
-            )
-        titulo = f"📁 {FILTROS[filtro] if buscada else 'Mis archivos'} · {len(lista)}"
-        if not lista:
-            titulo += "\nTodavía no hay nada aquí. Envíame un archivo."
-        if mensaje.toque and mensaje.dato.startswith("pag:"):  # sobre la misma lista
-            await self._canal.editar(mensaje.conversacion, mensaje.id, titulo, tuple(filas))
-        else:
-            await self._decir(mensaje, titulo, tuple(filas))
-
     async def _buscar(self, persona: Persona, identificador: str) -> Guardado | None:
         try:
             buscado = UUID(hex=identificador)
@@ -312,7 +268,7 @@ class Pantallas:
                 registro.warning("no_recuperable", exc_info=True)
                 await self._decir(mensaje, "⚠️ No pude recuperarlo ahora. Intenta más tarde.")
                 return
-            pie = f"📅 {_fecha(guardado.fecha)} · enviado por {guardado.quien}"
+            pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
 
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
@@ -344,7 +300,9 @@ class Pantallas:
                 lineas.append(f"• {esc(m.nombre)} · administración")
                 continue
             actividad = (
-                f"último envío {_fecha(m.ultima_actividad)}" if m.ultima_actividad else "sin envíos"
+                f"último envío {fecha_corta(m.ultima_actividad)}"
+                if m.ultima_actividad
+                else "sin envíos"
             )
             lineas.append(f"• {esc(m.nombre)} ({m.id_en_canal}) · {actividad}")
             filas.append((Boton(f"Quitar a {m.nombre[:30]}", f"quitar:{m.id_en_canal}"),))

@@ -153,7 +153,7 @@ def test_rqf15_el_proposito_se_confirma_antes_de_guardarlo() -> None:
     escena.tocar(ADMIN, "prop_si")
     assert escena.espacio().proposito == "Evidencias de mi curso"  # type: ignore[attr-defined]
     escena.enviar(ADMIN, "otra cosa")
-    assert "no respondo preguntas" in escena.ultimo(ADMIN)
+    assert "No encontré nada con «otra cosa»" in escena.ultimo(ADMIN)
 
 
 def test_el_proposito_se_puede_dejar_para_despues_y_cambiar_en_ajustes() -> None:
@@ -334,22 +334,80 @@ def _guardado(nombre: str, tipo: str = "documento") -> Guardado:
     return Guardado(uuid7(), nombre, tipo, RelojFalso().ahora(), "Ana")
 
 
-def test_mis_archivos_filtra_pagina_y_no_muestra_otro_espacio() -> None:
-    escena = Escena().con_miembro()
+def _ver(escena: Escena, quien: str) -> list[str]:
+    return [b for b in escena.canal.botones[quien] if b.startswith("ver:")]
+
+
+def _muchos(escena: Escena, cuantos: int) -> list[Guardado]:
+    """«cuantos» documentos y una foto en el espacio de ADMIN, y uno ajeno en otro."""
     espacio = escena.directorio.personas[ADMIN].espacio_id
-    propios = [_guardado(f"doc{n}.pdf") for n in range(7)] + [_guardado("playa.JPG")]
+    nombres = [*(f"doc{n}.pdf" for n in range(cuantos)), "playa.JPG"]
+    propios = [  # cada uno un minuto después del anterior
+        replace(_guardado(nombre), fecha=escena.reloj.ahora() + timedelta(minutes=n))
+        for n, nombre in enumerate(nombres)
+    ]
     escena.catalogo.guardados[espacio] = propios
     escena.catalogo.guardados[uuid7()] = [_guardado("ajeno.pdf")]
+    return propios
+
+
+def test_rqf28_mis_archivos_resume_y_no_enumera() -> None:
+    escena = Escena().con_miembro()
+    _muchos(escena, 200)
     escena.enviar("200", "📁 Mis archivos")
-    assert "8" in escena.ultimo("200")
-    botones = escena.canal.botones["200"]
-    assert len([b for b in botones if b.startswith("ver:")]) == 6
-    assert "pag:t:1" in botones
-    escena.tocar("200", "pag:f:0")  # una foto enviada como archivo también es foto
-    assert [b for b in escena.canal.botones["200"] if b.startswith("ver:")] == [
-        f"ver:{propios[-1].archivo_id.hex}"
-    ]
-    assert "Fotos · 1" in escena.canal.editados[-1][1]  # la misma lista, sin llenar el chat
+    assert "Mis archivos · 201" in escena.ultimo("200")
+    assert "🖼 1 foto · 📄 200 documentos" in escena.ultimo("200")
+    assert "🎧" not in escena.ultimo("200") and "Escribe lo que buscas" in escena.ultimo("200")
+    assert escena.canal.botones["200"] == ["arc:rec", "arc:meses:0"]
+
+
+def test_rqf26_recientes_muestra_los_cinco_ultimos_sin_llenar_el_chat() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 7)
+    escena.enviar("200", "📁 Mis archivos")
+    escena.tocar("200", "arc:rec")
+    assert len(_ver(escena, "200")) == 5
+    assert _ver(escena, "200")[0] == f"ver:{propios[-1].archivo_id.hex}"
+    assert "arc:res" in escena.canal.botones["200"]
+    assert "Lo último" in escena.canal.editados[-1][1]
+
+
+def test_rqf26_por_mes_agrupa_y_pagina_dentro_del_mes() -> None:
+    escena = Escena().con_miembro()
+    _muchos(escena, 7)
+    escena.tocar("200", "arc:meses:0")
+    mes = next(b for b in escena.canal.botones["200"] if b.startswith("arc:mes:"))
+    escena.tocar("200", mes)
+    assert len(_ver(escena, "200")) == 5 and "· 8" in escena.ultimo("200")
+    siguiente = f"{mes.rsplit(':', 1)[0]}:1"
+    assert siguiente in escena.canal.botones["200"]
+    escena.tocar("200", siguiente)
+    assert len(_ver(escena, "200")) == 3
+    for raro in ("arc:mes:no:0", "arc:mes:2026-07:x", "arc:meses:-1", "arc:otra"):
+        escena.tocar("200", raro)  # datos que no son nuestros: no rompen nada
+
+
+def test_rqf24_escribir_busca_en_su_espacio_y_nada_mas() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 12)
+    escena.enviar("200", "playa")
+    assert _ver(escena, "200") == [f"ver:{propios[-1].archivo_id.hex}"]
+    escena.enviar("200", "doc")
+    assert len(_ver(escena, "200")) == 5 and "12 resultados" in escena.ultimo("200")
+    escena.enviar("200", "ajeno")
+    assert "No encontré nada con «ajeno»" in escena.ultimo("200") and not _ver(escena, "200")
+    escena.enviar("200", "<b>x</b>")
+    assert "<b>x" not in escena.ultimo("200")
+
+
+def test_el_boton_ver_del_aviso_y_los_botones_viejos_siguen_sirviendo() -> None:
+    escena = Escena().con_miembro()
+    _muchos(escena, 2)
+    editados = len(escena.canal.editados)
+    escena.tocar("200", "arch:t:0")  # «📁 Ver» de «✅ Guardado»: no pisa el aviso
+    assert len(_ver(escena, "200")) == 3 and len(escena.canal.editados) == editados
+    escena.tocar("200", "pag:f:0")  # una lista que ya estaba en el chat
+    assert "Mis archivos · 3" in escena.ultimo("200")
 
 
 def test_recuperar_devuelve_el_original_y_rechaza_lo_ajeno(tmp_path: Path) -> None:

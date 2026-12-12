@@ -21,7 +21,14 @@ from rag.aplicacion.organizacion import Organizador  # noqa: E402
 from rag.dominio.busqueda import llano  # noqa: E402
 from rag.dominio.organizacion import Catalogo  # noqa: E402
 from rag.puertos.ia import Respuesta  # noqa: E402
-from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Registro  # noqa: E402
+from rag.puertos.organizacion import (  # noqa: E402
+    Contexto,
+    Ficha,
+    Material,
+    Pieza,
+    Previos,
+    Registro,
+)
 
 PAUSA_S = 7  # el cupo gratuito es por minuto
 
@@ -63,9 +70,9 @@ class EnMemoria:
         return self.catalogo_
 
     async def registrar(
-        self, contexto: Contexto, aplicar: Callable[[Catalogo], Registro]
+        self, contexto: Contexto, aplicar: Callable[[Catalogo, Previos], Registro]
     ) -> Registro:
-        hecho = aplicar(self.catalogo_)
+        hecho = aplicar(self.catalogo_, Previos())
         alias = dict(hecho.alias)
         entidades = (*self.catalogo_.entidades, *hecho.entidades)
         self.catalogo_ = Catalogo(

@@ -34,3 +34,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-028](ADR-028-minimo-de-500-mb-por-espacio.md) | Un espacio tiene como mínimo 500 MB | Aceptado |
 | [ADR-029](ADR-029-texto-entendido-y-cola-de-analisis.md) | Lo entendido se guarda como texto en la base, con su propia cola | Aceptado |
 | [ADR-030](ADR-030-organizar-por-envios.md) | Se organiza por envíos, y reutilizar o crear lo decide el núcleo | Aceptado |
+| [ADR-031](ADR-031-versiones-y-contradicciones.md) | Versiones y contradicciones las decide el núcleo | Aceptado |

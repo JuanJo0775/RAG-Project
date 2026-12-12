@@ -9,9 +9,11 @@ import psycopg
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import HORA_LOCAL
+from rag.dominio.evolucion import DatoPrevio, DocumentoPrevio
 from rag.dominio.organizacion import Catalogo, Dimension, Entidad, clave
-from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Registro
+from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Previos, Registro
 
 VENTANA = timedelta(minutes=5)  # sin envíos: se da por cerrado (AC-14)
 
@@ -106,7 +108,7 @@ class OrganizacionPostgres:
             return await _catalogo(c)
 
     async def registrar(
-        self, contexto: Contexto, aplicar: Callable[[Catalogo], Registro]
+        self, contexto: Contexto, aplicar: Callable[[Catalogo, Previos], Registro]
     ) -> Registro | None:
         espacio = contexto.espacio_id
         async with en_espacio(self._url, espacio) as c:
@@ -119,7 +121,7 @@ class OrganizacionPostgres:
             )
             if not await cursor.fetchone():
                 return None  # ya se hizo, o el espacio se vació entretanto
-            registro = aplicar(await _catalogo(c))
+            registro = aplicar(await _catalogo(c), await _previos(c))
             for dimension in registro.dimensiones:
                 await c.execute(
                     "INSERT INTO dimension (id, espacio_id, nombre, llano) VALUES (%s, %s, %s, %s)",
@@ -145,14 +147,20 @@ class OrganizacionPostgres:
                     " WHERE id = %s AND NOT %s = ANY (alias)",
                     (alias, clave(alias), entidad_id, alias),
                 )
-            elementos = {
-                ficha.archivo_id: await _guardar(c, contexto, ficha) for ficha in registro.fichas
-            }
+            elementos, nuevos = {}, set()
+            for ficha in registro.fichas:
+                elementos[ficha.archivo_id], nuevo = await _guardar(c, contexto, ficha)
+                if nuevo:  # lo que ya era un elemento no vuelve a afirmar ni a preguntar
+                    nuevos.add(ficha.archivo_id)
+                    await _guardar_evolucion(c, contexto, elementos[ficha.archivo_id], ficha)
             abiertas = []
             for pregunta in registro.preguntas:
+                if pregunta.tipo != "mismo" and not set(pregunta.elementos) <= nuevos:
+                    continue
                 cursor = await c.execute(
                     "INSERT INTO pregunta (id, espacio_id, contexto_id, conversacion, dicho,"
-                    " llano, entidad_id, elementos) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+                    " llano, entidad_id, elementos, tipo, antes, asunto, objetivo, nuevo)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
                     " ON CONFLICT (espacio_id, llano, entidad_id) WHERE estado = 'abierta'"
                     " DO UPDATE SET elementos = pregunta.elementos || EXCLUDED.elementos"
                     " RETURNING id",
@@ -163,13 +171,19 @@ class OrganizacionPostgres:
                         contexto.conversacion,
                         pregunta.dicho,
                         clave(pregunta.dicho),
-                        pregunta.entidad.id,
+                        pregunta.entidad.id if pregunta.entidad else None,
                         [elementos[a] for a in pregunta.elementos],
+                        pregunta.tipo,
+                        pregunta.antes,
+                        pregunta.asunto,
+                        pregunta.objetivo,
+                        pregunta.nuevo,
                     ),
                 )
                 if await cursor.fetchone() == (pregunta.id,):
                     abiertas.append(pregunta)
-        return replace(registro, preguntas=tuple(abiertas))
+        notas = tuple(n for f in registro.fichas if f.archivo_id in nuevos for n in f.notas)
+        return replace(registro, preguntas=tuple(abiertas), notas=notas)
 
     async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
         async with en_espacio(self._url, espacio_id) as c:
@@ -216,7 +230,88 @@ async def _catalogo(c: psycopg.AsyncConnection) -> Catalogo:
     )
 
 
-async def _guardar(c: psycopg.AsyncConnection, contexto: Contexto, ficha: Ficha) -> UUID:
+async def _previos(c: psycopg.AsyncConnection) -> Previos:
+    """Lo vigente del espacio con sus temas.
+
+    ponytail: se lee entero; con miles de documentos, filtrar por las entidades del envío.
+    """
+    temas = (
+        "SELECT origen_id, array_agg(destino_id) AS ids FROM relacion"
+        " WHERE destino_tipo = 'entidad' AND estado <> 'rechazada' GROUP BY origen_id"
+    )
+    cursor = await c.execute(
+        "SELECT e.id, e.titulo, t.adjunto ->> 'nombre', t.adjunto ->> 'tipo', r.ids"  # noqa: S608 - textos fijos
+        " FROM elemento e JOIN version v ON v.elemento_id = e.id AND v.numero = 1"
+        f" JOIN ({temas}) r ON r.origen_id = e.id"
+        " JOIN LATERAL (SELECT adjunto FROM tarea WHERE archivo_id = v.archivo_id"
+        " ORDER BY id LIMIT 1) t ON true ORDER BY e.creado DESC, e.id"
+    )
+    documentos = tuple(
+        DocumentoPrevio(f[0], f[1], f[2], frozenset(f[4]))
+        for f in await cursor.fetchall()
+        if categoria(f[3], f[2]) == "documento"
+    )
+    cursor = await c.execute(
+        "SELECT a.id, a.elemento_id, a.asunto, a.atributo, a.valor, a.origen, r.ids"  # noqa: S608 - textos fijos
+        f" FROM afirmacion a JOIN ({temas}) r ON r.origen_id = a.elemento_id"
+        " WHERE a.vigencia IN ('vigente', 'en_contradiccion') ORDER BY a.creada, a.id"
+    )
+    datos = tuple(
+        DatoPrevio(f[0], f[1], f[2], f[3], f[4], f[5], frozenset(f[6]))
+        for f in await cursor.fetchall()
+    )
+    return Previos(documentos, datos)
+
+
+async def _guardar_evolucion(
+    c: psycopg.AsyncConnection, contexto: Contexto, elemento: UUID, ficha: Ficha
+) -> None:
+    espacio = contexto.espacio_id
+    if ficha.version_de:
+        await c.execute(
+            "INSERT INTO relacion (espacio_id, origen_tipo, origen_id, tipo, destino_tipo,"
+            " destino_id, estado, confianza, contexto_id) VALUES"
+            " (%s, 'elemento', %s, 'es_version_de', 'elemento', %s, 'confirmada', 1, %s)"
+            " ON CONFLICT DO NOTHING",
+            (espacio, elemento, ficha.version_de, contexto.id),
+        )
+    for nuevo in ficha.datos:
+        await c.execute(
+            "INSERT INTO afirmacion (id, espacio_id, elemento_id, asunto, atributo, valor,"
+            " origen, vigencia, contexto_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                nuevo.id,
+                espacio,
+                elemento,
+                nuevo.dato.asunto,
+                nuevo.dato.atributo,
+                nuevo.dato.valor,
+                nuevo.origen,
+                nuevo.vigencia,
+                contexto.id,
+            ),
+        )
+        for vigencia, afectadas in (
+            ("sustituida", nuevo.sustituye),
+            ("en_contradiccion", nuevo.contradice),
+        ):
+            if afectadas:
+                await c.execute(
+                    "UPDATE afirmacion SET vigencia = %s, frente_a = %s WHERE id = ANY (%s)",
+                    (vigencia, nuevo.id, list(afectadas)),
+                )
+        if nuevo.sustituye:  # lo que se preguntaba sobre ello ya no hace falta
+            await c.execute(
+                "UPDATE pregunta SET estado = 'descartada' WHERE estado = 'abierta'"
+                " AND tipo = 'contradiccion' AND (objetivo = ANY (%s) OR nuevo = ANY (%s))",
+                (list(nuevo.sustituye), list(nuevo.sustituye)),
+            )
+
+
+async def _guardar(
+    c: psycopg.AsyncConnection, contexto: Contexto, ficha: Ficha
+) -> tuple[UUID, bool]:
+    """El elemento de ese archivo y si es nuevo."""
     espacio_id = contexto.espacio_id
     cursor = await c.execute(
         "SELECT elemento_id FROM version WHERE archivo_id = %s", (ficha.archivo_id,)
@@ -259,4 +354,4 @@ async def _guardar(c: psycopg.AsyncConnection, contexto: Contexto, ficha: Ficha)
                 contexto.id,
             ),
         )
-    return UUID(str(elemento))
+    return UUID(str(elemento)), not fila

@@ -8,9 +8,10 @@ from typing import Any
 from uuid import UUID, uuid7
 
 from rag.aplicacion.organizacion import INTENTOS_MAXIMOS, Organizador
+from rag.dominio.evolucion import DatoPrevio, DocumentoPrevio
 from rag.dominio.organizacion import Catalogo, Dimension, Entidad
 from rag.puertos.ia import ErrorDeIA, Respuesta
-from rag.puertos.organizacion import Contexto, Material, Pieza, Registro
+from rag.puertos.organizacion import Contexto, Material, Pieza, Previos, Registro
 from tests.unit.dobles_canal import CanalFalso, RelojFalso
 
 ENVIADO = date(2026, 12, 12)
@@ -30,6 +31,7 @@ class Repositorio:
         self.reintentos: list[str] = []
         self.usos: list[tuple[str, str, int]] = []
         self.puede = True
+        self.previos = Previos()
         self.puede_avisarse = True
 
     async def tomar(self, ahora: datetime) -> Contexto | None:
@@ -48,9 +50,9 @@ class Repositorio:
         return self.del_espacio
 
     async def registrar(
-        self, contexto: Contexto, aplicar: Callable[[Catalogo], Registro]
+        self, contexto: Contexto, aplicar: Callable[[Catalogo, Previos], Registro]
     ) -> Registro | None:
-        self.registro = aplicar(self.del_espacio)
+        self.registro = aplicar(self.del_espacio, self.previos)
         return self.registro
 
     async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
@@ -289,3 +291,84 @@ def test_rnf31_a_quien_ya_no_esta_en_el_espacio_no_se_le_avisa() -> None:
     repo.puede_avisarse = False
     canal = _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Foto")]}))
     assert repo.registro is not None and canal.nuevos == []
+
+
+PLAN = DocumentoPrevio(uuid7(), "Plan de la unidad 2", "plan_u2.pdf", frozenset({CASTELLANO.id}))
+PREVIO = DatoPrevio(
+    uuid7(),
+    PLAN.elemento,
+    "evaluación unidad 2",
+    "fecha",
+    "2026-08-15",
+    "documento",
+    frozenset({CASTELLANO.id}),
+)
+EVALUACION = {"asunto": "Evaluación unidad 2", "atributo": "fecha", "valor": "2026-08-22"}
+
+
+def _con_previos(pieza: Pieza, titulo: str, *dicho: str) -> tuple[Repositorio, CanalFalso]:
+    repo = Repositorio(pieza)
+    repo.material_ = Material("x", ("castellano", *dicho), (pieza,))  # el tema, mencionado
+    repo.previos = Previos((PLAN,), (PREVIO,))
+    propuesta = _propuesta("n1", titulo, _valor("Castellano"), datos=[EVALUACION])
+    return repo, _organizar(repo, IAFalsa({"elementos": [propuesta]}))
+
+
+def test_rqf20_un_dato_distinto_de_otra_fuente_queda_en_contradiccion_y_se_pregunta() -> None:
+    repo, canal = _con_previos(ACTA, "Circular de evaluación")
+    assert repo.registro is not None
+    [nuevo] = repo.registro.fichas[0].datos
+    assert (nuevo.vigencia, nuevo.contradice, nuevo.origen) == (
+        "en_contradiccion",
+        (PREVIO.id,),
+        "documento",
+    )
+    [pregunta] = repo.registro.preguntas
+    assert (pregunta.tipo, pregunta.antes, pregunta.dicho, pregunta.objetivo, pregunta.nuevo) == (
+        "contradiccion",
+        "2026-08-15",
+        "2026-08-22",
+        PREVIO.id,
+        nuevo.id,
+    )
+    [(_, aviso)] = canal.nuevos
+    assert "15 ago 2026" in aviso and "22 ago 2026" in aviso and "¿Cuál vale?" in aviso
+
+
+def test_rqf19_una_version_probable_se_pregunta_antes_que_nada() -> None:
+    repo, canal = _con_previos(ACTA, "Plan corregido de la unidad 2")
+    assert repo.registro is not None
+    version, contradiccion = repo.registro.preguntas
+    assert (version.tipo, version.objetivo, contradiccion.tipo) == (
+        "version",
+        PLAN.elemento,
+        "contradiccion",
+    )
+    assert repo.registro.fichas[0].version_de is None
+    assert "versión nueva de «Plan de la unidad 2»" in canal.nuevos[0][1]
+
+
+def test_rqf19_si_la_persona_lo_dice_se_registra_y_el_dato_cambia_sin_preguntar() -> None:
+    repo, canal = _con_previos(ACTA, "Plan de la unidad 2", "esta es la versión corregida")
+    assert repo.registro is not None
+    [ficha] = repo.registro.fichas
+    [nuevo] = ficha.datos
+    assert ficha.version_de == PLAN.elemento and repo.registro.preguntas == ()
+    assert (nuevo.vigencia, nuevo.sustituye) == ("vigente", (PREVIO.id,))
+    [(_, aviso)] = canal.nuevos
+    assert "versión nueva" in aviso and "15 ago 2026 → 22 ago 2026" in aviso
+
+
+def test_ac11_lo_dicho_en_una_nota_sustituye_sin_preguntar() -> None:
+    nota = Pieza(uuid7(), "nota", "nota.txt", "", "la evaluación quedó para el 22", ENVIADO)
+    repo, _ = _con_previos(nota, "Cambio de fecha")
+    assert repo.registro is not None
+    [nuevo] = repo.registro.fichas[0].datos
+    assert (nuevo.origen, nuevo.sustituye) == ("usuario", (PREVIO.id,))
+    assert repo.registro.preguntas == ()
+
+
+def test_el_pedido_pide_los_datos_que_pueden_cambiar() -> None:
+    ia = IAFalsa({"elementos": [_propuesta("n1", "Foto")]})
+    _organizar(Repositorio(FOTO), ia)
+    assert '"datos"' in ia.pedidos[0] and "plazo" in ia.pedidos[0]

@@ -21,6 +21,7 @@ TABLAS = (
     "entidad",
     "elemento",
     "version",
+    "afirmacion",
     "relacion",
     "pregunta",
     "uso_ia",

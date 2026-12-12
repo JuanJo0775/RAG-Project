@@ -25,7 +25,7 @@ async def _organizado(base: str, persona: Persona) -> tuple[UUID, Pregunta]:
     await _entender(base)
     pregunta = Pregunta(uuid7(), "Lengua castellana", CASTELLANO, (archivo,))
 
-    def registro(_: Catalogo) -> Registro:
+    def registro(_: Catalogo, __: object) -> Registro:
         valor = Asignado(CASTELLANO, "propuesta", 0.7, "", "Lengua castellana")
         ficha = Ficha(
             archivo,

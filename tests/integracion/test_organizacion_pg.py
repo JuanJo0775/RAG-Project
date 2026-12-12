@@ -107,15 +107,15 @@ def test_rqf17_registrar_no_repite_ni_elementos_ni_entidades(base: str) -> None:
         uno = await _guardar(base, persona, "Acta.pdf", "documento", "1")
         await _entender(base)
         primero = await _tomar(repo)
-        assert await repo.registrar(primero, lambda c: _registro([uno], c)) is not None
-        assert await repo.registrar(primero, lambda c: _registro([uno], c)) is None  # ya hecho
+        assert await repo.registrar(primero, lambda c, _: _registro([uno], c)) is not None
+        assert await repo.registrar(primero, lambda c, _: _registro([uno], c)) is None  # ya hecho
         await repo.terminar_envio(persona.espacio_id, "100")
         # El mismo archivo otra vez y uno nuevo: un elemento más, la misma entidad.
         await _guardar(base, persona, "Acta.pdf", "documento", "1")
         dos = await _guardar(base, persona, "foto.jpg", "foto", "2")
         await _entender(base)
         segundo = await _tomar(repo)
-        await repo.registrar(segundo, lambda c: _registro([uno, dos], c))
+        await repo.registrar(segundo, lambda c, _: _registro([uno, dos], c))
         assert [_contar(base, t) for t in ("elemento", "version", "entidad", "relacion")] == [
             2,
             2,
@@ -137,7 +137,7 @@ def test_los_alias_quedan_en_la_entidad(base: str) -> None:
         await _entender(base)
         contexto = await _tomar(repo)
 
-        def con_alias(catalogo: Catalogo) -> Registro:
+        def con_alias(catalogo: Catalogo, _: object) -> Registro:
             registro = _registro([archivo], catalogo)
             entidad = registro.entidades[0]
             alias = ((entidad.id, "Español"), (entidad.id, "Español"))
@@ -156,7 +156,7 @@ def test_adr026_vaciar_se_lleva_lo_organizado(base: str) -> None:
         repo = OrganizacionPostgres(base)
         archivo = await _guardar(base, persona, "Acta.pdf", "documento", "1")
         await _entender(base)
-        await repo.registrar(await _tomar(repo), lambda c: _registro([archivo], c))
+        await repo.registrar(await _tomar(repo), lambda c, _: _registro([archivo], c))
         objetos = {("rag-gmail", "o1")}
         assert await sistema.borrar_filas_del_espacio(base, persona.espacio_id, False, objetos)
 

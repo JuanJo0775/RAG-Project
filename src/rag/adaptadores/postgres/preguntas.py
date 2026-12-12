@@ -16,13 +16,15 @@ from rag.puertos.organizacion import Pregunta
 from rag.puertos.preguntas import Organizacion, Recordatorio
 
 _PREGUNTAS = (
-    "SELECT p.id, p.dicho, n.id, n.nombre, n.dimension_id, n.clase, p.elementos, p.conversacion"
-    " FROM pregunta p JOIN entidad n ON n.id = p.entidad_id"
+    "SELECT p.id, p.dicho, n.id, n.nombre, n.dimension_id, n.clase, p.elementos, p.tipo,"
+    " p.antes, p.asunto, p.objetivo, p.nuevo, p.conversacion"
+    " FROM pregunta p LEFT JOIN entidad n ON n.id = p.entidad_id"
 )
 
 
 def _pregunta(fila: tuple[Any, ...]) -> Pregunta:
-    return Pregunta(fila[0], fila[1], Entidad(*fila[2:6]), tuple(fila[6]))
+    entidad = Entidad(*fila[2:6]) if fila[2] else None
+    return Pregunta(fila[0], fila[1], entidad, tuple(fila[6]), *fila[7:12])
 
 
 class PreguntasPostgres:
@@ -50,10 +52,7 @@ class PreguntasPostgres:
             fila = await cursor.fetchone()
             assert fila is not None  # noqa: S101 - la acaba de marcar
             pregunta = _pregunta(fila)
-            if si:
-                await _es_lo_mismo(c, pregunta)
-            else:
-                await _es_otra_cosa(c, espacio, pregunta)
+            await _aplicar(c, espacio, pregunta, si)
         return pregunta
 
     async def ultima(self, persona: Persona) -> Organizacion | None:
@@ -85,6 +84,17 @@ class PreguntasPostgres:
                 return 0
             await c.execute(
                 "UPDATE relacion SET estado = 'rechazada', autor = 'usuario'"
+                " WHERE contexto_id = %s",
+                (contexto_id,),
+            )
+            # Lo que estas afirmaciones habían cambiado vuelve a valer.
+            await c.execute(
+                "UPDATE afirmacion SET vigencia = 'vigente', frente_a = NULL WHERE frente_a IN"
+                " (SELECT id FROM afirmacion WHERE contexto_id = %s)",
+                (contexto_id,),
+            )
+            await c.execute(
+                "UPDATE afirmacion SET vigencia = 'descartada', frente_a = NULL"
                 " WHERE contexto_id = %s",
                 (contexto_id,),
             )
@@ -137,7 +147,9 @@ class PreguntasPostgres:
                 cursor = await c.execute(
                     _PREGUNTAS + " WHERE p.id = ANY (%s) ORDER BY p.creada, p.id", (marcadas,)
                 )
-                recordatorios += [Recordatorio(f[7], _pregunta(f)) for f in await cursor.fetchall()]
+                recordatorios += [
+                    Recordatorio(f[12], _pregunta(f)) for f in await cursor.fetchall()
+                ]
         return recordatorios
 
     async def proximo_recordatorio(self) -> datetime | None:
@@ -149,7 +161,66 @@ async def _bloquear(c: psycopg.AsyncConnection, espacio_id: UUID) -> None:
     await c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"org:{espacio_id}",))
 
 
+async def _aplicar(
+    c: psycopg.AsyncConnection, espacio_id: UUID, pregunta: Pregunta, si: bool
+) -> None:
+    if pregunta.tipo == "version":
+        if si:
+            await _es_version(c, espacio_id, pregunta)
+    elif pregunta.tipo == "contradiccion":
+        await _vale(c, pregunta, si)
+    elif si:
+        await _es_lo_mismo(c, pregunta)
+    else:
+        await _es_otra_cosa(c, espacio_id, pregunta)
+
+
+async def _es_version(c: psycopg.AsyncConnection, espacio_id: UUID, pregunta: Pregunta) -> None:
+    nuevo = pregunta.elementos[0]
+    await c.execute(
+        "INSERT INTO relacion (espacio_id, origen_tipo, origen_id, tipo, destino_tipo,"
+        " destino_id, estado, autor, confianza, contexto_id)"
+        " SELECT %s, 'elemento', id, 'es_version_de', 'elemento', %s, 'confirmada', 'usuario', 1,"
+        " contexto_id FROM elemento WHERE id = %s ON CONFLICT DO NOTHING",
+        (espacio_id, pregunta.objetivo, nuevo),
+    )
+    # Entre versiones del mismo documento el dato cambia, no se contradice (C05 §6).
+    cursor = await c.execute(
+        "UPDATE afirmacion SET vigencia = 'sustituida' WHERE elemento_id = %s"
+        " AND vigencia = 'en_contradiccion'"
+        " AND frente_a IN (SELECT id FROM afirmacion WHERE elemento_id = %s) RETURNING frente_a",
+        (pregunta.objetivo, nuevo),
+    )
+    if ganan := [f[0] for f in await cursor.fetchall()]:
+        await c.execute("UPDATE afirmacion SET vigencia = 'vigente' WHERE id = ANY (%s)", (ganan,))
+        await c.execute(
+            "UPDATE pregunta SET estado = 'descartada' WHERE estado = 'abierta'"
+            " AND tipo = 'contradiccion' AND nuevo = ANY (%s)",
+            (ganan,),
+        )
+
+
+async def _vale(c: psycopg.AsyncConnection, pregunta: Pregunta, el_nuevo: bool) -> None:
+    """«Sí» es el dato nuevo; «no», el anterior."""
+    gana, pierde, como = (
+        (pregunta.nuevo, pregunta.objetivo, "sustituida")
+        if el_nuevo
+        else (pregunta.objetivo, pregunta.nuevo, "descartada")
+    )
+    await c.execute(
+        "UPDATE afirmacion SET vigencia = 'vigente', frente_a = NULL"
+        " WHERE id = %s AND vigencia = 'en_contradiccion'",
+        (gana,),
+    )
+    await c.execute(
+        "UPDATE afirmacion SET vigencia = %s, frente_a = %s"
+        " WHERE id = %s AND vigencia = 'en_contradiccion'",
+        (como, gana, pierde),
+    )
+
+
 async def _es_lo_mismo(c: psycopg.AsyncConnection, pregunta: Pregunta) -> None:
+    assert pregunta.entidad is not None  # noqa: S101 - solo las de «mismo»
     await c.execute(
         "UPDATE entidad SET alias = array_append(alias, %s),"
         " llano_alias = llano_alias || ' | ' || %s WHERE id = %s AND NOT %s = ANY (alias)",
@@ -165,6 +236,7 @@ async def _es_lo_mismo(c: psycopg.AsyncConnection, pregunta: Pregunta) -> None:
 async def _es_otra_cosa(c: psycopg.AsyncConnection, espacio_id: UUID, pregunta: Pregunta) -> None:
     """Se crea lo dicho y se le pasa lo que se había unido a lo parecido."""
     original = pregunta.entidad
+    assert original is not None  # noqa: S101 - solo las de «mismo»
     await c.execute(
         "INSERT INTO entidad (id, espacio_id, dimension_id, nombre, llano, clase)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (espacio_id, llano, clase) DO NOTHING",

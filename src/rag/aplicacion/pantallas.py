@@ -332,6 +332,8 @@ class Pantallas:
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
             if guardado.titulo:
                 pie = f"{guardado.titulo}\n{pie}"
+            if guardado.anterior:
+                pie = f"⏳ Versión anterior: hay una más nueva.\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
             await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)

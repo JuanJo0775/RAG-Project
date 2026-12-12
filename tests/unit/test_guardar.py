@@ -32,6 +32,8 @@ def test_en_modo_guardar_lo_escrito_queda_como_nota() -> None:
     assert (nota.tipo, nota.referencia) == ("nota", NOTA)
     assert nota.nombre == "La reunión es el jueves.txt" and nota.tamano == len(NOTA.encode())
     assert escena.espacio().borrador == ""  # type: ignore[attr-defined]
+    [recibido] = [m for m, adjuntos in escena.bandeja.recibidos.values() if adjuntos]
+    assert recibido.texto == ""  # la nota se cifra: no queda otra copia en claro
 
 
 def test_al_terminar_lo_escrito_vuelve_a_ser_busqueda() -> None:

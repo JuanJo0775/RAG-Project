@@ -92,6 +92,11 @@ def test_rqf02_una_nota_se_guarda_en_el_modo_guardar_y_se_vuelve_a_leer(
                 time.sleep(0.1)
             assert c.execute(estado).fetchone() == ("hecha",)
             assert c.execute("SELECT pendiente FROM sesion").fetchone() == (None,)
+            # Guardada la nota, su contenido no queda en claro ni en lo recibido ni en la tarea;
+            # solo su nombre (la primera línea), como el de cualquier archivo.
+            textos = c.execute("SELECT texto FROM recepcion WHERE texto LIKE '%tiza%'").fetchall()
+            assert textos == []
+            assert c.execute("SELECT adjunto ->> 'referencia' FROM tarea").fetchall() == [("",)]
         antes = len(chat.salida)
         chat.enviar("100", text="tiza")
         _, botones = chat.ver("100", "resultado", antes)

@@ -93,7 +93,7 @@ class Recepcion:
         if mensaje.texto and await self._pantallas.esperando_codigo(persona):
             guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
         elif (nota := await self._pantallas.nota(persona, mensaje)) is not None:
-            adjuntos = (nota,)
+            guardable, adjuntos = replace(mensaje, texto=""), (nota,)  # su texto va cifrado
         if adjuntos:
             await self._canal.escribiendo(mensaje.conversacion)
         admision = await self._bandeja.registrar(persona, guardable, adjuntos)

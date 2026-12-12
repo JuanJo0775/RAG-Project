@@ -83,6 +83,15 @@ async def _encolar_analisis(
     await c.execute("UPDATE archivo SET descartado_en = NULL WHERE id = %s", (archivo_id,))
 
 
+async def _olvidar_nota(c: psycopg.AsyncConnection, tarea: Tarea) -> None:
+    """La nota viaja en su tarea; cerrada esta, solo queda el archivo cifrado."""
+    if tarea.adjunto.tipo == "nota":
+        await c.execute(
+            'UPDATE tarea SET adjunto = adjunto || \'{"referencia": ""}\' WHERE id = %s',
+            (tarea.id,),
+        )
+
+
 class BandejaPostgres:
     def __init__(self, database_url: str, copias_por_defecto: int = 1) -> None:
         self._url = database_url
@@ -191,6 +200,7 @@ class BandejaPostgres:
                 " bloqueada_hasta = NULL WHERE id = %s",
                 (archivo_id, tarea.id),
             )
+            await _olvidar_nota(c, tarea)
             if clase := clase_de(tarea.adjunto.tipo, tarea.adjunto.nombre):
                 await _encolar_analisis(c, tarea, archivo_id, clase)
 
@@ -201,6 +211,7 @@ class BandejaPostgres:
                 " WHERE id = %s",
                 (motivo, tarea.id),
             )
+            await _olvidar_nota(c, tarea)
 
     async def uso(self, tarea: Tarea) -> Uso:
         async with en_espacio(self._url, tarea.espacio_id) as c:

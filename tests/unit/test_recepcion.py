@@ -12,7 +12,7 @@ from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
-from rag.dominio.archivo import Guardado
+from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
@@ -34,7 +34,7 @@ _ids = itertools.count(1)
 
 
 class Escena:
-    def __init__(self) -> None:
+    def __init__(self, analiza: bool = False) -> None:
         self.canal = CanalFalso()
         self.directorio = DirectorioFalso()
         self.bandeja = BandejaDeEntradaFalsa()
@@ -60,6 +60,7 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
+            analiza=analiza,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -604,3 +605,35 @@ def test_rqf66_limpiar_no_toca_archivos_y_el_comando_tambien_pregunta() -> None:
     assert "limpiar_si" in escena.canal.botones[ADMIN]
     escena.tocar(ADMIN, "limpiar_si", id_="90")
     assert len(escena.bandeja.recibidos) >= antes
+
+
+def test_rqf07_se_busca_por_lo_que_dice_cada_archivo() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 3)
+    escena.catalogo.contenido[propios[0].archivo_id] = Detalle("Sobre presupuestos", "", False)
+    escena.enviar("200", "presupuestos")
+    assert _ver(escena, "200") == [f"ver:{propios[0].archivo_id.hex}"]
+
+
+def test_rqf08_abrir_un_audio_ya_borrado_entrega_el_texto(tmp_path: Path) -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    espacio = escena.directorio.personas[ADMIN].espacio_id
+    voz = _guardado("voz_1.ogg", "voz")
+    escena.catalogo.guardados[espacio] = [voz]
+    escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", "[00:00] <hola> & adiós", True)
+    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    assert "voz_1.ogg" in escena.ultimo(ADMIN) and "&lt;hola&gt;" in escena.ultimo(ADMIN)
+    assert escena.canal.entregados == []
+    largo = "palabra " * 900
+    escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", largo, True)
+    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    assert escena.canal.entregados == [(ADMIN, "voz_1.txt", largo.encode())]
+
+
+def test_rnf30_la_ayuda_avisa_que_se_analiza_con_ia_solo_si_es_cierto() -> None:
+    sin_ia, con_ia = Escena(), Escena(analiza=True)
+    for escena in (sin_ia, con_ia):
+        escena.enviar(ADMIN, "/ayuda")
+    assert "IA de Google" in con_ia.ultimo(ADMIN) and "IA de Google" not in sin_ia.ultimo(ADMIN)
+    assert "borro el audio" in con_ia.ultimo(ADMIN)

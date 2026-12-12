@@ -1,30 +1,57 @@
 """Texto de Word, Excel y texto plano, sin IA (C04 §6)."""
 
+import zipfile
 from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 
 import docx
 import openpyxl  # type: ignore[import-untyped]
 
 MAXIMO_DE_TEXTO = 200_000  # caracteres por archivo: la base gratuita no es infinita
+# Un Word o un Excel es un ZIP: poco en disco puede ser enorme al abrirlo (hay 512 MB).
+MAXIMO_DESCOMPRIMIDO = 30 * 1024 * 1024
+MAXIMO_DE_PARTES = 2000
+MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
+MAXIMO_DE_COLUMNAS = 100
+
+
+class DocumentoExcesivo(ValueError):
+    """Al abrirlo ocuparía demasiado: se conserva sin leer."""
+
+
+def _comprobar_tamano(ruta: Path) -> None:
+    with zipfile.ZipFile(ruta) as paquete:
+        partes = paquete.infolist()
+    if len(partes) > MAXIMO_DE_PARTES or sum(p.file_size for p in partes) > MAXIMO_DESCOMPRIMIDO:
+        raise DocumentoExcesivo()
 
 
 def _word(ruta: Path) -> Iterator[str]:
+    _comprobar_tamano(ruta)
     documento = docx.Document(str(ruta))
     yield from (p.text for p in documento.paragraphs if p.text.strip())
-    for tabla in documento.tables:
-        for fila in tabla.rows:
-            yield " | ".join(celda.text.strip() for celda in fila.cells)
+    filas = (fila for tabla in documento.tables for fila in tabla.rows)
+    for fila in islice(filas, MAXIMO_DE_FILAS):
+        # Las celdas que hay, no las que dice abarcar cada una: «fila.cells» las repite.
+        celdas = fila._tr.tc_lst[:MAXIMO_DE_COLUMNAS]
+        yield " | ".join("".join(celda.itertext()).strip() for celda in celdas)
 
 
 def _hoja(ruta: Path) -> Iterator[str]:
+    _comprobar_tamano(ruta)
     libro = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
+        quedan = MAXIMO_DE_FILAS
         for hoja in libro.worksheets:
             yield f"# {hoja.title}"
-            for fila in hoja.iter_rows(values_only=True):
+            filas = hoja.iter_rows(max_col=MAXIMO_DE_COLUMNAS, values_only=True)
+            for fila in islice(filas, quedan):
+                quedan -= 1
                 if any(valor is not None for valor in fila):
-                    yield " | ".join("" if valor is None else str(valor) for valor in fila)
+                    yield " | ".join("" if v is None else str(v) for v in fila).rstrip(" |")
+            if quedan <= 0:
+                return
     finally:
         libro.close()
 

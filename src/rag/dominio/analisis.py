@@ -27,6 +27,8 @@ HOLGURA_DE_TIEMPOS_S = 2.0
 # Se habla a 2 o 3 palabras por segundo; muy por debajo, falta texto.
 PALABRAS_POR_SEGUNDO_MINIMAS = 0.5
 AUDIO_CORTO_S = 10.0
+VENTANA_S = 60.0  # y en cada minuto, no solo en total
+PALABRAS_POR_SEGUNDO_EN_VENTANA = 0.25
 
 _POR_EXTENSION = {"pdf": "pdf", "docx": "word", "xlsx": "hoja", "csv": "texto", "txt": "texto"}
 _POR_EXTENSION["md"] = "texto"
@@ -101,6 +103,25 @@ def _palabras(texto: str) -> list[str]:
     return re.findall(r"\w+", llano(texto))
 
 
+def _con_palabras(segmentos: tuple[Segmento, ...]) -> tuple[Segmento, ...]:
+    """Un tramo vacío o que solo dice «[inaudible]» no cubre nada."""
+    return tuple(s for s in segmentos if _palabras(s.texto.lower().replace(MARCA_INAUDIBLE, " ")))
+
+
+def _repartida(segmentos: tuple[Segmento, ...], duracion: float) -> bool:
+    """Si cada minuto trae sus palabras; las de un tramo se reparten por lo que dura."""
+    for numero in range(int(duracion // VENTANA_S)):
+        desde, hasta = numero * VENTANA_S, (numero + 1) * VENTANA_S
+        dichas = 0.0
+        for s in segmentos:
+            largo = max(s.fin - s.inicio, 1.0)
+            comun = max(0.0, min(s.fin, hasta) - max(s.inicio, desde))
+            dichas += len(_palabras(s.texto)) * comun / largo
+        if dichas < VENTANA_S * PALABRAS_POR_SEGUNDO_EN_VENTANA:
+            return False
+    return True
+
+
 def _cubre(segmentos: tuple[Segmento, ...], duracion: float) -> bool:
     """Ante un tiempo imposible, desordenado o un tramo enorme, se entiende que no cubre."""
     if not segmentos:
@@ -142,9 +163,11 @@ def verificar(primera: Transcripcion, segunda: Transcripcion, duracion: float | 
     if duracion is None or not math.isfinite(duracion) or duracion <= 0:
         motivos.append("sin_duracion")
     else:
-        if not (_cubre(primera.segmentos, duracion) and _cubre(segunda.segmentos, duracion)):
+        utiles = [_con_palabras(t.segmentos) for t in (primera, segunda)]
+        if not all(_cubre(tramos, duracion) for tramos in utiles):
             motivos.append("no_cubre")
-        if duracion > AUDIO_CORTO_S and len(palabras) < duracion * PALABRAS_POR_SEGUNDO_MINIMAS:
+        densa = len(palabras) >= duracion * PALABRAS_POR_SEGUNDO_MINIMAS
+        if duracion > AUDIO_CORTO_S and not (densa and _repartida(utiles[0], duracion)):
             motivos.append("poca_densidad")
     if _repetida(primera.segmentos):
         motivos.append("repetida")

@@ -35,6 +35,15 @@ class Guardado:
     quien: str
 
 
+@dataclass(frozen=True)
+class Detalle:
+    """Lo que se entendió de un original."""
+
+    resumen: str
+    texto: str
+    descartado: bool  # del audio queda solo el texto (AC-12)
+
+
 def categoria(tipo: str, nombre: str) -> str:
     """foto, audio o documento. Una imagen enviada como archivo sigue siendo foto."""
     extension = nombre.rsplit(".", 1)[-1].lower()

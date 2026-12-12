@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.analisis import clase_de
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
@@ -56,6 +57,30 @@ async def _ocupado(c: psycopg.AsyncConnection) -> int:
     )
     fila = await cursor.fetchone()
     return int(fila[0]) if fila else 0
+
+
+async def _encolar_analisis(
+    c: psycopg.AsyncConnection, tarea: Tarea, archivo_id: UUID, clase: str
+) -> None:
+    """En la misma transacción que da por guardado el archivo: ninguno queda sin su turno."""
+    # Si llega otra vez: se reintenta lo que no se pudo, y un audio ya borrado, que acaba de
+    # volver a las nubes, se vuelve a borrar sin transcribirlo de nuevo.
+    await c.execute(
+        "INSERT INTO analisis AS a (archivo_id, espacio_id, clase, nombre, conversacion, duracion)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (archivo_id) DO UPDATE SET"
+        " conversacion = EXCLUDED.conversacion, intentos = 0, no_antes_de = now(),"
+        " estado = 'pendiente' WHERE a.estado IN ('omitida', 'fallida')"
+        " OR (a.estado = 'hecha' AND a.descartar)",
+        (
+            archivo_id,
+            tarea.espacio_id,
+            clase,
+            tarea.adjunto.nombre,
+            tarea.conversacion,
+            tarea.adjunto.duracion,
+        ),
+    )
+    await c.execute("UPDATE archivo SET descartado_en = NULL WHERE id = %s", (archivo_id,))
 
 
 class BandejaPostgres:
@@ -166,6 +191,8 @@ class BandejaPostgres:
                 " bloqueada_hasta = NULL WHERE id = %s",
                 (archivo_id, tarea.id),
             )
+            if clase := clase_de(tarea.adjunto.tipo, tarea.adjunto.nombre):
+                await _encolar_analisis(c, tarea, archivo_id, clase)
 
     async def rechazar(self, tarea: Tarea, motivo: str) -> None:
         async with en_espacio(self._url, tarea.espacio_id) as c:

@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import zipfile
 from pathlib import Path
 
 import docx
@@ -10,7 +11,13 @@ import httpx
 import openpyxl  # type: ignore[import-untyped]
 import pytest
 
-from rag.adaptadores.extraccion import MAXIMO_DE_TEXTO, extraer_texto
+from rag.adaptadores.extraccion import (
+    MAXIMO_DE_FILAS,
+    MAXIMO_DE_TEXTO,
+    MAXIMO_DESCOMPRIMIDO,
+    DocumentoExcesivo,
+    extraer_texto,
+)
 from rag.adaptadores.gemini import IAGemini
 from rag.puertos.ia import ErrorDeIA
 
@@ -97,3 +104,20 @@ def test_sin_conexion_es_temporal_y_sin_candidatos_no() -> None:
     with pytest.raises(ErrorDeIA) as fallo:
         asyncio.run(_ia(bloqueada).generar("x", "m"))
     assert fallo.value.temporal is False
+
+
+def test_un_documento_que_se_infla_al_abrirlo_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "bomba.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", b"0" * (MAXIMO_DESCOMPRIMIDO + 1))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)
+
+
+def test_una_hoja_con_filas_lejanas_se_corta(tmp_path: Path) -> None:
+    libro = openpyxl.Workbook()
+    libro.active["A1"] = "principio"
+    libro.active.cell(row=MAXIMO_DE_FILAS + 5, column=1, value="lejos")
+    libro.save(tmp_path / "h.xlsx")
+    texto = extraer_texto("hoja", tmp_path / "h.xlsx")
+    assert "principio" in texto and "lejos" not in texto

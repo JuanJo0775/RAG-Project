@@ -11,6 +11,7 @@ class Adjunto:
     nombre: str
     tamano: int
     recomprimido: bool = False  # el canal cambió sus bytes (DK-04)
+    duracion: int = 0  # segundos de un audio, si el canal lo dice
 
 
 @dataclass(frozen=True)

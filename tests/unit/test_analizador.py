@@ -1,0 +1,252 @@
+"""RQF-07, RQF-08, RQF-13, RNF-30: entender cada archivo y borrar el audio solo si es seguro."""
+
+import asyncio
+import io
+import wave
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid7
+
+from rag.adaptadores.cifrado import CifradorAesGcm
+from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.analisis import Analizador
+from rag.puertos.analisis import Trabajo
+from rag.puertos.ia import ErrorDeIA, Respuesta
+from tests.unit.dobles import CuentaFalsa, RepositorioFalso
+from tests.unit.dobles_canal import CanalFalso, RelojFalso
+
+FRASE = "la reunión del taller de lectura es el doce de julio a las tres"
+
+
+def _wav(segundos: int) -> bytes:
+    salida = io.BytesIO()
+    with wave.open(salida, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(8000)
+        audio.writeframes(b"\0\0" * 8000 * segundos)
+    return salida.getvalue()
+
+
+def _segmentos(texto: str = FRASE) -> Respuesta:
+    return Respuesta({"segmentos": [{"inicio": 0, "fin": 9, "texto": texto}]}, True, 50)
+
+
+class ColaFalsa:
+    def __init__(self) -> None:
+        self.trabajos: list[Trabajo] = []
+        self.guardados: dict[UUID, tuple[str, str, bool, str | None]] = {}
+        self.cerrados: dict[UUID, tuple[str, str]] = {}
+        self.reintentos: list[tuple[UUID, datetime, str]] = []
+        self.descartados: list[UUID] = []
+        self.usos: list[tuple[str, str, int]] = []
+        self.falta = False
+
+    async def tomar(self, ahora: datetime) -> Trabajo | None:
+        return self.trabajos.pop(0) if self.trabajos else None
+
+    async def guardar(
+        self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
+    ) -> None:
+        self.guardados[trabajo.archivo_id] = (resumen, texto, descartar, motivo)
+
+    async def cerrar(self, trabajo: Trabajo, estado: str, motivo: str) -> None:
+        self.cerrados[trabajo.archivo_id] = (estado, motivo)
+
+    async def reintentar(self, trabajo: Trabajo, cuando: datetime, motivo: str) -> None:
+        self.reintentos.append((trabajo.archivo_id, cuando, motivo))
+
+    async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
+        self.usos.append((modelo, tarea, fichas))
+
+    async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
+        self.repositorio.quitar(archivo_id, cuenta)
+
+    async def audio_descartado(self, trabajo: Trabajo) -> None:
+        self.descartados.append(trabajo.archivo_id)
+
+    async def queda_algo(self, espacio_id: UUID, conversacion: str) -> bool:
+        return self.falta
+
+    async def proxima(self) -> datetime | None:
+        return None
+
+    repositorio: Repositorio
+
+
+class Repositorio(RepositorioFalso):
+    def quitar(self, archivo_id: UUID, cuenta: str) -> None:
+        self._copias[archivo_id] = [c for c in self._copias[archivo_id] if c.cuenta != cuenta]
+
+
+class IAFalsa:
+    def __init__(self, *respuestas: Respuesta | Exception) -> None:
+        self.respuestas = list(respuestas)
+        self.pedidos: list[tuple[str, str, str]] = []  # (modelo, mime, instrucción)
+
+    async def generar(
+        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+    ) -> Respuesta:
+        self.pedidos.append((modelo, mime, instruccion))
+        siguiente = self.respuestas.pop(0)
+        if isinstance(siguiente, Exception):
+            raise siguiente
+        return siguiente
+
+
+class Escena:
+    def __init__(self, *respuestas: Respuesta | Exception) -> None:
+        self.cuenta = CuentaFalsa("a", "uno", 10**9, 10**9)
+        self.repositorio = Repositorio()
+        self.almacen = Almacen([self.cuenta], CifradorAesGcm(bytes(32)), self.repositorio)
+        self.cola = ColaFalsa()
+        self.cola.repositorio = self.repositorio
+        self.ia = IAFalsa(*respuestas)
+        self.canal = CanalFalso()
+        self.reloj = RelojFalso()
+        self.analizador = Analizador(
+            self.cola,
+            self.almacen,
+            self.repositorio,
+            [self.cuenta],
+            self.ia,
+            self.canal,
+            self.reloj,
+            lambda clase, ruta: ruta.read_text(encoding="utf-8"),
+            "ligero",
+            "segundo",
+        )
+        self.espacio = uuid7()
+
+    def poner(self, clase: str, nombre: str, contenido: bytes, tmp: Path, **cambios: Any) -> UUID:
+        (tmp / "o").write_bytes(contenido)
+        archivo = asyncio.run(self.almacen.conservar(self.espacio, tmp / "o", "x"))
+        datos: Mapping[str, Any] = {
+            "sensible": False,
+            "descartar": False,
+            "intentos": 1,
+            "duracion": 0.0,
+            **cambios,
+        }
+        self.cola.trabajos.append(Trabajo(self.espacio, archivo.id, clase, nombre, "100", **datos))
+        return archivo.id
+
+    def correr(self) -> None:
+        asyncio.run(self.analizador.procesar_pendientes())
+
+
+def test_rqf08_un_audio_verificado_se_transcribe_y_se_borra(tmp_path: Path) -> None:
+    escena = Escena(_segmentos(), _segmentos(FRASE.upper()))
+    audio = escena.poner("audio", "voz.wav", _wav(10), tmp_path)
+    escena.correr()
+    resumen, texto, descartar, motivo = escena.cola.guardados[audio]
+    assert descartar and motivo is None and texto.startswith("[00:00] la reunión")
+    assert resumen.startswith("la reunión")
+    assert escena.cola.descartados == [audio] and escena.cuenta.objetos == {}
+    assert [(m, mime) for m, mime, _ in escena.ia.pedidos] == [
+        ("ligero", "audio/wav"),
+        ("segundo", "audio/wav"),
+    ]
+    assert [u[1:] for u in escena.cola.usos] == [("audio", 50), ("audio", 50)]
+    aviso = escena.canal.textos("100")[0]
+    assert "Transcripción de voz.wav" in aviso and "El audio se borra" in aviso
+    assert "Listo" not in " ".join(escena.canal.textos("100"))
+
+
+def test_rqf08_si_la_segunda_escucha_no_coincide_el_audio_se_queda(tmp_path: Path) -> None:
+    otra = _segmentos("el informe de compras quedó para el viernes por la mañana temprano")
+    escena = Escena(_segmentos(), otra)
+    audio = escena.poner("audio", "voz.wav", _wav(10), tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[audio][2:] == (False, "no_coincide")
+    assert escena.cola.descartados == [] and len(escena.cuenta.objetos) == 1
+    assert "Conservé el audio" in escena.canal.textos("100")[0]
+
+
+def test_rqf08_sin_duracion_conocida_no_se_gasta_una_segunda_escucha(tmp_path: Path) -> None:
+    escena = Escena(_segmentos())
+    audio = escena.poner("audio", "voz.mp3", b"ID3 ficticio", tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[audio][2:] == (False, "sin_duracion")
+    assert len(escena.ia.pedidos) == 1 and len(escena.cuenta.objetos) == 1
+
+
+def test_rqf08_una_respuesta_rara_no_borra_nada(tmp_path: Path) -> None:
+    rara = Respuesta({"segmentos": [{"inicio": "x"}]}, True)
+    escena = Escena(rara, _segmentos(), _segmentos(), rara)
+    primero = escena.poner("audio", "a.wav", _wav(10), tmp_path)
+    segundo = escena.poner("audio", "b.wav", _wav(11), tmp_path)
+    escena.correr()
+    assert escena.cola.reintentos[0][0] == primero  # sin texto: se vuelve a pedir
+    assert escena.cola.guardados[segundo][2] is False  # la revisión falló: no se borra
+    assert escena.cola.descartados == [] and len(escena.cuenta.objetos) == 2
+
+
+def test_rqf13_si_ya_estaba_verificado_solo_se_borra_sin_preguntar_a_la_ia(tmp_path: Path) -> None:
+    escena = Escena()
+    audio = escena.poner("audio", "voz.wav", _wav(1), tmp_path, descartar=True)
+    escena.correr()
+    assert escena.cola.descartados == [audio] and escena.ia.pedidos == []
+
+
+def test_rqf13_si_la_nube_falla_al_borrar_se_reintenta(tmp_path: Path) -> None:
+    escena = Escena()
+    audio = escena.poner("audio", "voz.wav", _wav(1), tmp_path, descartar=True)
+    escena.cuenta.caida = True
+    escena.correr()
+    assert escena.cola.descartados == [] and escena.cola.reintentos[0][0] == audio
+
+
+def test_rnf30_lo_de_un_espacio_sensible_no_sale_de_aqui(tmp_path: Path) -> None:
+    escena = Escena()
+    audio = escena.poner("audio", "voz.wav", _wav(1), tmp_path, sensible=True)
+    escena.correr()
+    assert escena.cola.cerrados[audio] == ("omitida", "sensible")
+    assert escena.ia.pedidos == [] and escena.cuenta.objetos
+
+
+def test_rqf07_fotos_pdf_y_documentos(tmp_path: Path) -> None:
+    escena = Escena(
+        Respuesta({"descripcion": "Un cuadro rojo", "texto": "ALTO"}, True),
+        Respuesta({"resumen": "Acta", "texto": "[página 1] acta"}, True),
+        Respuesta({"resumen": "Notas del curso"}, True),
+    )
+    foto = escena.poner("imagen", "f.jpg", b"\xff\xd8\xff ficticia", tmp_path)
+    pdf = escena.poner("pdf", "a.pdf", b"%PDF ficticio", tmp_path)
+    word = escena.poner("word", "n.docx", b"texto de prueba", tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[foto][:2] == ("Un cuadro rojo", "ALTO")
+    assert escena.cola.guardados[pdf][:2] == ("Acta", "[página 1] acta")
+    assert escena.cola.guardados[word][:2] == ("Notas del curso", "texto de prueba")
+    assert [mime for _, mime, _ in escena.ia.pedidos] == ["image/jpeg", "application/pdf", ""]
+    assert "texto de prueba" in escena.ia.pedidos[2][2]  # va delimitado en la instrucción
+    assert "Listo" in escena.canal.textos("100")[-1]
+
+
+def test_rqf07_un_pdf_largo_que_no_cabe_entero_se_queda_con_el_resumen(tmp_path: Path) -> None:
+    escena = Escena(Respuesta({}, False), Respuesta({"resumen": "Un manual largo"}, True))
+    pdf = escena.poner("pdf", "a.pdf", b"%PDF ficticio", tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[pdf][:2] == ("Un manual largo", "")
+
+
+def test_rqf13_lo_temporal_se_reintenta_y_lo_permanente_no(tmp_path: Path) -> None:
+    escena = Escena(ErrorDeIA("429", True), ErrorDeIA("400", False))
+    primero = escena.poner("imagen", "a.jpg", b"\xff\xd8\xff a", tmp_path)
+    segundo = escena.poner("imagen", "b.jpg", b"\xff\xd8\xff b", tmp_path)
+    escena.correr()
+    archivo, cuando, motivo = escena.cola.reintentos[0]
+    assert (archivo, motivo) == (primero, "429")
+    assert cuando == escena.reloj.ahora() + timedelta(minutes=1)
+    assert escena.cola.cerrados[segundo] == ("fallida", "400")
+
+
+def test_rqf10_un_formato_que_la_ia_no_admite_o_un_documento_roto(tmp_path: Path) -> None:
+    escena = Escena()
+    gif = escena.poner("imagen", "a.gif", b"GIF89a ficticio", tmp_path)
+    roto = escena.poner("texto", "a.txt", b"\xff\xfe\xff", tmp_path)  # el lector falla
+    escena.correr()
+    assert escena.cola.cerrados[gif] == ("omitida", "formato")
+    assert escena.cola.cerrados[roto] == ("fallida", "ilegible")

@@ -98,3 +98,16 @@ def test_rqf08_un_tramo_que_dice_cubrirlo_todo_con_pocas_palabras_no_vale() -> N
 def test_rqf08_la_segunda_escucha_tambien_tiene_que_cubrir_el_audio() -> None:
     corta = _t((0, 3, BUENA.texto))
     assert "no_cubre" in verificar(BUENA, corta, 40)
+
+
+def test_rqf08_los_tramos_sin_palabras_no_cubren_nada() -> None:
+    relleno = _t((0, 20, FRASE), (20, 70, ""), (70, 120, "[inaudible]"))
+    assert "no_cubre" in verificar(relleno, relleno, 120)
+
+
+def test_rqf08_cada_minuto_necesita_sus_palabras() -> None:
+    junto = " ".join([FRASE] * 20)  # mucho texto al principio y casi nada después
+    desigual = _t((0, 60, junto), (60, 120, "sí"), (120, 180, "claro"))
+    assert "poca_densidad" in verificar(desigual, desigual, 180)
+    pareja = _t(*((i * 20, i * 20 + 20, f"punto {i}: {FRASE}") for i in range(9)))
+    assert verificar(pareja, pareja, 180) == []

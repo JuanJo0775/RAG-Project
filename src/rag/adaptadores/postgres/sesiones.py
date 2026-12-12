@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from rag.adaptadores.postgres import sistema
+from rag.dominio.teclado import LARGO
 from rag.puertos.sesiones import VIGENCIA_CONTROL
 
 CODIGO = "codigo"
@@ -29,4 +30,8 @@ class SesionesPostgres:
         await sistema.anotar_pendiente(self._url, usuario_id, CODIGO if esperando else None)
 
     async def esperando_codigo(self, usuario_id: UUID) -> bool:
-        return await sistema.leer_pendiente(self._url, usuario_id) == CODIGO
+        pendiente = await sistema.leer_pendiente(self._url, usuario_id) or ""
+        return pendiente == CODIGO or pendiente.startswith(f"{CODIGO}:")
+
+    async def teclear(self, usuario_id: UUID, tecla: str) -> str | None:
+        return await sistema.teclear_codigo(self._url, usuario_id, tecla, CODIGO, LARGO)

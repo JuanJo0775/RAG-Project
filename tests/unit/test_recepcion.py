@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid7
@@ -48,6 +49,7 @@ class Escena:
             CuentaFalsa("rag-mega", "mega", 20 * 10**9, 10**9),
         ]
         self.repositorio = RepositorioFalso()
+        self.despertares: list[str] = []
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
         pantallas = Pantallas(
             self.directorio,
@@ -58,6 +60,7 @@ class Escena:
             self.canal,
             self.reloj,
             espacios=self.espacios,
+            despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
                 self.sesiones,
@@ -97,16 +100,16 @@ class Escena:
             "" if toque else texto,
             self.reloj.ahora(),
             adjuntos,
-            toque="t" if toque else "",
+            toque=f"t{next(_ids)}" if toque else "",  # único, como en Telegram
             dato=toque,
         )
         return asyncio.run(self.recepcion.atender(mensaje))
 
-    def tocar(self, remitente: str, dato: str) -> None:
-        self.enviar(remitente, toque=dato)
+    def tocar(self, remitente: str, dato: str, id_: str = "") -> None:
+        self.enviar(remitente, toque=dato, id_=id_)
 
     def ultimo(self, remitente: str) -> str:
-        return self.canal.textos(remitente)[-1]
+        return self.canal.pantalla(remitente)[-1]
 
     def abrir_control(self) -> None:
         """La administración con la sesión de Control abierta (el código se prueba aparte)."""
@@ -206,6 +209,14 @@ def test_doble_copia_solo_si_el_usuario_la_permite() -> None:
     escena.espacios.doble = True
     escena.tocar(ADMIN, "copias")
     assert escena.canal.botones[ADMIN] == ["copias:1", "copias:2", "aj"]
+
+
+def test_rqf61_copias_habla_del_espacio_de_la_persona_no_del_total_de_las_nubes() -> None:
+    escena = Escena()  # las nubes suman 35 GB; el espacio de la persona es de 5 GB
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias")
+    assert "unos 5 GB" in escena.ultimo(ADMIN) and "unos 2,5 GB" in escena.ultimo(ADMIN)
+    assert "35" not in escena.ultimo(ADMIN)
 
 
 def test_estado_muestra_uso_y_con_doble_copia_lo_que_cabe() -> None:
@@ -310,7 +321,7 @@ def test_rqf49_y_copias_se_eligen_en_ajustes() -> None:
     escena.enviar(ADMIN, "⚙️ Ajustes")
     assert "Simple" in escena.ultimo(ADMIN)
     escena.tocar(ADMIN, "copias")
-    assert "35 GB" in escena.ultimo(ADMIN) and "15 GB" in escena.ultimo(ADMIN)
+    assert "unos 5 GB" in escena.ultimo(ADMIN) and "unos 2,5 GB" in escena.ultimo(ADMIN)
     escena.tocar(ADMIN, "copias:2")
     escena.tocar(ADMIN, "sens:1")
     espacio = escena.espacio()
@@ -366,6 +377,17 @@ def test_estado_muestra_las_nubes_solo_a_la_administracion() -> None:
     assert "Gmail" not in escena.ultimo("200") and "pendientes" in escena.ultimo("200")
 
 
+def test_rqf63_un_dueno_comun_no_ve_las_nubes_de_todo_el_sistema() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    sistema = escena.directorio.personas[ADMIN]
+    escena.directorio.personas["300"] = replace(sistema, sistema=False)
+    escena.enviar("300", "/estado")
+    assert "Gmail" not in escena.ultimo("300") and "☁️" not in escena.ultimo("300")
+    escena.enviar(ADMIN, "/estado")
+    assert "Gmail" in escena.ultimo(ADMIN)
+
+
 def test_rqf01_un_mensaje_repetido_no_hace_nada() -> None:
     escena = Escena()
     assert escena.enviar(ADMIN, "", foto(), id_="7") is True
@@ -412,3 +434,115 @@ def test_si_no_se_puede_responder_el_envio_igual_queda_registrado() -> None:
     escena.canal.caido = True
     assert escena.enviar(ADMIN, "📊 Estado") is False
     assert escena.enviar(ADMIN, "", foto()) is True
+
+
+def test_rqf61_pasar_a_dos_con_archivos_muestra_el_aviso_y_pide_confirmar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.directorio.por_ajustar = 3
+    escena.tocar(ADMIN, "copias:2")
+    assert "doble de espacio" in escena.ultimo(ADMIN) and "3 archivos" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]  # aún no cambió
+    assert "copias_si:2" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "copias_si:2")
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+    assert escena.despertares == ["mantenimiento"]  # que la reposición empiece ya
+
+
+def test_rqf61_pasar_a_una_avisa_del_riesgo_de_perder_el_archivo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias:2")
+    escena.directorio.por_ajustar = 2
+    escena.tocar(ADMIN, "copias:1")
+    assert "perder" in escena.ultimo(ADMIN) and "2 archivos" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+    escena.tocar(ADMIN, "copias_si:1")
+    assert escena.espacio().copias == 1  # type: ignore[attr-defined]
+
+
+def test_rqf61_si_no_cabe_el_doble_lo_dice_y_no_cambia() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.directorio.por_ajustar = 3
+    escena.directorio.no_cabe = True
+    escena.tocar(ADMIN, "copias_si:2")
+    assert "no cabe" in escena.ultimo(ADMIN)
+    assert escena.espacio().copias is None  # type: ignore[attr-defined]
+
+
+def test_rqf61_sin_archivos_el_cambio_vale_de_inmediato() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "copias:2")
+    assert escena.espacio().copias == 2  # type: ignore[attr-defined]
+
+
+def test_rqf62_la_administracion_recibe_un_aviso_cuando_alguien_usa_su_invitacion() -> None:
+    escena = Escena()
+    escena.enviar("200", f"/start {escena.invitar()}")
+    avisos = [t for c, t in escena.canal.enviados if c == ADMIN and "invitación de persona" in t]
+    assert len(avisos) == 1 and "200" in avisos[0]
+
+
+def test_un_aviso_a_la_administracion_que_falla_no_impide_la_entrada() -> None:
+    escena = Escena()
+    codigo = escena.invitar()
+    escena.canal.sin_entrega = {ADMIN}
+    escena.enviar("200", f"/start {codigo}")
+    assert "200" in escena.directorio.personas
+
+
+def test_rqf66_estado_muestra_la_barra_de_uso() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜" in escena.ultimo(ADMIN)
+
+
+def test_rqf66_recibir_un_archivo_marca_escribiendo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    assert escena.canal.acciones == []
+    escena.enviar(ADMIN, "", foto())
+    assert escena.canal.acciones == [ADMIN]
+
+
+def test_rqf66_limpiar_pide_confirmacion_y_avisa_el_limite() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "⚙️ Ajustes")
+    assert "limpiar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "limpiar")
+    assert "48" in escena.ultimo(ADMIN) and "limpiar_si" in escena.canal.botones[ADMIN]
+    assert escena.canal.lotes == []  # todavía no borra nada
+
+
+def test_rqf66_limpiar_borra_los_anteriores_en_lotes_de_cien() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "limpiar_si", id_="250")
+    ids = [i for lote in escena.canal.lotes for i in lote]
+    assert all(1 <= i <= 250 for i in ids) and 250 in ids and 1 in ids
+    assert all(len(lote) <= 100 for lote in escena.canal.lotes)
+    assert len(ids) == len(set(ids)) == 250
+
+
+def test_rqf66_limpiar_siempre_deja_el_menu_aunque_falle_el_borrado() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.canal.no_borra_en_bloque = True
+    escena.canal.menus = {}
+    escena.tocar(ADMIN, "limpiar_si", id_="90")
+    assert "📊 Estado" in escena.canal.menus[ADMIN]
+
+
+def test_rqf66_limpiar_no_toca_archivos_y_el_comando_tambien_pregunta() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "", foto())
+    antes = len(escena.bandeja.recibidos)
+    escena.enviar(ADMIN, "/limpiar")
+    assert "limpiar_si" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "limpiar_si", id_="90")
+    assert len(escena.bandeja.recibidos) >= antes

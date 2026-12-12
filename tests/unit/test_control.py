@@ -283,3 +283,114 @@ def test_rnf50_un_toque_de_control_con_la_sesion_vencida_no_cambia_nada() -> Non
     escena.reloj.avanzar(minutes=20)
     escena.tocar(ADMIN, f"ctl:e:{_hexa(escena, alba)}:5")
     assert escena.administracion.eventos == []
+
+
+def _botones(escena: Escena) -> list[str]:
+    return escena.canal.botones[ADMIN]
+
+
+def test_rqf63_la_ficha_ofrece_suspender_y_revocar_con_confirmacion() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    h = _hexa(escena, alba)
+    escena.abrir_control()
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert f"ctl:x:{h}:s" in _botones(escena) and f"ctl:x:{h}:r" in _botones(escena)
+    escena.tocar(ADMIN, f"ctl:x:{h}:s")  # pide confirmar y no cambia nada
+    assert "¿" in escena.ultimo(ADMIN)
+    assert escena.administracion.estados.get(alba.usuario_id, "activo") == "activo"
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:s")
+    assert escena.administracion.estados[alba.usuario_id] == "suspendido"
+    escena.tocar(ADMIN, f"ctl:x:{h}:r")
+    assert "sin acceso para nadie" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:r")
+    assert escena.administracion.estados[alba.usuario_id] == "revocado"
+
+
+def test_rqf63_a_un_suspendido_se_le_ofrece_reactivar_y_a_un_revocado_nada() -> None:
+    escena = Escena()
+    alba = _alba(escena)
+    h = _hexa(escena, alba)
+    escena.abrir_control()
+    escena.administracion.estados[alba.usuario_id] = "suspendido"
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert f"ctl:x:{h}:a" in _botones(escena) and f"ctl:x:{h}:s" not in _botones(escena)
+    escena.tocar(ADMIN, f"ctl:si:x:{h}:a")
+    assert escena.administracion.estados[alba.usuario_id] == "activo"
+    escena.administracion.estados[alba.usuario_id] = "revocado"
+    escena.tocar(ADMIN, f"ctl:u:{h}")
+    assert not any(b.startswith(f"ctl:x:{h}") for b in _botones(escena))
+
+
+def test_rqf63_la_administracion_no_ve_botones_sobre_si_misma() -> None:
+    escena = Escena()
+    escena.abrir_control()
+    propia = _hexa(escena, escena.directorio.personas[ADMIN])
+    escena.tocar(ADMIN, f"ctl:u:{propia}")
+    assert not any(b.startswith("ctl:x:") for b in _botones(escena))
+    escena.tocar(ADMIN, f"ctl:si:x:{propia}:r")  # aunque lo mande a mano
+    assert escena.administracion.estados.get(escena.directorio.personas[ADMIN].usuario_id) is None
+
+
+def _teclear(escena: Escena, codigo: str) -> None:
+    escena.enviar(ADMIN, "🛠 Control")
+    for digito in codigo:
+        escena.tocar(ADMIN, f"pin:{digito}")
+
+
+def test_rnf45_el_codigo_por_teclado_abre_control_sin_mensajes_con_digitos() -> None:
+    escena = _con_control()
+    codigo = _codigo(escena)
+    _teclear(escena, codigo)
+    assert _modo(escena) == "control"
+    assert all(codigo not in texto for _, texto in escena.canal.vistos)
+    assert not escena.canal.borrados  # no hubo mensaje que borrar
+
+
+def test_rnf45_un_codigo_malo_por_teclado_cuenta_y_al_quinto_bloquea() -> None:
+    escena = _con_control()
+    malo = "000000" if _codigo(escena) != "000000" else "111111"
+    escena.enviar(ADMIN, "🛠 Control")
+    for _ in range(5):
+        for digito in malo:
+            escena.tocar(ADMIN, f"pin:{digito}")
+    assert _modo(escena) == "mi_espacio"
+    assert "bloqueado" in escena.ultimo(ADMIN)
+    for digito in _codigo(escena):
+        escena.tocar(ADMIN, f"pin:{digito}")
+    assert _modo(escena) == "mi_espacio"  # bloqueado: ni el bueno entra
+
+
+def test_rnf45_borrar_en_vacio_no_rompe_y_el_septimo_toque_se_ignora() -> None:
+    escena = _con_control()
+    escena.enviar(ADMIN, "🛠 Control")
+    escena.tocar(ADMIN, "pin:b")
+    assert escena.ultimo(ADMIN).endswith("○ ○ ○ ○ ○ ○")
+    escena.tocar(ADMIN, "pin:1")
+    escena.tocar(ADMIN, "pin:b")
+    assert escena.ultimo(ADMIN).endswith("○ ○ ○ ○ ○ ○")
+    for digito in _codigo(escena):
+        escena.tocar(ADMIN, f"pin:{digito}")
+    antes = len(escena.canal.vistos)
+    escena.tocar(ADMIN, "pin:1")  # ya se abrió: no hay nada esperando
+    assert len(escena.canal.vistos) == antes
+
+
+def test_rnf45_el_teclado_solo_responde_a_la_administracion() -> None:
+    escena = _con_control().con_miembro()
+    escena.sesiones.codigo.clear()
+    antes = len(escena.canal.vistos)
+    escena.tocar("200", "pin:1")
+    assert len(escena.canal.vistos) == antes
+
+
+def test_rnf45_cancelar_y_respaldo_escrito() -> None:
+    escena = _con_control()
+    escena.enviar(ADMIN, "🛠 Control")
+    escena.tocar(ADMIN, "pin:x")
+    assert "Cancelado" in escena.ultimo(ADMIN)
+    escena.enviar(ADMIN, "🛠 Control")
+    escena.tocar(ADMIN, "pin:r")
+    assert "respaldo" in escena.ultimo(ADMIN)
+    escena.enviar(ADMIN, RESPALDO, id_="91")
+    assert _modo(escena) == "control" and (ADMIN, "91") in escena.canal.borrados

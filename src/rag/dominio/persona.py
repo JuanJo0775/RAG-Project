@@ -43,6 +43,8 @@ class Resumen:
     tamano_bytes: int
     ocupado_bytes: int  # guardado más reservado
     miembros: int
+    estado: str = "activo"  # o en_papelera
+    borrar_en: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -54,3 +56,18 @@ class Cupo:
     espacios: int
     maximo: int
     doble: bool = True  # si la administración le permite guardar con dos copias
+
+
+# Del estado de un usuario al siguiente (RQF-63). Un revocado no vuelve.
+TRANSICIONES = frozenset(
+    {
+        ("activo", "suspendido"),
+        ("suspendido", "activo"),
+        ("activo", "revocado"),
+        ("suspendido", "revocado"),
+    }
+)
+
+
+def transicion_valida(actual: str, nuevo: str) -> bool:
+    return (actual, nuevo) in TRANSICIONES

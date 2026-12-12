@@ -19,6 +19,7 @@ from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.rclone import CuentaRclone
@@ -27,11 +28,13 @@ from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
+from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.recepcion import Recepcion
 from rag.config.ajustes import Ajustes, AjustesAlmacen
 from rag.puertos.canal import ErrorDeCanal
 from rag.trabajadores.conservacion import Trabajador
+from rag.trabajadores.mantenimiento import TrabajadorDeMantenimiento
 
 registro = logging.getLogger(__name__)
 
@@ -108,6 +111,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     directorio = DirectorioPostgres(url)
     administracion = AdministracionPostgres(url)
+    mantenimiento = TrabajadorDeMantenimiento(
+        Mantenimiento(MantenimientoPostgres(url), cuentas, reloj, almacen, repositorio), reloj
+    )
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -118,6 +124,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         reloj,
         datos.almacen.copias,
         espacios=EspaciosPostgres(url),
+        despertar=mantenimiento.despertar,
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),
@@ -158,6 +165,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None
         tarea = asyncio.create_task(trabajador.ejecutar())
+        depuradora = asyncio.create_task(mantenimiento.ejecutar())
         if datos.url_publica:
             try:
                 await canal.registrar_webhook(f"{datos.url_publica}/telegram", secreto)
@@ -167,7 +175,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         try:
             yield
         finally:
-            for pendiente in (tarea, *toques):
+            for pendiente in (tarea, depuradora, *toques):
                 pendiente.cancel()
                 with suppress(asyncio.CancelledError):
                     await pendiente

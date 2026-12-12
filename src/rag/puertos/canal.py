@@ -1,5 +1,6 @@
 """Salida y descarga por el canal de mensajes (DK-01)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -14,12 +15,19 @@ class Canal(Protocol):
     async def enviar(
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:
-        """Devuelve el identificador del mensaje, para poder editarlo."""
+        """Devuelve el identificador del mensaje, para poder editarlo.
+
+        El texto admite `<b> <i> <code> <blockquote>`; lo que escribió una persona va escapado.
+        """
         ...
 
     async def editar(
         self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
     ) -> None: ...
+
+    async def escribiendo(self, conversacion: str) -> None:
+        """Muestra «escribiendo…» mientras se trabaja; si falla no pasa nada."""
+        ...
 
     async def enviar_archivo(
         self, conversacion: str, ruta: Path, nombre: str, pie: str
@@ -27,6 +35,10 @@ class Canal(Protocol):
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         """Quita un mensaje del chat (p. ej. el que trae un código); falla con ErrorDeCanal."""
+        ...
+
+    async def borrar_varios(self, conversacion: str, ids: Sequence[int]) -> None:
+        """Borra hasta 100 mensajes; los que no existen se ignoran. Falla con ErrorDeCanal."""
         ...
 
     async def atender_toque(self, toque: str) -> None:

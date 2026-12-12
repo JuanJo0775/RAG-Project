@@ -11,7 +11,13 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
+from rag.adaptadores.telegram import (
+    ORDENES,
+    ORDENES_ADMIN,
+    CanalTelegram,
+    secreto_de_webhook,
+    traducir,
+)
 from rag.adaptadores.web import crear_app
 from rag.dominio.mensaje import Adjunto, Boton
 from rag.puertos.canal import ErrorDeCanal
@@ -134,7 +140,11 @@ def test_envia_y_descarga(tmp_path: Path) -> None:
 
     asyncio.run(caso())
     assert destino.read_bytes() == b"contenido"
-    assert json.loads(pedidos[0][1]) == {"chat_id": "100", "text": "Recibido: a.pdf"}
+    assert json.loads(pedidos[0][1]) == {
+        "chat_id": "100",
+        "text": "Recibido: a.pdf",
+        "parse_mode": "HTML",
+    }
     assert pedidos[2][0] == f"/file/bot{TOKEN}/docs/a.pdf"
     assert json.loads(pedidos[3][1])["secret_token"] == SECRETO
     assert json.loads(pedidos[3][1])["allowed_updates"] == ["message", "callback_query"]
@@ -267,3 +277,51 @@ def test_rqf67_borra_un_mensaje_y_un_fallo_no_filtra_el_token() -> None:
     asyncio.run(caso())
     assert pedidos[0][0] == "deleteMessage"
     assert json.loads(pedidos[0][1]) == {"chat_id": "100", "message_id": 7}
+
+
+def test_rqf66_editar_tambien_va_con_html_y_un_html_roto_se_reenvia_como_texto() -> None:
+    cuerpos: list[dict[str, Any]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        cuerpo = json.loads(pedido.content)
+        cuerpos.append(cuerpo)
+        if cuerpo.get("parse_mode") == "HTML" and cuerpo["text"].startswith("<roto"):
+            return httpx.Response(400, json={"ok": False, "description": "can't parse entities"})
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 5}})
+
+    canal = canal_con(telegram)
+
+    async def caso() -> None:
+        await canal.editar("100", "7", "<b>hola</b>")
+        await canal.enviar("100", "<roto sin cerrar")
+
+    asyncio.run(caso())
+    assert cuerpos[0]["parse_mode"] == "HTML"
+    assert "parse_mode" not in cuerpos[-1] and cuerpos[-1]["text"] == "<roto sin cerrar"
+
+
+def test_rqf66_escribiendo_avisa_la_accion_y_un_fallo_no_se_propaga() -> None:
+    cuerpos: list[tuple[str, dict[str, Any]]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        cuerpos.append((pedido.url.path.rsplit("/", 1)[-1], json.loads(pedido.content)))
+        return httpx.Response(500)
+
+    asyncio.run(canal_con(telegram).escribiendo("100"))
+    assert cuerpos == [("sendChatAction", {"chat_id": "100", "action": "typing"})]
+
+
+def test_rqf66_las_ordenes_incluyen_limpiar() -> None:
+    assert "limpiar" in [orden for orden, _ in ORDENES]
+    assert "limpiar" in [orden for orden, _ in ORDENES_ADMIN]
+
+
+def test_rqf66_borrar_varios_usa_delete_messages() -> None:
+    cuerpos: list[tuple[str, dict[str, Any]]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        cuerpos.append((pedido.url.path.rsplit("/", 1)[-1], json.loads(pedido.content)))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    asyncio.run(canal_con(telegram).borrar_varios("100", [3, 2, 1]))
+    assert cuerpos == [("deleteMessages", {"chat_id": "100", "message_ids": [3, 2, 1]})]

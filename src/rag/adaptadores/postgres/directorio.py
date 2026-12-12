@@ -88,14 +88,11 @@ class DirectorioPostgres:
             fila = await cursor.fetchone()
         return str(fila[0]) if fila else None
 
+    async def archivos_por_ajustar(self, persona: Persona, copias: int) -> int:
+        return await sistema.archivos_por_ajustar(self._url, persona.espacio_id, copias)
+
     async def elegir_copias(self, persona: Persona, copias: int) -> None:
-        async with en_espacio(self._url, persona.espacio_id) as c:
-            await c.execute(
-                "UPDATE espacio SET copias = %s WHERE id = %s", (copias, persona.espacio_id)
-            )
-            await anotar_evento(
-                c, persona.espacio_id, persona.usuario_id, f"copias_{copias}", persona.espacio_id
-            )
+        await sistema.elegir_copias(self._url, persona.espacio_id, persona.usuario_id, copias)
 
     async def bloqueado(self, canal: str, remitente: str, ahora: datetime) -> bool:
         return await sistema.bloqueado(self._url, canal, remitente, ahora)

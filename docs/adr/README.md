@@ -29,3 +29,6 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-023](ADR-023-espacios-privados-y-compartidos-con-politica-por-espacio.md) | Espacios privados y compartidos con política por espacio | Aceptado; reemplazado en parte por ADR-024 |
 | [ADR-024](ADR-024-asignacion-de-nube-por-usuario-y-espacios-de-trabajo.md) | Asignación de nube por usuario y espacios de trabajo | Aceptado |
 | [ADR-025](ADR-025-autenticacion-en-dos-pasos-obligatoria-para-la-administracion.md) | Autenticación en dos pasos: obligatoria para la administración, opcional para usuarios | Aceptado |
+| [ADR-026](ADR-026-papelera-y-depuracion-de-espacios.md) | Papelera de 7 días y depuración de espacios | Aceptado |
+| [ADR-027](ADR-027-experiencia-del-chat.md) | Experiencia del chat: formato, teclado numérico, limpieza y reparto | Aceptado |
+| [ADR-028](ADR-028-minimo-de-500-mb-por-espacio.md) | Un espacio tiene como mínimo 500 MB | Aceptado |

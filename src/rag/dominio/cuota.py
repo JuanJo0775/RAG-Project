@@ -16,12 +16,13 @@ class Limites:
     copias: int
     tipos: frozenset[str] | None  # None: todos
     tamano_max: int
+    vaciando: bool = False  # el dueño lo está vaciando: por ahora no entra nada
 
 
 @dataclass(frozen=True)
 class Rechazo:
     adjunto: Adjunto
-    motivo: Literal["tipo", "tamano", "cuota", "video"]
+    motivo: Literal["tipo", "tamano", "cuota", "video", "vaciando"]
 
 
 def fisico(tamano: int, copias: int) -> int:
@@ -30,7 +31,9 @@ def fisico(tamano: int, copias: int) -> int:
 
 def _motivo(
     limites: Limites, adjunto: Adjunto
-) -> Literal["tipo", "tamano", "video", "cuota"] | None:
+) -> Literal["tipo", "tamano", "video", "cuota", "vaciando"] | None:
+    if limites.vaciando:
+        return "vaciando"
     categoria = declarada(adjunto.tipo, adjunto.nombre)
     if categoria == "video":
         return "video"

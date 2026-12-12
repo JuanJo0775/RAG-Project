@@ -3,13 +3,15 @@
 import secrets
 from collections.abc import Callable, Sequence
 from datetime import timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
+from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
+from rag.dominio.formato import esc
 from rag.dominio.mensaje import Boton, Filas, Mensaje
-from rag.dominio.persona import Persona
+from rag.dominio.persona import Persona, transicion_valida
 from rag.puertos.administracion import Administracion, ResumenUsuario
 from rag.puertos.canal import Canal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -32,6 +34,20 @@ LIMITES: dict[str, tuple[str, str, tuple[int, ...], Callable[[int], str]]] = {
 }
 
 
+ESTADOS: dict[str, tuple[Literal["activo", "suspendido", "revocado"], str]] = {
+    "s": (
+        "suspendido",
+        "{nombre} no podrá entrar; sus datos quedan intactos y puedes reactivarla.",
+    ),
+    "a": ("activo", "{nombre} podrá volver a entrar."),
+    "r": (
+        "revocado",
+        "{nombre} sale del sistema y no vuelve. Sus espacios quedan sin acceso para nadie,"
+        " tampoco para sus invitados, hasta que se borren.",
+    ),
+}
+
+
 def _uno(texto: str) -> int | None:
     return int(texto) if texto.isdecimal() else None
 
@@ -50,14 +66,16 @@ class PantallasDeControl:
         self._cuentas = cuentas
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
-        await self._canal.enviar(mensaje.conversacion, texto, botones)
+        await responder(self._canal, mensaje, texto, botones)
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
         accion, _, dato = resto.partition(":")
         if accion == "usr":
             await self._usuarios(mensaje)
         elif accion == "u":
-            await self._usuario(mensaje, dato)
+            await self._usuario(persona, mensaje, dato)
+        elif accion == "x":
+            await self._pedir_estado(persona, mensaje, dato)
         elif accion in LIMITES:
             await self._limite(persona, mensaje, accion, dato)
         elif accion == "c":
@@ -89,7 +107,8 @@ class PantallasDeControl:
         lineas, filas = ["👥 Usuarios"], []
         for u in await self._administracion.usuarios():
             lineas.append(
-                f"• {u.nombre or 'sin nombre'} · {u.estado} · repartido {gb(u.repartido_bytes)}"
+                f"• {esc(u.nombre or 'sin nombre')} · {u.estado}"
+                f" · repartido {gb(u.repartido_bytes)}"
                 f" de {gb(u.asignacion_bytes)} · en uso {gb(u.ocupado_bytes)}"
             )
             filas.append(
@@ -98,12 +117,14 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
-    async def _usuario(self, mensaje: Mensaje, hexa: str, aviso: str = "") -> None:
+    async def _usuario(
+        self, persona: Persona, mensaje: Mensaje, hexa: str, aviso: str = ""
+    ) -> None:
         u = await self._buscar(hexa)
         if u is None:
             return
         lineas = [
-            f"{aviso}⚙️ {u.nombre or 'sin nombre'} ({u.estado})",
+            f"{aviso}⚙️ {esc(u.nombre or 'sin nombre')} ({u.estado})",
             f"☁️ Nube {gb(u.asignacion_bytes)} · repartido {gb(u.repartido_bytes)}"
             f" · en uso {gb(u.ocupado_bytes)}",
         ]
@@ -113,7 +134,7 @@ class PantallasDeControl:
             )
         for e in u.espacios:
             lineas.append(
-                f"• {e.nombre} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
+                f"• {esc(e.nombre)} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
                 f" · {e.miembros} persona{'s' if e.miembros != 1 else ''}"
             )
         valores = {
@@ -130,8 +151,24 @@ class PantallasDeControl:
         ]
         cambio = "0" if u.permite_2_copias else "1"
         filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
+        if u.usuario_id != persona.usuario_id:
+            filas.extend(self._botones_de_estado(u, hexa))
         filas.append((Boton("⬅️ Usuarios", "ctl:usr"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    @staticmethod
+    def _botones_de_estado(u: ResumenUsuario, hexa: str) -> list[tuple[Boton]]:
+        if u.estado == "activo":
+            return [
+                (Boton("⏸ Suspender", f"ctl:x:{hexa}:s"),),
+                (Boton("🚫 Revocar", f"ctl:x:{hexa}:r"),),
+            ]
+        if u.estado == "suspendido":
+            return [
+                (Boton("▶️ Reactivar", f"ctl:x:{hexa}:a"),),
+                (Boton("🚫 Revocar", f"ctl:x:{hexa}:r"),),
+            ]
+        return []  # un revocado no vuelve
 
     async def _limite(self, persona: Persona, mensaje: Mensaje, letra: str, dato: str) -> None:
         hexa, _, valor = dato.partition(":")
@@ -146,7 +183,7 @@ class PantallasDeControl:
             )
             await self._decir(
                 mensaje,
-                f"{titulo} de {u.nombre or 'esta persona'}{nota}. ¿Cuánto?",
+                f"{titulo} de {esc(u.nombre or 'esta persona')}{nota}. ¿Cuánto?",
                 (botones, (Boton("⬅️ Atrás", f"ctl:u:{hexa}"),)),
             )
             return
@@ -157,9 +194,9 @@ class PantallasDeControl:
             botones = (Boton("Sí, bajar", f"ctl:si:a:{hexa}:{nuevo}"), Boton("No", f"ctl:u:{hexa}"))
             await self._decir(
                 mensaje,
-                f"Vas a bajar la nube de {u.nombre or 'esta persona'} a {gb(nuevo)}. No se borra "
-                "nada, pero no podrá crear ni agrandar espacios hasta liberar lo que pase. "
-                "¿Seguro?",
+                f"Vas a bajar la nube de {esc(u.nombre or 'esta persona')} a {gb(nuevo)}. "
+                "No se borra nada, pero no podrá crear ni agrandar espacios hasta liberar lo "
+                "que pase. ¿Seguro?",
                 (botones,),
             )
             return
@@ -176,8 +213,8 @@ class PantallasDeControl:
         botones = (Boton("Sí, solo simple", f"ctl:si:c:{hexa}:0"), Boton("No", f"ctl:u:{hexa}"))
         await self._decir(
             mensaje,
-            f"{u.nombre or 'Esta persona'} podrá guardar solo con una copia: ocupa menos, pero "
-            "es menos seguro. ¿Seguro?",
+            f"{esc(u.nombre or 'Esta persona')} podrá guardar solo con una copia: ocupa menos, "
+            "pero es menos seguro. ¿Seguro?",
             (botones,),
         )
 
@@ -186,12 +223,15 @@ class PantallasDeControl:
     ) -> None:
         cambio = cast("dict[str, Any]", {columna: valor})
         await self._administracion.fijar_limites(u.usuario_id, por=persona.usuario_id, **cambio)
-        await self._usuario(mensaje, u.usuario_id.hex, "✅ Listo.\n")
+        await self._usuario(persona, mensaje, u.usuario_id.hex, "✅ Listo.\n")
 
     async def _confirmado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
         accion, _, resto = dato.partition(":")
         if accion == "inv":
             await self._invitar(persona, mensaje)
+            return
+        if accion == "x":
+            await self._cambiar_estado(persona, mensaje, resto)
             return
         hexa, _, valor = resto.partition(":")
         u = await self._buscar(hexa)
@@ -202,6 +242,31 @@ class PantallasDeControl:
             await self._aplicar(persona, mensaje, u, "asignacion_bytes", numero)
         elif accion == "c" and numero == 0:
             await self._aplicar(persona, mensaje, u, "permite_2_copias", False)
+
+    async def _cambiar_estado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, letra = dato.partition(":")
+        u = await self._buscar(hexa)
+        if u is None or letra not in ESTADOS:
+            return
+        destino = ESTADOS[letra][0]
+        hecho = await self._administracion.cambiar_estado(
+            u.usuario_id, destino, por=persona.usuario_id
+        )
+        await self._usuario(
+            persona, mensaje, hexa, "✅ Listo.\n" if hecho else "No se pudo cambiar.\n"
+        )
+
+    async def _pedir_estado(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, letra = dato.partition(":")
+        u = await self._buscar(hexa)
+        if u is None or u.usuario_id == persona.usuario_id or letra not in ESTADOS:
+            return
+        destino, aviso = ESTADOS[letra]
+        if not transicion_valida(u.estado, destino):
+            return
+        nombre = u.nombre or "esta persona"
+        botones = (Boton("Sí, confirmar", f"ctl:si:x:{hexa}:{letra}"), Boton("No", f"ctl:u:{hexa}"))
+        await self._decir(mensaje, f"¿Seguro? {aviso.format(nombre=esc(nombre))}", (botones,))
 
     async def _invitar(self, persona: Persona, mensaje: Mensaje) -> None:
         codigo = secrets.token_urlsafe(9)

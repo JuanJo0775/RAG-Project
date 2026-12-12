@@ -117,19 +117,20 @@ class BandejaPostgres:
         # El bloqueo de la fila del espacio hace que dos envíos a la vez no se pasen de la cuota.
         cursor = await c.execute(
             "SELECT e.tamano_bytes, e.copias, e.tipos, e.tamano_max, u.tipos, u.tamano_max,"
-            " u.permite_2_copias FROM espacio e LEFT JOIN usuario u ON u.id = e.dueno_id"
+            " u.permite_2_copias, e.vaciar_pendiente FROM espacio e"
+            " LEFT JOIN usuario u ON u.id = e.dueno_id"
             " WHERE e.id = %s FOR UPDATE OF e",
             (espacio_id,),
         )
         fila = await cursor.fetchone()
         assert fila is not None  # noqa: S101 - la persona pertenece a este espacio
-        tamano, copias, tipos_e, maximo_e, tipos_u, maximo_u, permite_2 = fila
+        tamano, copias, tipos_e, maximo_e, tipos_u, maximo_u, permite_2, vaciando = fila
         copias = copias or self._copias
         if copias == 2 and permite_2 is False:
             copias = 1
         tipos = _restringir(tipos_e, tipos_u)
         maximo = min(x for x in (maximo_e, maximo_u, MAXIMO_POR_DEFECTO) if x is not None)
-        return Limites(tamano, copias, tipos, maximo)
+        return Limites(tamano, copias, tipos, maximo, bool(vaciando))
 
     async def tomar(self, ahora: datetime) -> Tarea | None:
         fila = await sistema.tomar_tarea(self._url, ahora)

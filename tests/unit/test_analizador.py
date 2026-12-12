@@ -314,3 +314,18 @@ def test_rqf10_un_zip_roto_o_excesivo_no_se_reintenta(tmp_path: Path) -> None:
     roto = escena.poner("zip", "a.zip", b"PK no es un zip", tmp_path)
     escena.correr()
     assert escena.cola.cerrados[roto] == ("fallida", "ilegible")
+
+
+def test_rqf10_un_archivo_malo_o_enorme_dentro_del_zip_no_echa_a_perder_el_resto(
+    tmp_path: Path,
+) -> None:
+    escena = Escena(ErrorDeIA("400", False))
+    contenido = _zip(
+        rota__jpg=b"\xff\xd8\xff rota",
+        enorme__jpg=b"\xff\xd8\xff" + bytes(21 * 1024 * 1024),
+        notas__txt=b"texto de prueba",
+    )
+    comprimido = escena.poner("zip", "a.zip", contenido, tmp_path)
+    escena.correr()
+    assert "texto de prueba" in escena.cola.guardados[comprimido][1]
+    assert len(escena.ia.pedidos) == 1  # la enorme no se envía

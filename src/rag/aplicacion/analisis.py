@@ -284,7 +284,8 @@ class Analizador:
                 with suppress(_Ilegible):
                     leido = await self._texto_de(clase, parte)
             elif parte is not None and clase in ("imagen", "pdf", "audio") and quedan > 0:
-                contenido = await asyncio.to_thread(parte.read_bytes)
+                cabe = parte.stat().st_size <= MAXIMO_A_LA_IA
+                contenido = await asyncio.to_thread(parte.read_bytes) if cabe else b""
                 if mime := _mime(contenido[:12]):
                     quedan -= 1
                     leido = await self._de_dentro(trabajo, clase, contenido, mime)
@@ -301,6 +302,10 @@ class Analizador:
             return "\n".join(await self._imagen_o_pdf(trabajo, clase, contenido, mime))
         except _Incompleta:
             return ""
+        except ErrorDeIA as error:
+            if error.temporal:
+                raise
+            return ""  # ese archivo no se deja leer: el resto del ZIP sí
 
     async def _terminar(self, trabajo: Trabajo, resumen: str, texto: str) -> None:
         await self._cola.guardar(trabajo, resumen, texto[:MAXIMO_DE_TEXTO], False, None)

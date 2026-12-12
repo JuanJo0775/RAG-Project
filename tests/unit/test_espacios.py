@@ -36,13 +36,11 @@ def test_rqf53_espacio_lista_los_espacios_con_el_activo_marcado() -> None:
     assert "esp:nuevo" in botones and "esp:tam" in botones
 
 
-def test_rqf65_con_toda_la_asignacion_en_un_espacio_primero_se_reduce_ese() -> None:
+def test_rqf66_con_toda_la_nube_en_un_espacio_igual_se_ofrecen_tamanos() -> None:
     escena = _admin()
     escena.tocar(ADMIN, "esp:nuevo")
-    assert "no queda" in escena.ultimo(ADMIN) and "esp:tam" in escena.canal.botones[ADMIN]
-    escena.tocar(ADMIN, f"esp:t:{3 * GB}")
-    assert "3 GB" in escena.ultimo(ADMIN)
-    assert [r.tamano_bytes for r in _lista(escena)] == [3 * GB]
+    assert "ya está repartida" in escena.ultimo(ADMIN)
+    assert f"esp:n:{GB}" in escena.canal.botones[ADMIN]
 
 
 def test_rqf65_crear_pide_el_nombre_y_el_nuevo_espacio_queda_activo() -> None:
@@ -70,7 +68,7 @@ def test_rqf65_no_se_crean_mas_espacios_que_el_maximo() -> None:
 def test_rqf65_un_tamano_que_no_cabe_se_explica_y_no_cambia_nada() -> None:
     escena = _admin()
     escena.tocar(ADMIN, f"esp:t:{3 * GB}")
-    escena.tocar(ADMIN, f"esp:n:{3 * GB}")  # un botón viejo: ya solo quedan 2 GB
+    escena.tocar(ADMIN, f"esp:n:{5 * GB}")  # un botón viejo: ni reduciendo cabe
     assert "no cabe" in escena.ultimo(ADMIN)
     assert len(_lista(escena)) == 1
 
@@ -317,3 +315,93 @@ def test_rqf66_cada_espacio_de_la_lista_trae_su_barra() -> None:
     assert texto.count("⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜") == len(
         escena.espacios.todos[_persona(escena).usuario_id]
     )
+
+
+def _nueva(escena: Escena) -> Persona:
+    """«300» entra como persona nueva, con su propia invitación."""
+    escena.enviar("300", f"/start {escena.invitar()}")
+    return escena.directorio.personas["300"]
+
+
+def _espacio_de(escena: Escena, persona: Persona) -> Resumen:
+    return next(
+        r for r in escena.espacios.todos[persona.usuario_id] if r.espacio_id == persona.espacio_id
+    )
+
+
+def test_rqf62_la_persona_nueva_recibe_la_introduccion_en_pasos() -> None:
+    escena = _admin()
+    _nueva(escena)
+    assert "Soy tu archivo" in escena.canal.pantalla("300")[-2]
+    assert escena.canal.botones["300"] == ["intro:2", "intro:no"]
+    escena.tocar("300", "intro:2")
+    assert "5 GB" in escena.ultimo("300") and "intro:nombre" in escena.canal.botones["300"]
+
+
+def test_rqf62_el_primer_espacio_se_renombra_y_conserva_toda_la_nube() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    antes = _espacio_de(escena, persona).tamano_bytes
+    escena.tocar("300", "intro:2")
+    escena.enviar("300", "Personal <b>x&y")
+    espacio = _espacio_de(escena, persona)
+    assert espacio.nombre == "Personal <b>x&y" and espacio.tamano_bytes == antes
+    assert "Personal &lt;b&gt;x&amp;y" in escena.ultimo("300")  # se ve literal
+    assert len(escena.espacios.todos[persona.usuario_id]) == 1
+    assert "📊 Estado" in escena.canal.menus["300"]
+
+
+def test_rqf62_ahora_no_marca_la_introduccion_como_vista() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    escena.tocar("300", "intro:no")
+    assert persona.usuario_id not in escena.espacios.sin_ver
+    assert "📊 Estado" in escena.canal.menus["300"]
+
+
+def test_rqf62_start_repetido_no_cambia_espacios_ni_tamanos() -> None:
+    escena = _admin()
+    persona = _nueva(escena)
+    escena.tocar("300", "intro:2")
+    escena.tocar("300", "intro:nombre")
+    assert _espacio_de(escena, persona).nombre == "Mi espacio"
+    antes = list(escena.espacios.todos[persona.usuario_id])
+    escena.enviar("300", "/start")
+    assert escena.espacios.todos[persona.usuario_id] == antes
+    assert "intro:2" not in escena.canal.botones.get("300", [])
+
+
+def test_rqf66_crear_otro_espacio_muestra_el_antes_y_el_despues_y_pide_confirmar() -> None:
+    escena = _admin()
+    _lista(escena)
+    escena.tocar(ADMIN, "esp:nuevo")
+    assert f"esp:n:{2 * GB}" in escena.canal.botones[ADMIN]  # aunque no quede nada libre
+    _crear(escena, "Trabajo", 2 * GB)
+    vista = escena.ultimo(ADMIN)
+    assert "5 GB → 3 GB" in vista and "Trabajo" in vista and "(nuevo)" in vista
+    assert escena.canal.botones[ADMIN] == ["esp:ok", "esp:no"]
+    assert [r.tamano_bytes for r in _lista(escena)] == [5 * GB]  # nada cambia sin confirmar
+    escena.tocar(ADMIN, "esp:ok")
+    assert [(r.nombre, r.tamano_bytes) for r in _lista(escena)] == [
+        ("Mi espacio", 3 * GB),
+        ("Trabajo", 2 * GB),
+    ]
+    assert _persona(escena).espacio_id == _lista(escena)[1].espacio_id
+    escena.tocar(ADMIN, "esp:ok")  # un botón viejo no crea otro
+    assert len(_lista(escena)) == 2
+
+
+def test_rqf66_cancelar_el_reparto_no_cambia_nada() -> None:
+    escena = _admin()
+    _crear(escena, "Trabajo", 2 * GB)
+    escena.tocar(ADMIN, "esp:no")
+    escena.tocar(ADMIN, "esp:ok")
+    assert [r.tamano_bytes for r in _lista(escena)] == [5 * GB]
+
+
+def test_rqf66_sin_holgura_ofrece_borrar_o_vaciar() -> None:
+    escena = _admin()
+    _lista(escena)[0] = replace(_lista(escena)[0], ocupado_bytes=5 * GB)
+    escena.tocar(ADMIN, "esp:nuevo")
+    assert "guardado" in escena.ultimo(ADMIN)
+    assert escena.canal.botones[ADMIN] == ["esp:vaciar"]  # con uno solo no se puede borrar

@@ -1,5 +1,7 @@
 """RQF-53, RQF-65, RNF-47: espacios de un usuario sobre PostgreSQL."""
 
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
@@ -439,5 +441,87 @@ def test_rqf65_vaciar_exige_el_nombre_y_marca_el_espacio(base: str) -> None:
                 )
             ).fetchone()
         assert fila == (True,)
+
+    ejecutar(caso())
+
+
+def test_rqf62_renombrar_solo_lo_hace_el_dueno_y_deja_evento(base: str) -> None:
+    async def caso() -> None:
+        directorio, espacios = DirectorioPostgres(base), EspaciosPostgres(base)
+        ana = await directorio.crear_administrador("telegram", "100", "Ana")
+        assert not await espacios.introduccion_vista(ana.usuario_id)
+        await espacios.marcar_introduccion(ana.usuario_id)
+        assert await espacios.introduccion_vista(ana.usuario_id)
+        await espacios.renombrar(ana, "Personal")
+        assert [r.nombre for r in await espacios.listar(ana)] == ["Personal"]
+        await espacios.pedir_primer_nombre(ana, True)
+        assert await espacios.esperando_primer_nombre(ana)
+        await espacios.pedir_primer_nombre(ana, False)
+        assert not await espacios.esperando_primer_nombre(ana)
+        otra = replace(ana, usuario_id=uuid7())
+        await espacios.renombrar(otra, "Robado")
+        assert [r.nombre for r in await espacios.listar(ana)] == ["Personal"]
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            filas = await (await c.execute("SELECT accion FROM evento")).fetchall()
+        assert ("renombrar",) in filas
+
+    ejecutar(caso())
+
+
+def test_rqf66_crear_con_reparto_reduce_y_crea_en_una_transaccion(base: str) -> None:
+    async def caso() -> None:
+        ana = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        espacios = EspaciosPostgres(base)
+        plan = await espacios.vista_previa(ana, 2 * GB)
+        assert plan is not None and [t for *_, t in plan.despues] == [3 * GB]
+        assert [r.tamano_bytes for r in await espacios.listar(ana)] == [5 * GB]
+        await espacios.crear_con_reparto(ana, "Trabajo", 2 * GB)
+        assert [r.tamano_bytes for r in await espacios.listar(ana)] == [3 * GB, 2 * GB]
+        with pytest.raises(LimiteExcedido) as error:
+            await espacios.crear_con_reparto(ana, "Otro", GB)
+        assert error.value.motivo == "espacios"
+
+    ejecutar(caso())
+
+
+def test_rqf66_dos_creaciones_a_la_vez_no_pasan_de_la_asignacion(base: str) -> None:
+    async def caso() -> None:
+        ana = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        async with await psycopg.AsyncConnection.connect(base) as c:
+            await c.execute("UPDATE usuario SET max_espacios = 5")
+        espacios = EspaciosPostgres(base)
+        resultados = await asyncio.gather(
+            # Iguales y casi totales: en cualquier orden la segunda ya no cabe.
+            espacios.crear_con_reparto(ana, "Uno", 5 * GB - 10**8),
+            espacios.crear_con_reparto(ana, "Dos", 5 * GB - 10**8),
+            return_exceptions=True,
+        )
+        assert sum(isinstance(r, LimiteExcedido) for r in resultados) == 1
+        assert sum(r.tamano_bytes for r in await espacios.listar(ana)) == 5 * GB
+
+    ejecutar(caso())
+
+
+def test_rqf66_no_reduce_por_debajo_de_lo_guardado(base: str) -> None:
+    async def caso() -> None:
+        ana = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        archivo = uuid7()
+        async with en_espacio(base, ana.espacio_id) as c:
+            await c.execute(
+                "INSERT INTO archivo (id, espacio_id, huella, tamano, clave, conservado)"
+                " VALUES (%s, %s, 'h', %s, '\\x00', true)",
+                (archivo, ana.espacio_id, 4 * GB),
+            )
+            await c.execute(
+                "INSERT INTO copia (espacio_id, archivo_id, cuenta, objeto, huella_cifrada,"
+                " tamano) VALUES (%s, %s, 'a', 'o', 'x', %s)",
+                (ana.espacio_id, archivo, 4 * GB),
+            )
+        espacios = EspaciosPostgres(base)
+        assert await espacios.vista_previa(ana, 2 * GB) is None
+        with pytest.raises(LimiteExcedido):
+            await espacios.crear_con_reparto(ana, "Trabajo", 2 * GB)
+        plan = await espacios.vista_previa(ana, GB)
+        assert plan is not None and [t for *_, t in plan.despues] == [4 * GB]
 
     ejecutar(caso())

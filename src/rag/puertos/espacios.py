@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from rag.dominio.espacios import Reparto
 from rag.dominio.persona import Cupo, Persona, Resumen
 
 
@@ -24,6 +25,20 @@ class Espacios(Protocol):
         """Levanta `LimiteExcedido` si no cabe en la asignación o ya tiene el máximo."""
         ...
 
+    async def vista_previa(self, persona: Persona, tamano_bytes: int) -> Reparto | None:
+        """Cómo quedaría la nube al crear un espacio de ese tamaño; no cambia nada."""
+        ...
+
+    async def crear_con_reparto(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        """Encoge lo que haga falta y crea, todo junto; `LimiteExcedido` si no se puede."""
+        ...
+
+    async def por_confirmar(self, persona: Persona) -> tuple[str, int] | None:
+        """Nombre y tamaño del espacio que espera confirmación."""
+        ...
+
+    async def pedir_visto_bueno(self, persona: Persona, nombre: str, tamano_bytes: int) -> None: ...
+
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
         """Solo el dueño; nunca bajo lo ocupado ni sobre la asignación."""
         ...
@@ -41,6 +56,18 @@ class Espacios(Protocol):
     async def invitar(self, persona: Persona, huella: str, vence: datetime) -> None:
         """Solo el dueño, y solo si caben más personas (`LimiteExcedido("personas")`)."""
         ...
+
+    async def renombrar(self, persona: Persona, nombre: str) -> None:
+        """Solo el dueño del espacio activo; los demás no cambian nada."""
+        ...
+
+    async def introduccion_vista(self, usuario_id: UUID) -> bool: ...
+
+    async def marcar_introduccion(self, usuario_id: UUID) -> None: ...
+
+    async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None: ...
+
+    async def esperando_primer_nombre(self, persona: Persona) -> bool: ...
 
     async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
         """Canal e identificador del dueño, para avisarle; None si no se sabe."""

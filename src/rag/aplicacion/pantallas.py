@@ -115,6 +115,14 @@ class Pantallas:
         await responder(self._canal, mensaje, texto, botones, menu)
 
     async def bienvenida(self, persona: Persona, mensaje: Mensaje) -> None:
+        if (
+            self._espacios
+            and persona.rol == ADMINISTRADOR
+            and await self._espacios.introduccion_pendiente(persona)
+        ):
+            await self._directorio.pedir_proposito(persona, None)  # el texto será el nombre
+            await self._espacios.introducir(persona, mensaje)
+            return
         saludo = f"👋 Hola, {esc(mensaje.nombre)}. Soy tu archivo.\n\n{AYUDA_TEXTO}"
         await self._decir(mensaje, saludo, menu=menu_de(persona))
         if persona.rol == ADMINISTRADOR:
@@ -204,6 +212,9 @@ class Pantallas:
                 await self._archivos(persona, mensaje, filtro, int(pagina))
         elif accion == "ver":
             await self._entregar(persona, mensaje, resto)
+        elif accion == "intro":
+            if self._espacios and persona.rol == ADMINISTRADOR:
+                await self._espacios.introduccion(persona, mensaje, resto)
         elif accion == "pin":
             if self._control:
                 await self._control.tecla(persona, mensaje, resto)

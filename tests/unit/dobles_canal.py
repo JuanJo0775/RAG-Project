@@ -11,10 +11,12 @@ from rag.dominio.archivo import Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
+    Reparto,
     motivo_de_borrado,
     motivo_de_creacion,
     motivo_de_tamano,
     motivo_de_vaciado,
+    plan_de_reparto,
 )
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
 from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen, transicion_valida
@@ -244,6 +246,9 @@ class EspaciosFalso:
         self.doble = True
         self.confirmaciones: dict[UUID, tuple[Literal["borrar", "vaciar"], UUID] | None] = {}
         self.vaciados: list[UUID] = []
+        self.visto_bueno: dict[UUID, tuple[str, int]] = {}
+        self.sin_ver: set[UUID] = set()  # quien todavía no vio la introducción
+        self.primer_nombre: set[UUID] = set()
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -285,6 +290,39 @@ class EspaciosFalso:
         self.directorio.espacios[nuevo] = Espacio(None, "", False, None)
         return nuevo
 
+    async def vista_previa(self, persona: Persona, tamano_bytes: int) -> Reparto | None:
+        propios = [r for r in self._de(persona) if r.rol == "administrador"]
+        activos = [
+            (r.espacio_id, r.nombre, r.tamano_bytes, r.ocupado_bytes)
+            for r in propios
+            if r.estado == "activo"
+        ]
+        papelera = sum(r.tamano_bytes for r in propios if r.estado != "activo")
+        return plan_de_reparto(activos, self.asignacion - papelera, tamano_bytes)
+
+    async def crear_con_reparto(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        lista = self._de(persona)
+        if sum(r.rol == "administrador" and r.estado == "activo" for r in lista) >= self.maximo:
+            raise LimiteExcedido("espacios")
+        plan = await self.vista_previa(persona, tamano_bytes)
+        if plan is None:
+            raise LimiteExcedido("asignacion")
+        nuevos = {ident: tamano for ident, _, tamano in plan.despues}
+        lista[:] = [
+            replace(r, tamano_bytes=nuevos.get(r.espacio_id, r.tamano_bytes)) for r in lista
+        ]
+        nuevo = uuid7()
+        lista.append(Resumen(nuevo, nombre, "privado", "administrador", tamano_bytes, 0, 1))
+        self.directorio.espacios[nuevo] = Espacio(None, "", False, None)
+        return nuevo
+
+    async def pedir_visto_bueno(self, persona: Persona, nombre: str, tamano_bytes: int) -> None:
+        self.nombre_pendiente[persona.usuario_id] = None
+        self.visto_bueno[persona.usuario_id] = (nombre, tamano_bytes)
+
+    async def por_confirmar(self, persona: Persona) -> tuple[str, int] | None:
+        return self.visto_bueno.get(persona.usuario_id)
+
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
         lista = self._de(persona)
         actual = next(r for r in lista if r.espacio_id == persona.espacio_id)
@@ -306,6 +344,7 @@ class EspaciosFalso:
         return nueva
 
     async def pedir_nombre(self, persona: Persona, tamano_bytes: int | None) -> None:
+        self.visto_bueno.pop(persona.usuario_id, None)  # la base guarda un solo pendiente
         self.nombre_pendiente[persona.usuario_id] = tamano_bytes
 
     async def pendiente(self, persona: Persona) -> int | None:
@@ -373,6 +412,24 @@ class EspaciosFalso:
         if self._personas(persona.espacio_id) >= self.max_personas:
             raise LimiteExcedido("personas")
         self.invitaciones[huella] = (persona.espacio_id, vence)
+
+    async def renombrar(self, persona: Persona, nombre: str) -> None:
+        lista = self.todos.get(persona.usuario_id, [])
+        for n, r in enumerate(lista):
+            if r.espacio_id == persona.espacio_id and r.rol == "administrador":
+                lista[n] = replace(r, nombre=nombre)
+
+    async def introduccion_vista(self, usuario_id: UUID) -> bool:
+        return usuario_id not in self.sin_ver
+
+    async def marcar_introduccion(self, usuario_id: UUID) -> None:
+        self.sin_ver.discard(usuario_id)
+
+    async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
+        (self.primer_nombre.add if esperando else self.primer_nombre.discard)(persona.usuario_id)
+
+    async def esperando_primer_nombre(self, persona: Persona) -> bool:
+        return persona.usuario_id in self.primer_nombre
 
     async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
         for remitente, persona in self.directorio.personas.items():
@@ -585,4 +642,6 @@ class AdministracionFalsa:
         self.directorio.personas[id_en_canal] = persona
         self.directorio.nombres[id_en_canal] = nombre
         self.directorio.espacios[persona.espacio_id] = Espacio(None, "", False, None)
+        self.espacios._de(persona)
+        self.espacios.sin_ver.add(persona.usuario_id)
         return persona

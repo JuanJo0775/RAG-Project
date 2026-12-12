@@ -9,10 +9,13 @@ from psycopg import AsyncConnection
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.comunes import PERMISOS, ajustar_tipo, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.espacios import Reparto
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Cupo, Persona, Resumen
 from rag.puertos.espacios import LimiteExcedido
 
+PRIMER_NOMBRE = "primer_nombre"
 PREFIJO_NUEVO = "nuevo:"
+PREFIJO_CREAR = "crear:"
 
 
 class EspaciosPostgres:
@@ -28,6 +31,25 @@ class EspaciosPostgres:
 
     async def crear(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
         return await sistema.crear_espacio(self._url, persona.usuario_id, nombre, tamano_bytes)
+
+    async def vista_previa(self, persona: Persona, tamano_bytes: int) -> Reparto | None:
+        return await sistema.vista_de_reparto(self._url, persona.usuario_id, tamano_bytes)
+
+    async def crear_con_reparto(self, persona: Persona, nombre: str, tamano_bytes: int) -> UUID:
+        return await sistema.crear_espacio_con_reparto(
+            self._url, persona.usuario_id, nombre, tamano_bytes
+        )
+
+    async def pedir_visto_bueno(self, persona: Persona, nombre: str, tamano_bytes: int) -> None:
+        pendiente = f"{PREFIJO_CREAR}{tamano_bytes}:{nombre}"
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def por_confirmar(self, persona: Persona) -> tuple[str, int] | None:
+        valor = await sistema.leer_pendiente(self._url, persona.usuario_id) or ""
+        if not valor.startswith(PREFIJO_CREAR):
+            return None
+        tamano, _, nombre = valor.removeprefix(PREFIJO_CREAR).partition(":")
+        return nombre, int(tamano)
 
     async def redimensionar(self, persona: Persona, tamano_bytes: int) -> None:
         await sistema.redimensionar_espacio(
@@ -102,6 +124,35 @@ class EspaciosPostgres:
             await anotar_evento(
                 c, persona.espacio_id, persona.usuario_id, "invitar", persona.espacio_id, "espacio"
             )
+
+    async def renombrar(self, persona: Persona, nombre: str) -> None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cambio = await c.execute(
+                "UPDATE espacio SET nombre = %s WHERE id = %s AND dueno_id = %s",
+                (nombre, persona.espacio_id, persona.usuario_id),
+            )
+            if cambio.rowcount:
+                await anotar_evento(
+                    c,
+                    persona.espacio_id,
+                    persona.usuario_id,
+                    "renombrar",
+                    persona.espacio_id,
+                    "espacio",
+                )
+
+    async def introduccion_vista(self, usuario_id: UUID) -> bool:
+        return await sistema.introduccion_vista(self._url, usuario_id)
+
+    async def marcar_introduccion(self, usuario_id: UUID) -> None:
+        await sistema.marcar_introduccion(self._url, usuario_id)
+
+    async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
+        pendiente = PRIMER_NOMBRE if esperando else None
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def esperando_primer_nombre(self, persona: Persona) -> bool:
+        return await sistema.leer_pendiente(self._url, persona.usuario_id) == PRIMER_NOMBRE
 
     async def dueno_de(self, espacio_id: UUID) -> tuple[str, str] | None:
         return await sistema.dueno_de(self._url, espacio_id)

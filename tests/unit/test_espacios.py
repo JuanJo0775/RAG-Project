@@ -308,3 +308,12 @@ def test_un_aviso_que_falla_no_impide_la_entrada() -> None:
     escena.enviar("200", f"/start {codigo}")
     assert "Entraste a" in escena.ultimo("200")
     assert escena.directorio.personas["200"].espacio_id == _persona(escena).espacio_id
+
+
+def test_rqf66_cada_espacio_de_la_lista_trae_su_barra() -> None:
+    escena = _admin()
+    escena.tocar(ADMIN, "esp:ver")
+    texto = escena.ultimo(ADMIN)
+    assert texto.count("⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜") == len(
+        escena.espacios.todos[_persona(escena).usuario_id]
+    )

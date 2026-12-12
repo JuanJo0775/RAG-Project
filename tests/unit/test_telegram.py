@@ -11,7 +11,13 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
+from rag.adaptadores.telegram import (
+    ORDENES,
+    ORDENES_ADMIN,
+    CanalTelegram,
+    secreto_de_webhook,
+    traducir,
+)
 from rag.adaptadores.web import crear_app
 from rag.dominio.mensaje import Adjunto, Boton
 from rag.puertos.canal import ErrorDeCanal
@@ -292,3 +298,19 @@ def test_rqf66_editar_tambien_va_con_html_y_un_html_roto_se_reenvia_como_texto()
     asyncio.run(caso())
     assert cuerpos[0]["parse_mode"] == "HTML"
     assert "parse_mode" not in cuerpos[-1] and cuerpos[-1]["text"] == "<roto sin cerrar"
+
+
+def test_rqf66_escribiendo_avisa_la_accion_y_un_fallo_no_se_propaga() -> None:
+    cuerpos: list[tuple[str, dict[str, Any]]] = []
+
+    def telegram(pedido: httpx.Request) -> httpx.Response:
+        cuerpos.append((pedido.url.path.rsplit("/", 1)[-1], json.loads(pedido.content)))
+        return httpx.Response(500)
+
+    asyncio.run(canal_con(telegram).escribiendo("100"))
+    assert cuerpos == [("sendChatAction", {"chat_id": "100", "action": "typing"})]
+
+
+def test_rqf66_las_ordenes_incluyen_limpiar() -> None:
+    assert "limpiar" in [orden for orden, _ in ORDENES]
+    assert "limpiar" in [orden for orden, _ in ORDENES_ADMIN]

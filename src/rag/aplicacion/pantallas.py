@@ -23,7 +23,7 @@ from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.cuota import gb
-from rag.dominio.formato import esc, negrita
+from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.archivos import RepositorioDeArchivos
@@ -300,6 +300,7 @@ class Pantallas:
         actual = await self._espacios.actual(persona) if self._espacios else None
         if actual is not None:
             lineas.append(f"💾 {gb(actual.ocupado_bytes)} de {gb(actual.tamano_bytes)}")
+            lineas.append(barra(actual.ocupado_bytes, actual.tamano_bytes))
             copias = (await self._directorio.espacio(persona)).copias or self._copias
             if copias == 2:
                 lineas.append(

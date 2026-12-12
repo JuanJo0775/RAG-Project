@@ -94,15 +94,16 @@ ORDENES = [
     ("estado", "Cuántos archivos hay"),
     ("espacio", "Tus espacios: cambiar, crear o compartir"),
     ("ayuda", "Cómo usar el bot"),
+    ("limpiar", "Limpiar el chat"),
 ]
 ORDENES_ADMIN = [
     *ORDENES[:3],
     ("personas", "Compartir o quitar personas"),
     ("ajustes", "Propósito, privacidad y copias"),
-    ORDENES[3],
+    *ORDENES[3:],
     ("control", "Control: usuarios y nubes (con tu código)"),
 ]
-DESCRIPCION = "Tu archivo personal: envíame fotos, documentos o audios y los guardo cifrados."
+DESCRIPCION = "Tu archivo en la nube: guardo cifradas tus fotos, documentos y audios, en espacios."
 
 
 class ErrorDeFormato(ErrorDeCanal):
@@ -164,6 +165,12 @@ class CanalTelegram:
             await self._llamar("editMessageText", {**datos, "parse_mode": "HTML"})
         except ErrorDeFormato:
             await self._llamar("editMessageText", datos)
+
+    async def escribiendo(self, conversacion: str) -> None:
+        try:
+            await self._llamar("sendChatAction", {"chat_id": conversacion, "action": "typing"})
+        except ErrorDeCanal:
+            logging.getLogger(__name__).info("accion_no_enviada", exc_info=True)
 
     async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
         contenido = await asyncio.to_thread(ruta.read_bytes)

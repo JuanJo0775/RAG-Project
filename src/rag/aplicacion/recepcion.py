@@ -92,6 +92,8 @@ class Recepcion:
         guardable = mensaje
         if mensaje.texto and await self._pantallas.esperando_codigo(persona):
             guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
+        if mensaje.adjuntos:
+            await self._canal.escribiendo(mensaje.conversacion)
         admision = await self._bandeja.registrar(persona, guardable, mensaje.adjuntos)
         if not admision.nuevo:
             return False

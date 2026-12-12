@@ -45,6 +45,7 @@ class CanalFalso:
         self.editados: list[tuple[str, str]] = []
         self.nuevos: list[tuple[str, str]] = []  # solo los mensajes que se enviaron
         self.no_edita = False
+        self.acciones: list[str] = []  # conversaciones marcadas como «escribiendo»
         self.vistos: list[tuple[str, str]] = []  # enviados y editados, en orden
         self.entregados: list[tuple[str, str, bytes]] = []
         self.toques: list[str] = []
@@ -71,6 +72,9 @@ class CanalFalso:
         if menu:
             self.menus[conversacion] = [opcion for fila in menu for opcion in fila]
         return str(len(self.enviados))
+
+    async def escribiendo(self, conversacion: str) -> None:
+        self.acciones.append(conversacion)
 
     async def editar(
         self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()

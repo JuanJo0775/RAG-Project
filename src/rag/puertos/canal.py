@@ -24,6 +24,10 @@ class Canal(Protocol):
         self, conversacion: str, mensaje_id: str, texto: str, botones: Filas = ()
     ) -> None: ...
 
+    async def escribiendo(self, conversacion: str) -> None:
+        """Muestra «escribiendo…» mientras se trabaja; si falla no pasa nada."""
+        ...
+
     async def enviar_archivo(
         self, conversacion: str, ruta: Path, nombre: str, pie: str
     ) -> None: ...

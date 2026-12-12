@@ -11,7 +11,7 @@ from rag.aplicacion.menus import menu_de
 from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import gb
 from rag.dominio.espacios import DIAS_DE_PAPELERA, huella_de_codigo
-from rag.dominio.formato import esc, negrita
+from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona, Resumen
 from rag.puertos.canal import Canal, ErrorDeCanal
@@ -86,6 +86,7 @@ class PantallasDeEspacios:
             tipo = "compartido" if r.tipo == "compartido" else "privado"
             lineas.append(
                 f"{marca} {esc(r.nombre)} · {tipo} · {gb(r.ocupado_bytes)} de {gb(r.tamano_bytes)}"
+                f"\n{barra(r.ocupado_bytes, r.tamano_bytes)}"
             )
             if r.espacio_id != persona.espacio_id:
                 filas.append((Boton(f"Cambiar a {r.nombre[:30]}", f"esp:act:{r.espacio_id.hex}"),))

@@ -491,3 +491,18 @@ def test_un_aviso_a_la_administracion_que_falla_no_impide_la_entrada() -> None:
     escena.canal.sin_entrega = {ADMIN}
     escena.enviar("200", f"/start {codigo}")
     assert "200" in escena.directorio.personas
+
+
+def test_rqf66_estado_muestra_la_barra_de_uso() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.enviar(ADMIN, "📊 Estado")
+    assert "⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜" in escena.ultimo(ADMIN)
+
+
+def test_rqf66_recibir_un_archivo_marca_escribiendo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    assert escena.canal.acciones == []
+    escena.enviar(ADMIN, "", foto())
+    assert escena.canal.acciones == [ADMIN]

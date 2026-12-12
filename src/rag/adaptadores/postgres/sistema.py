@@ -27,9 +27,11 @@ from rag.puertos.espacios import LimiteExcedido
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
 
 
-async def _todas(url: str, consulta: LiteralString) -> list[tuple[Any, ...]]:
+async def _todas(
+    url: str, consulta: LiteralString, datos: tuple[object, ...] | None = None
+) -> list[tuple[Any, ...]]:
     async with await psycopg.AsyncConnection.connect(url) as c:
-        return await (await c.execute(consulta)).fetchall()
+        return await (await c.execute(consulta, datos)).fetchall()
 
 
 # Entra a un espacio quien es miembro, si el espacio no está en la papelera y su dueño no fue
@@ -191,6 +193,36 @@ async def proximo_contexto(url: str, ventana: timedelta) -> datetime | None:
         url,
         "SELECT min(" + _CUANDO_TOCA + ") FROM contexto c" + _CONTEXTO_LISTO,  # noqa: S608
         {"ventana": ventana},
+    )
+    return fila[0] if fila else None
+
+
+# A quien ya no está en el espacio, o no puede entrar, no se le recuerda nada de él (RNF-31).
+_RECORDABLES = (
+    " FROM pregunta p JOIN contexto c ON c.id = p.contexto_id"
+    " JOIN usuario u ON u.id = c.usuario_id AND u.estado = 'activo'"
+    " JOIN espacio e ON e.id = p.espacio_id"
+    " JOIN membresia m ON m.espacio_id = p.espacio_id AND m.usuario_id = c.usuario_id"
+    " AND m.baja IS NULL" + DUENO + " WHERE p.estado = 'abierta' AND NOT p.recordada" + ACCESO
+)
+
+
+async def preguntas_por_recordar(url: str, ahora: datetime) -> list[tuple[UUID, list[UUID]]]:
+    filas = await _todas(
+        url,
+        "SELECT p.espacio_id, array_agg(p.id)"
+        + _RECORDABLES  # noqa: S608 - textos fijos
+        + " AND p.creada <= %s - interval '7 days' GROUP BY p.espacio_id",
+        (ahora,),
+    )
+    return [(f[0], f[1]) for f in filas]
+
+
+async def proximo_recordatorio(url: str) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(p.creada) + interval '7 days'" + _RECORDABLES,  # noqa: S608 - textos fijos
+        (),
     )
     return fila[0] if fila else None
 
@@ -638,6 +670,7 @@ CONTENIDO = (
     "tanda",
     "recepcion",
     "contexto",
+    "pregunta",
     "relacion",
     "version",
     "elemento",

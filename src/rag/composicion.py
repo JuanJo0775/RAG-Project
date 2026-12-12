@@ -28,6 +28,7 @@ from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.rclone import CuentaRclone
@@ -132,7 +133,9 @@ def _analisis(
         datos.ia.verificador,
     )
     propia = IAGemini(datos.ia.organizar, cliente)
-    organizador = Organizador(organizacion, propia, canal, reloj, datos.ia.modelo)
+    organizador = Organizador(
+        organizacion, propia, canal, reloj, datos.ia.modelo, PreguntasPostgres(url)
+    )
     organiza = TrabajadorDeCola(organizador, reloj, "organizacion")
     # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
     entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
@@ -208,6 +211,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         espacios=EspaciosPostgres(url),
         despertar=mantenimiento.despertar,
         analiza=datos.ia is not None,
+        preguntas=PreguntasPostgres(url),
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),

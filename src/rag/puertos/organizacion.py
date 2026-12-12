@@ -54,11 +54,22 @@ class Ficha:
 
 
 @dataclass(frozen=True)
+class Pregunta:
+    """«¿Lo que se dijo es lo mismo que esto que ya había?»"""
+
+    id: UUID
+    dicho: str
+    entidad: Entidad
+    elementos: tuple[UUID, ...]  # al registrar, los archivos; guardada, sus elementos
+
+
+@dataclass(frozen=True)
 class Registro:
     fichas: tuple[Ficha, ...]
     entidades: tuple[Entidad, ...] = ()
     dimensiones: tuple[Dimension, ...] = ()
     alias: tuple[tuple[UUID, str], ...] = ()
+    preguntas: tuple[Pregunta, ...] = ()  # al volver de registrar, solo las que se abrieron
 
 
 class RepositorioDeOrganizacion(Protocol):

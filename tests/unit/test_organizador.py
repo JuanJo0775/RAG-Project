@@ -262,3 +262,19 @@ def test_lo_de_otro_archivo_del_envio_no_se_hereda_si_el_propio_dice_otra_cosa()
     )
     assert repo.registro is not None
     assert [len(f.valores) for f in repo.registro.fichas] == [1, 0]
+
+
+def test_rqf18_solo_una_pregunta_va_con_el_aviso() -> None:
+    otro = Entidad(uuid7(), "Ana Ficticia", None, "persona")
+    repo = Repositorio(FOTO, ACTA)
+    repo.del_espacio = Catalogo((ASIGNATURA,), (CASTELLANO, otro))
+    repo.material_ = Material("x", ("lengua castellana con Ana",), (FOTO, ACTA))
+    valores = (_valor("Lengua castellana"), _valor("Ana", clase="persona"))
+    propuestas = [_propuesta(n, "T", *valores) for n in ("n1", "n2")]
+    canal = _organizar(repo, IAFalsa({"elementos": propuestas}))
+    assert repo.registro is not None
+    assert [p.dicho for p in repo.registro.preguntas] == ["Lengua castellana", "Ana"]
+    assert repo.registro.preguntas[0].elementos == (FOTO.archivo_id, ACTA.archivo_id)
+    [(_, aviso)] = canal.nuevos
+    assert aviso.count("❓") == 1 and "1 más en /pendientes" in aviso
+    assert any(b.startswith("preg:s:") for b in canal.botones["100"])

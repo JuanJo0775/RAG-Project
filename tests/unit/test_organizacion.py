@@ -169,3 +169,18 @@ def test_un_simbolo_no_separa_un_grupo_y_la_palabra_propia_basta() -> None:
     assert aparece(("9B",), llano("asistencia 9°B"))
     assert aparece(("Boda Ramírez",), llano("el matrimonio de los Ramírez"))
     assert not aparece(("Torta de chocolate",), llano("una torta de vainilla"))
+
+
+def test_el_nucleo_compara_como_la_base_para_no_chocar_con_ella() -> None:
+    """Dos claves distintas aquí e iguales en la base harían fallar el envío para siempre."""
+    existente = Dimension(uuid7(), "Año lectivo")
+    hecho = resolver(Catalogo((existente,), ()), [_valor("2026", "año  lectivo.")])
+    assert hecho.dimensiones_nuevas == () and hecho.entidades_nuevas[0].dimension == existente.id
+    dos = resolver(Catalogo((), ()), [_valor("Ana", "Persona"), _valor("Luis", "persona:")])
+    assert [d.nombre for d in dos.dimensiones_nuevas] == ["Persona"]
+
+
+def test_un_nombre_o_una_dimension_sin_letras_no_se_guardan() -> None:
+    hecho = resolver(Catalogo((), ()), [_valor("!!!"), _valor("???"), _valor("Ana", "...")])
+    assert [e.nombre for e in hecho.entidades_nuevas] == ["Ana"]
+    assert hecho.dimensiones_nuevas == () and hecho.entidades_nuevas[0].dimension is None

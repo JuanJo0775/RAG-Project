@@ -260,7 +260,8 @@ class Organizador:
             else:
                 await self._repo.cerrar(contexto, "fallida", str(error))
         except Exception as error:
-            registro.warning("organizacion_fallida", exc_info=True)
+            # Sin la traza: un error de la base puede citar nombres de lo guardado.
+            registro.warning("organizacion_fallida", extra={"motivo": type(error).__name__})
             await self._reintentar(contexto, type(error).__name__)
 
     async def _reintentar(self, contexto: Contexto, motivo: str) -> None:

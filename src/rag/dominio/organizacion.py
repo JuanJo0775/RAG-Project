@@ -249,12 +249,15 @@ def resolver(
     dimensiones_libres: int = DIMENSIONES_NUEVAS_POR_ENVIO,
 ) -> Resolucion:
     entidades = list(catalogo.entidades)
-    dimensiones = {llano(d.nombre): d for d in catalogo.dimensiones}
+    dimensiones = {clave(d.nombre): d for d in catalogo.dimensiones}
     asignados: dict[UUID, Asignado] = {}
     nuevas: list[Entidad] = []
     nuevas_dimensiones: list[Dimension] = []
     alias: list[tuple[UUID, str]] = []
     for valor in valores:
+        if not clave(valor.nombre):  # solo signos: no hay nada que buscar
+            continue
+        eje = clave(valor.dimension)
         dicho = valor.origen != "inferido"
         estado = "confirmada" if dicho else "propuesta"
         entidad, como = _buscar(valor.nombre, valor.clase, entidades)
@@ -263,11 +266,11 @@ def resolver(
         elif como == "parecido":
             estado = "propuesta"
         if entidad is None:
-            dimension = dimensiones.get(llano(valor.dimension)) if valor.dimension else None
+            dimension = dimensiones.get(eje) if eje else None
             cabe = len(nuevas_dimensiones) < dimensiones_libres
-            if dimension is None and valor.dimension and dicho and cabe:
+            if dimension is None and eje and dicho and cabe:
                 dimension = Dimension(uuid7(), valor.dimension)
-                dimensiones[llano(valor.dimension)] = dimension
+                dimensiones[eje] = dimension
                 nuevas_dimensiones.append(dimension)
             destino = dimension.id if dimension else None
             entidad = Entidad(uuid7(), valor.nombre, destino, valor.clase)

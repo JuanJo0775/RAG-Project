@@ -1,7 +1,7 @@
 """Lo recibido y su cola de tareas sobre PostgreSQL (SDD §7, ADR-020)."""
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID, uuid7
 
@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.adaptadores.postgres.organizacion import VENTANA, unir_a_contexto
 from rag.dominio.analisis import clase_de
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Mensaje
@@ -93,9 +94,12 @@ async def _olvidar_nota(c: psycopg.AsyncConnection, tarea: Tarea) -> None:
 
 
 class BandejaPostgres:
-    def __init__(self, database_url: str, copias_por_defecto: int = 1) -> None:
+    def __init__(
+        self, database_url: str, copias_por_defecto: int = 1, ventana: timedelta = VENTANA
+    ) -> None:
         self._url = database_url
         self._copias = copias_por_defecto
+        self._ventana = ventana
 
     async def registrar(
         self, persona: Persona, mensaje: Mensaje, adjuntos: tuple[Adjunto, ...]
@@ -128,6 +132,13 @@ class BandejaPostgres:
             admitidos, rechazos = decidir(limites, ocupado, adjuntos)
             if admitidos:
                 tanda_id = await _tanda_abierta(c, persona.espacio_id, mensaje.conversacion)
+                contexto_id = await unir_a_contexto(
+                    c, persona.espacio_id, persona.usuario_id, mensaje.conversacion, self._ventana
+                )
+                await c.execute(
+                    "UPDATE recepcion SET contexto_id = %s WHERE id = %s",
+                    (contexto_id, recepcion_id),
+                )
             for adjunto in admitidos:
                 await c.execute(
                     "INSERT INTO tarea (id, espacio_id, recepcion_id, adjunto, tanda_id, reservado,"

@@ -1,0 +1,236 @@
+"""Contextos y lo organizado sobre PostgreSQL: cada espacio dentro de en_espacio (ADR-017)."""
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from uuid import UUID, uuid7
+
+import psycopg
+
+from rag.adaptadores.postgres import sistema
+from rag.adaptadores.postgres.conexion import en_espacio
+from rag.dominio.busqueda import HORA_LOCAL, llano
+from rag.dominio.organizacion import Catalogo, Dimension, Entidad
+from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Registro
+
+VENTANA = timedelta(minutes=5)  # sin envíos: se da por cerrado (AC-14)
+
+
+async def unir_a_contexto(
+    c: psycopg.AsyncConnection,
+    espacio_id: UUID,
+    usuario_id: UUID,
+    conversacion: str,
+    ventana: timedelta,
+) -> UUID:
+    """El contexto al que se suma lo que llega; los demás de la conversación se cierran."""
+    await c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (conversacion,))
+    cursor = await c.execute(
+        "UPDATE contexto SET ultimo = now() WHERE id = (SELECT id FROM contexto"
+        " WHERE usuario_id = %s AND conversacion = %s AND cerrado IS NULL"
+        " AND estado = 'pendiente' AND ultimo > now() - %s ORDER BY ultimo DESC LIMIT 1)"
+        " RETURNING id",
+        (usuario_id, conversacion, ventana),
+    )
+    fila = await cursor.fetchone()
+    nuevo = fila[0] if fila else uuid7()
+    await c.execute(
+        "UPDATE contexto SET cerrado = ultimo"
+        " WHERE conversacion = %s AND cerrado IS NULL AND id <> %s",
+        (conversacion, nuevo),
+    )
+    if not fila:
+        await c.execute(
+            "INSERT INTO contexto (id, espacio_id, usuario_id, conversacion)"
+            " VALUES (%s, %s, %s, %s)",
+            (nuevo, espacio_id, usuario_id, conversacion),
+        )
+    return UUID(str(nuevo))
+
+
+class OrganizacionPostgres:
+    def __init__(self, database_url: str, ventana: timedelta = VENTANA) -> None:
+        self._url = database_url
+        self._ventana = ventana
+
+    async def tomar(self, ahora: datetime) -> Contexto | None:
+        fila = await sistema.tomar_contexto(self._url, ahora, self._ventana)
+        return Contexto(*fila) if fila else None
+
+    async def proxima(self) -> datetime | None:
+        return await sistema.proximo_contexto(self._url, self._ventana)
+
+    async def permitido(self, espacio_id: UUID) -> bool:
+        async with en_espacio(self._url, espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT NOT sensible AND estado = 'activo' FROM espacio WHERE id = %s",
+                (espacio_id,),
+            )
+            fila = await cursor.fetchone()
+        return bool(fila and fila[0])
+
+    async def material(self, contexto: Contexto) -> Material:
+        async with en_espacio(self._url, contexto.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT coalesce(proposito, nombre) FROM espacio WHERE id = %s",
+                (contexto.espacio_id,),
+            )
+            proposito = await cursor.fetchone()
+            cursor = await c.execute(
+                "SELECT texto FROM recepcion WHERE contexto_id = %s AND texto <> ''"
+                " ORDER BY fecha, id",
+                (contexto.id,),
+            )
+            dicho = tuple(f[0] for f in await cursor.fetchall())
+            cursor = await c.execute(
+                "SELECT * FROM (SELECT DISTINCT ON (t.archivo_id) t.archivo_id,"
+                " t.adjunto ->> 'tipo', t.adjunto ->> 'nombre', coalesce(a.resumen, ''),"
+                " coalesce(a.texto, ''), r.fecha, t.id"
+                " FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id AND t.estado = 'hecha'"
+                " LEFT JOIN analisis a ON a.archivo_id = t.archivo_id"
+                " WHERE r.contexto_id = %s AND t.archivo_id IS NOT NULL"
+                " ORDER BY t.archivo_id, t.id) AS piezas ORDER BY 7",
+                (contexto.id,),
+            )
+            piezas = tuple(
+                Pieza(f[0], f[1], f[2], f[3], f[4], f[5].astimezone(HORA_LOCAL).date())
+                for f in await cursor.fetchall()
+            )
+        return Material(proposito[0] if proposito else "", dicho, piezas)
+
+    async def catalogo(self, espacio_id: UUID) -> Catalogo:
+        async with en_espacio(self._url, espacio_id) as c:
+            return await _catalogo(c)
+
+    async def registrar(
+        self, contexto: Contexto, aplicar: Callable[[Catalogo], Registro]
+    ) -> Registro | None:
+        espacio = contexto.espacio_id
+        async with en_espacio(self._url, espacio) as c:
+            # De a uno por espacio: dos envíos a la vez no crean la misma entidad dos veces.
+            await c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"org:{espacio}",))
+            cursor = await c.execute(
+                "UPDATE contexto SET estado = 'hecha', motivo = NULL, bloqueada_hasta = NULL"
+                " WHERE id = %s AND estado = 'en_curso' RETURNING id",
+                (contexto.id,),
+            )
+            if not await cursor.fetchone():
+                return None  # ya se hizo, o el espacio se vació entretanto
+            registro = aplicar(await _catalogo(c))
+            for dimension in registro.dimensiones:
+                await c.execute(
+                    "INSERT INTO dimension (id, espacio_id, nombre, llano) VALUES (%s, %s, %s, %s)",
+                    (dimension.id, espacio, dimension.nombre, _clave(dimension.nombre)),
+                )
+            for entidad in registro.entidades:
+                await c.execute(
+                    "INSERT INTO entidad (id, espacio_id, dimension_id, nombre, llano, clase)"
+                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    (
+                        entidad.id,
+                        espacio,
+                        entidad.dimension,
+                        entidad.nombre,
+                        _clave(entidad.nombre),
+                        entidad.clase,
+                    ),
+                )
+            for entidad_id, alias in registro.alias:
+                await c.execute(
+                    "UPDATE entidad SET alias = array_append(alias, %s),"
+                    " llano_alias = llano_alias || ' | ' || %s"
+                    " WHERE id = %s AND NOT %s = ANY (alias)",
+                    (alias, _clave(alias), entidad_id, alias),
+                )
+            for ficha in registro.fichas:
+                await _guardar(c, espacio, ficha)
+        return registro
+
+    async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
+        async with en_espacio(self._url, espacio_id) as c:
+            await c.execute(
+                "INSERT INTO uso_ia (espacio_id, modelo, tarea, fichas) VALUES (%s, %s, %s, %s)",
+                (espacio_id, modelo, tarea, fichas),
+            )
+
+    async def cerrar(self, contexto: Contexto, estado: str, motivo: str) -> None:
+        async with en_espacio(self._url, contexto.espacio_id) as c:
+            await c.execute(
+                "UPDATE contexto SET estado = %s, motivo = %s, bloqueada_hasta = NULL"
+                " WHERE id = %s",
+                (estado, motivo, contexto.id),
+            )
+
+    async def reintentar(self, contexto: Contexto, cuando: datetime, motivo: str) -> None:
+        async with en_espacio(self._url, contexto.espacio_id) as c:
+            await c.execute(
+                "UPDATE contexto SET estado = 'reintentar', no_antes_de = %s, motivo = %s,"
+                " bloqueada_hasta = NULL WHERE id = %s",
+                (cuando, motivo, contexto.id),
+            )
+
+    async def terminar_envio(self, espacio_id: UUID, conversacion: str) -> None:
+        async with en_espacio(self._url, espacio_id) as c:
+            await c.execute(
+                "UPDATE contexto SET cerrado = now() WHERE conversacion = %s AND cerrado IS NULL",
+                (conversacion,),
+            )
+
+
+def _clave(nombre: str) -> str:
+    return " ".join(llano(nombre).split())
+
+
+async def _catalogo(c: psycopg.AsyncConnection) -> Catalogo:
+    cursor = await c.execute("SELECT id, nombre FROM dimension ORDER BY creada, id")
+    dimensiones = tuple(Dimension(*f) for f in await cursor.fetchall())
+    cursor = await c.execute(
+        "SELECT e.id, e.nombre, e.dimension_id, e.clase, e.alias FROM entidad e"
+        " LEFT JOIN relacion r ON r.destino_id = e.id GROUP BY e.id"
+        " ORDER BY count(r.destino_id) DESC, e.creada, e.id"
+    )
+    return Catalogo(
+        dimensiones,
+        tuple(Entidad(f[0], f[1], f[2], f[3], tuple(f[4])) for f in await cursor.fetchall()),
+    )
+
+
+async def _guardar(c: psycopg.AsyncConnection, espacio_id: UUID, ficha: Ficha) -> None:
+    cursor = await c.execute(
+        "SELECT elemento_id FROM version WHERE archivo_id = %s", (ficha.archivo_id,)
+    )
+    fila = await cursor.fetchone()
+    elemento = fila[0] if fila else uuid7()
+    if not fila:  # un archivo que vuelve a llegar ya es un elemento: no se pisa
+        await c.execute(
+            "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen, fecha, precision,"
+            " fecha_origen, llano) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                elemento,
+                espacio_id,
+                ficha.titulo,
+                ficha.titulo_origen,
+                ficha.fecha,
+                ficha.precision,
+                ficha.fecha_origen,
+                ficha.llano,
+            ),
+        )
+        await c.execute(
+            "INSERT INTO version (elemento_id, espacio_id, archivo_id) VALUES (%s, %s, %s)",
+            (elemento, espacio_id, ficha.archivo_id),
+        )
+    for asignado, tipo in ficha.valores:
+        await c.execute(
+            "INSERT INTO relacion (espacio_id, origen_tipo, origen_id, tipo, destino_tipo,"
+            " destino_id, estado, confianza, evidencia)"
+            " VALUES (%s, 'elemento', %s, %s, 'entidad', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (
+                espacio_id,
+                elemento,
+                tipo,
+                asignado.entidad.id,
+                asignado.estado,
+                asignado.confianza,
+                asignado.evidencia,
+            ),
+        )

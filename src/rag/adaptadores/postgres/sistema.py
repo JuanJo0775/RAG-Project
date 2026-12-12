@@ -39,7 +39,7 @@ ACCESO = " AND e.estado = 'activo' AND coalesce(d.estado, 'activo') <> 'revocado
 
 
 async def _una(
-    url: str, consulta: LiteralString, datos: tuple[object, ...]
+    url: str, consulta: LiteralString, datos: tuple[object, ...] | dict[str, object]
 ) -> tuple[Any, ...] | None:
     async with await psycopg.AsyncConnection.connect(url) as c:
         cursor = await c.execute(consulta, datos)
@@ -150,6 +150,47 @@ async def proximo_analisis(url: str) -> datetime | None:
         " FROM analisis a JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo'"
         " WHERE a.estado IN ('pendiente', 'en_curso', 'reintentar')",
         (),
+    )
+    return fila[0] if fila else None
+
+
+# Un contexto se puede organizar cuando está cerrado y ya no falta guardar ni entender nada suyo.
+_CONTEXTO_LISTO = (
+    " JOIN espacio e ON e.id = c.espacio_id AND e.estado = 'activo'"
+    " WHERE c.estado IN ('pendiente', 'en_curso', 'reintentar') AND NOT EXISTS ("
+    "SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
+    " LEFT JOIN analisis a ON a.archivo_id = t.archivo_id WHERE r.contexto_id = c.id"
+    " AND (t.estado NOT IN ('hecha', 'rechazada')"
+    " OR a.estado IN ('pendiente', 'en_curso', 'reintentar')))"
+)
+_CUANDO_TOCA = (
+    "CASE WHEN c.estado = 'en_curso' THEN c.bloqueada_hasta"
+    " ELSE greatest(c.no_antes_de, coalesce(c.cerrado, c.ultimo + %(ventana)s)) END"
+)
+
+
+async def tomar_contexto(url: str, ahora: datetime, ventana: timedelta) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        # Solo se unen textos fijos de este módulo; los valores van aparte.
+        "WITH elegido AS (SELECT c.id FROM contexto c"  # noqa: S608
+        + _CONTEXTO_LISTO
+        + " AND "
+        + _CUANDO_TOCA
+        + " <= %(ahora)s ORDER BY c.no_antes_de, c.abierto FOR UPDATE OF c SKIP LOCKED LIMIT 1)"
+        " UPDATE contexto c SET estado = 'en_curso', intentos = c.intentos + 1,"
+        " cerrado = coalesce(c.cerrado, c.ultimo), bloqueada_hasta = %(hasta)s"
+        " FROM elegido, espacio e WHERE c.id = elegido.id AND e.id = c.espacio_id"
+        " RETURNING c.id, c.espacio_id, c.conversacion, c.intentos, e.sensible",
+        {"ahora": ahora, "ventana": ventana, "hasta": ahora + BLOQUEO_DE_TAREA},
+    )
+
+
+async def proximo_contexto(url: str, ventana: timedelta) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(" + _CUANDO_TOCA + ") FROM contexto c" + _CONTEXTO_LISTO,  # noqa: S608
+        {"ventana": ventana},
     )
     return fila[0] if fila else None
 
@@ -591,7 +632,20 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
 
 
 BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
-CONTENIDO = ("ajuste_copia", "tarea", "tanda", "recepcion", "copia", "archivo")
+CONTENIDO = (
+    "ajuste_copia",
+    "tarea",
+    "tanda",
+    "recepcion",
+    "contexto",
+    "relacion",
+    "version",
+    "elemento",
+    "entidad",
+    "dimension",
+    "copia",
+    "archivo",
+)
 RESTO = ("evento", "invitacion", "membresia")
 
 

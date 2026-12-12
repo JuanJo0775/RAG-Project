@@ -281,7 +281,7 @@ def test_rqf13_un_archivo_que_siempre_falla_deja_de_intentarse(tmp_path: Path) -
 
 def _zip(**partes: bytes) -> bytes:
     salida = io.BytesIO()
-    with zipfile.ZipFile(salida, "w") as paquete:
+    with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as paquete:
         for nombre, datos in partes.items():
             paquete.writestr(nombre.replace("__", "."), datos)
     return salida.getvalue()

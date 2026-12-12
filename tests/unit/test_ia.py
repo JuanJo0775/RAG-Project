@@ -121,3 +121,16 @@ def test_una_hoja_con_filas_lejanas_se_corta(tmp_path: Path) -> None:
     libro.save(tmp_path / "h.xlsx")
     texto = extraer_texto("hoja", tmp_path / "h.xlsx")
     assert "principio" in texto and "lejos" not in texto
+
+
+def test_un_zip_que_miente_sobre_su_tamano_se_rechaza(tmp_path: Path) -> None:
+    ruta = tmp_path / "mentira.docx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("word/document.xml", b"0" * 5_000_000)
+    datos = bytearray(ruta.read_bytes())
+    for firma, donde in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        inicio = datos.index(firma) + donde
+        datos[inicio : inicio + 4] = (10).to_bytes(4, "little")  # dice pesar 10 octetos
+    ruta.write_bytes(bytes(datos))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("word", ruta)

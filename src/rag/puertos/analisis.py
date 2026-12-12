@@ -24,6 +24,10 @@ class RepositorioDeAnalisis(Protocol):
         """Aparta el siguiente, de cualquier espacio, y cuenta el intento."""
         ...
 
+    async def permitido(self, espacio_id: UUID) -> bool:
+        """Si ahora mismo lo de ese espacio puede salir: ni sensible ni en la papelera."""
+        ...
+
     async def guardar(
         self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
     ) -> None:

@@ -8,7 +8,7 @@ import logging
 import tempfile
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,8 @@ registro = logging.getLogger(__name__)
 
 ESPERAS = tuple(timedelta(minutes=m) for m in (1, 5, 15, 60, 360))
 INTENTOS_DE_RESPUESTA = 3  # el modelo contestó mal: no es cosa de esperar para siempre
+# Unos dos días y medio de esperas: cubre un cupo diario agotado, no un archivo que tumba todo.
+INTENTOS_MAXIMOS = 15
 TEXTO_PARA_RESUMIR = 30_000
 MAXIMO_DE_TEXTO = 200_000
 LARGO_DE_RESUMEN = 200
@@ -111,6 +113,10 @@ def _campo(datos: Any, nombre: str) -> str:
     return valor.strip() if isinstance(valor, str) else ""
 
 
+class _Vetada(Exception):
+    """El espacio dejó de poder enviar nada mientras se trabajaba."""
+
+
 class _Incompleta(Exception):
     """El modelo no contestó como se le pidió."""
 
@@ -144,17 +150,21 @@ class Analizador:
         while (trabajo := await self._cola.tomar(self._reloj.ahora())) is not None:
             await self._hacer(trabajo)
 
-    async def proxima(self) -> Any:
+    async def proxima(self) -> datetime | None:
         return await self._cola.proxima()
 
     async def _hacer(self, trabajo: Trabajo) -> None:
         try:
             if trabajo.descartar:
                 await self._descartar(trabajo)
+            elif trabajo.intentos > INTENTOS_MAXIMOS:  # p. ej., el proceso cae con él
+                await self._cola.cerrar(trabajo, "fallida", "demasiados intentos")
             elif trabajo.sensible:  # DS-10
                 await self._cola.cerrar(trabajo, "omitida", "sensible")
             else:
                 await self._entender(trabajo)
+        except _Vetada:
+            await self._cola.cerrar(trabajo, "omitida", "sensible")
         except ErrorDeIA as error:
             registro.warning("ia_fallida", extra={"motivo": str(error)})
             if error.temporal:
@@ -206,6 +216,9 @@ class Analizador:
         modelo: str = "",
     ) -> Respuesta:
         modelo = modelo or self._modelo
+        # Justo antes de cada envío, no al tomar el trabajo: la marca puede cambiar entremedio.
+        if not await self._cola.permitido(trabajo.espacio_id):
+            raise _Vetada()
         respuesta = await self._ia.generar(instruccion, modelo, datos, mime)
         await self._cola.anotar_uso(trabajo.espacio_id, modelo, trabajo.clase, respuesta.fichas)
         return respuesta

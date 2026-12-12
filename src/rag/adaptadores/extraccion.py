@@ -1,16 +1,21 @@
 """Texto de Word, Excel y texto plano, sin IA (C04 §6)."""
 
+import os
+import struct
 import zipfile
+import zlib
 from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
+from typing import BinaryIO
 
 import docx
 import openpyxl  # type: ignore[import-untyped]
 
 MAXIMO_DE_TEXTO = 200_000  # caracteres por archivo: la base gratuita no es infinita
 # Un Word o un Excel es un ZIP: poco en disco puede ser enorme al abrirlo (hay 512 MB).
-MAXIMO_DESCOMPRIMIDO = 30 * 1024 * 1024
+MAXIMO_DESCOMPRIMIDO = 20 * 1024 * 1024  # el XML ocupa varias veces más en memoria
+TROZO = 65_536
 MAXIMO_DE_PARTES = 2000
 MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
 MAXIMO_DE_COLUMNAS = 100
@@ -20,11 +25,49 @@ class DocumentoExcesivo(ValueError):
     """Al abrirlo ocuparía demasiado: se conserva sin leer."""
 
 
+def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
+    """Descomprime por trozos y cuenta: lo que el ZIP declara puede ser mentira."""
+    if parte.compress_type == zipfile.ZIP_STORED:
+        return parte.compress_size
+    if parte.compress_type != zipfile.ZIP_DEFLATED:
+        raise DocumentoExcesivo()
+    archivo.seek(parte.header_offset)
+    cabecera = archivo.read(30)
+    largo_nombre, largo_extra = struct.unpack("<HH", cabecera[26:30])
+    archivo.seek(largo_nombre + largo_extra, os.SEEK_CUR)
+    descompresor = zlib.decompressobj(-zlib.MAX_WBITS)
+    pendiente, peso = parte.compress_size, 0
+    while pendiente > 0 and not descompresor.eof:
+        entrada = archivo.read(min(pendiente, TROZO))
+        if not entrada:
+            break
+        pendiente -= len(entrada)
+        while True:
+            salida = descompresor.decompress(entrada, TROZO)
+            peso += len(salida)
+            if peso > tope:
+                raise DocumentoExcesivo()
+            entrada = descompresor.unconsumed_tail
+            if not entrada and len(salida) < TROZO:
+                break
+    return peso
+
+
 def _comprobar_tamano(ruta: Path) -> None:
     with zipfile.ZipFile(ruta) as paquete:
         partes = paquete.infolist()
-    if len(partes) > MAXIMO_DE_PARTES or sum(p.file_size for p in partes) > MAXIMO_DESCOMPRIMIDO:
+    if len(partes) > MAXIMO_DE_PARTES:
         raise DocumentoExcesivo()
+    total = 0
+    try:
+        with ruta.open("rb") as archivo:
+            for parte in partes:
+                peso = _peso_real(archivo, parte, MAXIMO_DESCOMPRIMIDO - total)
+                total += peso
+                if peso != parte.file_size or total > MAXIMO_DESCOMPRIMIDO:
+                    raise DocumentoExcesivo()
+    except struct.error, zlib.error:
+        raise DocumentoExcesivo() from None
 
 
 def _word(ruta: Path) -> Iterator[str]:

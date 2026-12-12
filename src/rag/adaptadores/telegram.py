@@ -51,7 +51,9 @@ def _adjuntos(mensaje: dict[str, Any]) -> list[Adjunto]:
             if str(dato.get("mime_type", "")).startswith("video/"):
                 tipo = "video"
             nombre = dato.get("file_name") or por_defecto.format(numero)
-            return [Adjunto(tipo, dato["file_id"], nombre, dato.get("file_size", 0))]
+            duracion = int(dato.get("duration") or 0)
+            tamano = dato.get("file_size", 0)
+            return [Adjunto(tipo, dato["file_id"], nombre, tamano, duracion=duracion)]
     return []
 
 

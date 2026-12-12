@@ -43,6 +43,11 @@ class ColaFalsa:
         self.descartados: list[UUID] = []
         self.usos: list[tuple[str, str, int]] = []
         self.falta = False
+        self.permitidos = 1000  # cuántos envíos quedan antes de volverse sensible
+
+    async def permitido(self, espacio_id: UUID) -> bool:
+        self.permitidos -= 1
+        return self.permitidos >= 0
 
     async def tomar(self, ahora: datetime) -> Trabajo | None:
         return self.trabajos.pop(0) if self.trabajos else None
@@ -250,3 +255,22 @@ def test_rqf10_un_formato_que_la_ia_no_admite_o_un_documento_roto(tmp_path: Path
     escena.correr()
     assert escena.cola.cerrados[gif] == ("omitida", "formato")
     assert escena.cola.cerrados[roto] == ("fallida", "ilegible")
+
+
+def test_rnf30_si_se_marca_sensible_a_mitad_no_se_envia_nada_mas(tmp_path: Path) -> None:
+    escena = Escena(_segmentos())  # la primera escucha; después se marca sensible
+    escena.cola.permitidos = 1
+    audio = escena.poner("audio", "voz.wav", _wav(10), tmp_path)
+    escena.correr()
+    assert escena.cola.cerrados[audio] == ("omitida", "sensible")
+    assert len(escena.ia.pedidos) == 1 and escena.cuenta.objetos
+    assert escena.cola.descartados == []
+
+
+def test_rqf13_un_archivo_que_siempre_falla_deja_de_intentarse(tmp_path: Path) -> None:
+    escena = Escena()
+    foto = escena.poner("imagen", "a.jpg", b"\xff\xd8\xff a", tmp_path, intentos=16)
+    audio = escena.poner("audio", "v.wav", _wav(1), tmp_path, intentos=40, descartar=True)
+    escena.correr()
+    assert escena.cola.cerrados[foto] == ("fallida", "demasiados intentos")
+    assert escena.ia.pedidos == [] and escena.cola.descartados == [audio]  # borrar sí termina

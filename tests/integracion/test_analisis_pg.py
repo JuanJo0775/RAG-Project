@@ -61,10 +61,10 @@ def test_rqf07_lo_conservado_queda_en_cola_y_se_guarda_lo_entendido(base: str) -
         assert (trabajo.archivo_id, trabajo.clase, trabajo.nombre) == (archivo, "pdf", "Acta.pdf")
         assert (trabajo.sensible, trabajo.descartar, trabajo.duracion) == (False, False, 7)
         assert await repo.tomar(_ahora()) is None
-        assert await repo.queda_algo(persona.espacio_id, "1") is True
+        assert await repo.queda_algo(persona.espacio_id, "100") is True
         await repo.guardar(trabajo, "Sobre el taller", "La reunión es en JULIO", False, None)
         await repo.anotar_uso(persona.espacio_id, "modelo-x", "pdf", 12)
-        assert await repo.queda_algo(persona.espacio_id, "1") is False
+        assert await repo.queda_algo(persona.espacio_id, "100") is False
         detalle = await catalogo.detalle(persona, archivo)
         assert detalle is not None and detalle.resumen == "Sobre el taller"
         assert detalle.texto == "La reunión es en JULIO" and not detalle.descartado
@@ -134,7 +134,9 @@ def test_adr014_otro_espacio_no_ve_lo_entendido_y_lo_sensible_se_marca(base: str
         persona = await _persona(base)
         repo, catalogo = AnalisisPostgres(base), CatalogoPostgres(base)
         archivo = await _guardar(base, persona, "a.pdf", "documento", "1")
+        assert await repo.permitido(persona.espacio_id) is True
         await DirectorioPostgres(base).marcar_sensible(persona, True)
+        assert await repo.permitido(persona.espacio_id) is False
         trabajo = await _tomar(repo)
         assert trabajo.sensible is True
         await repo.guardar(trabajo, "secreto", "secreto", False, None)

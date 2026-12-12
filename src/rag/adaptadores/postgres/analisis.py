@@ -17,6 +17,15 @@ class AnalisisPostgres:
         fila = await sistema.tomar_analisis(self._url, ahora)
         return Trabajo(*fila) if fila else None
 
+    async def permitido(self, espacio_id: UUID) -> bool:
+        async with en_espacio(self._url, espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT NOT sensible AND estado = 'activo' FROM espacio WHERE id = %s",
+                (espacio_id,),
+            )
+            fila = await cursor.fetchone()
+        return bool(fila and fila[0])
+
     async def guardar(
         self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
     ) -> None:

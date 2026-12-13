@@ -12,6 +12,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Mm, Pt, RGBColor
 from fpdf import FPDF
+from fpdf.enums import Align
 from openpyxl import Workbook  # type: ignore[import-untyped]
 from openpyxl.styles import Font  # type: ignore[import-untyped]
 
@@ -254,7 +255,7 @@ class Word:
                 hoja.escribir(bloque.texto, TAMANO, "B", antes=3)
             elif bloque.imagen:
                 try:
-                    hoja.image(str(bloque.imagen), x="C", w=110, h=110, keep_aspect_ratio=True)
+                    hoja.image(str(bloque.imagen), x=Align.C, w=110, h=110, keep_aspect_ratio=True)
                 except Exception:  # una imagen dañada no debe tumbar el informe
                     registro.warning("imagen_no_insertada", exc_info=True)
                     continue

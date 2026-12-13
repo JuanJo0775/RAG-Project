@@ -116,6 +116,7 @@ class PantallasDeArchivos:
         self._significado = significado
         self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
         self.borra = False  # hay papelera: la ficha ofrece borrar
+        self.renombra_temas = False
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -296,6 +297,8 @@ class PantallasDeArchivos:
         pagina, total = _paginas(len(lista), SUELTOS, pagina)
         filas = [_fila(g) for g in lista[pagina * SUELTOS : (pagina + 1) * SUELTOS]]
         filas += _flechas(f"arc:tema:{clave}", pagina, total)
+        if self.renombra_temas:
+            filas.append((Boton("✏️ Renombrar tema", f"tem:{clave}"),))
         filas.append((Boton("⬅️ Temas", "arc:temas:0"),))
         nombres = await self._catalogo.nombres_de_temas(persona)
         titulo = negrita(f"🏷 {nombres.get(tema, '')}") + f" · {len(lista)}"

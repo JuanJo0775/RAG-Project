@@ -47,6 +47,7 @@ from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
+from rag.adaptadores.postgres.temas import TemasPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
@@ -380,6 +381,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         exportacion=ExportacionPostgres(url),
         pines=PinesPostgres(url),
         papelera=PapeleraPostgres(url),
+        temas=TemasPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,

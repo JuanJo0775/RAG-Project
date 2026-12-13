@@ -1411,3 +1411,89 @@ async def purgar_archivo(url: str, espacio_id: UUID, archivo_id: UUID) -> None:
                 (archivo_id,),
             )
         await c.execute("DELETE FROM archivo WHERE id = %s", (archivo_id,))
+
+
+# Temas (ADR-043). Aquí porque unir también mueve lo de archivos que están en la papelera, que la
+# aplicación no ve. Cada sentencia va acotada a su espacio.
+_RECORDAR = (
+    "UPDATE entidad SET alias = array_append(alias, %(nombre)s),"
+    " llano_alias = llano_alias || ' | ' || %(llano)s"
+    " WHERE id = %(tema)s AND espacio_id = %(espacio)s AND NOT %(nombre)s = ANY (alias)"
+)
+
+
+async def tema_llamado(
+    url: str, espacio_id: UUID, tema: UUID, llano: str
+) -> tuple[UUID, str] | None:
+    fila = await _una(
+        url,
+        "SELECT id, nombre FROM entidad WHERE espacio_id = %s AND id <> %s AND llano = %s LIMIT 1",
+        (espacio_id, tema, llano),
+    )
+    return (fila[0], str(fila[1])) if fila else None
+
+
+async def renombrar_tema(url: str, persona: Persona, tema: UUID, nombre: str, llano: str) -> bool:
+    espacio = persona.espacio_id
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        antes = await (
+            await c.execute(
+                "SELECT nombre, llano FROM entidad WHERE id = %s AND espacio_id = %s FOR UPDATE",
+                (tema, espacio),
+            )
+        ).fetchone()
+        if antes is None:
+            return False
+        await c.execute(
+            "UPDATE entidad SET nombre = %s, llano = %s WHERE id = %s", (nombre, llano, tema)
+        )
+        # Lo que llegue con el nombre de antes sigue cayendo aquí.
+        datos = {"tema": tema, "espacio": espacio, "nombre": antes[0], "llano": antes[1]}
+        await c.execute(_RECORDAR, datos)
+        await anotar_evento(c, espacio, persona.usuario_id, "renombrar_tema", tema, "entidad")
+    return True
+
+
+async def unir_temas(url: str, persona: Persona, tema: UUID, destino: UUID) -> bool:
+    datos = {"tema": tema, "destino": destino, "espacio": persona.espacio_id}
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        cursor = await c.execute(
+            "SELECT id, nombre, llano, alias FROM entidad WHERE espacio_id = %(espacio)s"
+            " AND id IN (%(tema)s, %(destino)s) ORDER BY id FOR UPDATE",
+            datos,
+        )
+        hallados = {f[0]: (f[1], f[2], f[3]) for f in await cursor.fetchall()}
+        if tema == destino or len(hallados) != 2:
+            return False
+        nombre, llano, alias = hallados[tema]
+        for sentencia in (
+            # Lo que solo estaba quitado en el destino vuelve si en el otro seguía puesto.
+            "UPDATE relacion t SET estado = s.estado, autor = s.autor FROM relacion s"
+            " WHERE t.espacio_id = %(espacio)s AND s.espacio_id = t.espacio_id"
+            " AND t.destino_id = %(destino)s AND s.destino_id = %(tema)s"
+            " AND t.origen_id = s.origen_id AND t.tipo = s.tipo"
+            " AND t.estado = 'rechazada' AND s.estado <> 'rechazada'",
+            "DELETE FROM relacion s WHERE s.espacio_id = %(espacio)s AND s.destino_id = %(tema)s"
+            " AND EXISTS (SELECT 1 FROM relacion t WHERE t.espacio_id = s.espacio_id"
+            " AND t.destino_id = %(destino)s AND t.origen_id = s.origen_id AND t.tipo = s.tipo)",
+            "UPDATE relacion SET destino_id = %(destino)s"
+            " WHERE espacio_id = %(espacio)s AND destino_id = %(tema)s",
+            "UPDATE pregunta SET estado = 'descartada' WHERE espacio_id = %(espacio)s"
+            " AND estado = 'abierta' AND objetivo = %(tema)s",
+            "DELETE FROM entidad WHERE espacio_id = %(espacio)s AND id = %(tema)s",
+        ):
+            await c.execute(sentencia, datos)
+        for otro in (nombre, *alias):
+            await c.execute(
+                _RECORDAR,
+                {
+                    "tema": destino,
+                    "espacio": persona.espacio_id,
+                    "nombre": otro,
+                    "llano": llano if otro == nombre else otro.lower(),
+                },
+            )
+        await anotar_evento(
+            c, persona.espacio_id, persona.usuario_id, "unir_temas", destino, "entidad"
+        )
+    return True

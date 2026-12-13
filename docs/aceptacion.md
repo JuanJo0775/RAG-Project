@@ -52,6 +52,8 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 18 | A: /exportar | Recibe los datos del espacio | RQF-47 |
 | 19 | A: 🗑 Borrar en una ficha, y después 📂 Espacios → 🗂 Archivos borrados | Desaparece de todo y se puede recuperar | RQF-70 |
 | 20 | B: intenta borrar algo que envió A | No puede | RQF-70 |
+| 21 | A: 📁 Mis archivos → Por tema → ✏️ Renombrar tema, y pone el nombre de otro | Pregunta si los une | RQF-71 |
+| 22 | A: 📂 Espacios → ✏️ Cambiar nombre | El espacio queda con el nombre nuevo | RQF-72 |
 
 ## 2. Piloto (4 semanas)
 

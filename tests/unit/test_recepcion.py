@@ -5,7 +5,7 @@ import itertools
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.adaptadores.postgres.comunes import PERMISOS
@@ -30,6 +30,7 @@ from tests.unit.dobles_canal import (
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
+    TemasFalso,
 )
 
 ADMIN = "100"
@@ -57,6 +58,7 @@ class Escena:
         self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
         self.papelera = PapeleraFalsa(self.catalogo)
+        self.temas = TemasFalso(self.catalogo)
         pantallas = Pantallas(
             self.directorio,
             self.catalogo,
@@ -69,6 +71,7 @@ class Escena:
             analiza=analiza,
             pines=self.pines,
             papelera=self.papelera,
+            temas=self.temas,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -587,9 +590,7 @@ def test_rqf66_recibir_un_archivo_marca_escribiendo() -> None:
 def test_rqf66_limpiar_pide_confirmacion_y_avisa_el_limite() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
-    escena.enviar(ADMIN, "⚙️ Ajustes")
-    assert "limpiar" in escena.canal.botones[ADMIN]
-    escena.tocar(ADMIN, "limpiar")
+    escena.enviar(ADMIN, "/limpiar")
     assert "48" in escena.ultimo(ADMIN) and "limpiar_si" in escena.canal.botones[ADMIN]
     assert escena.canal.lotes == []  # todavía no borra nada
 
@@ -734,3 +735,75 @@ def test_rqf70_un_invitado_no_borra_lo_de_otro() -> None:
     escena.papelera.enviado_por[archivo] = escena.directorio.personas["200"].usuario_id
     escena.tocar("200", f"borsi:{archivo.hex}")
     assert archivo in escena.papelera.borrados
+
+
+def _con_dos_temas(escena: Escena) -> tuple[UUID, UUID]:
+    propios = _muchos(escena, 2)
+    uno, otro = uuid7(), uuid7()
+    escena.catalogo.llamados.update({uno: "Tayer", otro: "Curso"})
+    escena.catalogo.temas_ = {propios[0].archivo_id: {uno}, propios[1].archivo_id: {otro}}
+    return uno, otro
+
+
+def test_rqf71_un_tema_se_renombra_y_con_el_nombre_de_otro_se_unen() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    uno, otro = _con_dos_temas(escena)
+    escena.tocar(ADMIN, f"arc:tema:{uno.hex}:0")
+    assert f"tem:{uno.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    assert "nombre nuevo" in escena.ultimo(ADMIN)
+    escena.enviar(ADMIN, "Taller")
+    assert escena.catalogo.llamados[uno] == "Taller" and "Taller" in escena.ultimo(ADMIN)
+
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    escena.enviar(ADMIN, "curso")
+    assert "Los uno" in escena.ultimo(ADMIN) and uno in escena.catalogo.llamados  # pregunta antes
+    escena.tocar(ADMIN, "temsi")
+    assert uno not in escena.catalogo.llamados and "Curso" in escena.ultimo(ADMIN)
+    assert all(suyos == {otro} for suyos in escena.catalogo.temas_.values())
+
+
+def test_rqf71_renombrar_un_tema_se_puede_cancelar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    uno, _ = _con_dos_temas(escena)
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    escena.tocar(ADMIN, "temno")
+    escena.enviar(ADMIN, "doc0")
+    assert escena.catalogo.llamados[uno] == "Tayer" and escena.temas.pendientes == {}
+
+
+def test_rqf72_el_dueno_cambia_el_nombre_del_espacio() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "esp:ver")
+    assert "esp:renombrar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "esp:renombrar")
+    escena.enviar(ADMIN, "Curso de cuento")
+    assert "Curso de cuento" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "esp:ver")
+    assert "Curso de cuento" in escena.ultimo(ADMIN)
+
+
+def test_rqf15_lo_escrito_con_un_proposito_pendiente_se_puede_buscar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    _muchos(escena, 1)
+    escena.enviar(ADMIN, "doc0")
+    assert "prop_buscar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "prop_buscar")
+    assert "doc0" in escena.ultimo(ADMIN) and "resultado" in escena.ultimo(ADMIN)
+    assert escena.espacio().borrador is None  # type: ignore[attr-defined]
+    assert escena.espacio().proposito is None  # type: ignore[attr-defined]
+
+
+def test_rqf66_limpiar_no_esta_entre_los_ajustes_del_espacio() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "aj")
+    assert "limpiar" not in escena.canal.botones[ADMIN]

@@ -379,8 +379,8 @@ class Pantallas:
             await self._decir(mensaje, SOLO_ADMINISTRACION)
         elif accion in ("arc", "arch", "pag"):
             await self._archivos.toque(persona, mensaje, accion, resto)
-        elif accion == "ver":
-            await self._entregar(persona, mensaje, resto)
+        elif accion in ("ver", "orig"):  # la ficha primero; el original, al pedirlo
+            await (self._ficha if accion == "ver" else self._entregar)(persona, mensaje, resto)
         elif accion == "intro":
             if self._espacios and persona.rol == ADMINISTRADOR:
                 await self._espacios.introduccion(persona, mensaje, resto)
@@ -447,6 +447,13 @@ class Pantallas:
             if guardado.archivo_id == buscado:
                 return guardado
         return None
+
+    async def _ficha(self, persona: Persona, mensaje: Mensaje, identificador: str) -> None:
+        guardado = await self._buscar(persona, identificador)
+        if guardado is None:
+            return
+        await self._archivos.ficha(persona, mensaje, guardado)
+        await self._ligar(persona, mensaje, guardado, mensaje.id)
 
     async def _entregar(self, persona: Persona, mensaje: Mensaje, identificador: str) -> None:
         guardado = await self._buscar(persona, identificador)

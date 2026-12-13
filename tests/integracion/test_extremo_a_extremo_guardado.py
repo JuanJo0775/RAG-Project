@@ -106,7 +106,7 @@ def test_rqf11_todo_lo_guardado_vuelve_byte_por_byte(
         archivos: dict[str, UUID] = dict(filas)
         for clave, contenido in ENVIOS.items():
             antes = len(chat.entregados)
-            chat.tocar("100", f"ver:{archivos[clave].hex}")
+            chat.tocar("100", f"orig:{archivos[clave].hex}")
             limite = time.monotonic() + 90
             while len(chat.entregados) == antes and time.monotonic() < limite:
                 time.sleep(0.05)

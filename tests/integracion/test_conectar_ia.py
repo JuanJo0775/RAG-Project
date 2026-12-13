@@ -18,6 +18,7 @@ from rag.adaptadores.oauth import OAuth
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
+from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
@@ -299,5 +300,16 @@ def test_rqf37_oauth_con_pkce_como_lo_pide_un_chat(base: str) -> None:
         assert (await montaje.mcp(nuevos["access_token"], "ping")).status_code == 200
         await montaje.acceso.revocar(persona)
         assert (await montaje.mcp(nuevos["access_token"], "ping")).status_code == 401
+
+    ejecutar(caso())
+
+
+def test_rqf37_buscar_con_texto_anota_el_gasto_de_ia_aunque_el_chat_solo_lea(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        with solo_lectura():  # como atiende el servidor a un chat externo
+            await OrganizacionPostgres(base).anotar_uso(persona.espacio_id, "m", "consultar", 5)
+        with psycopg.connect(base) as c:
+            assert c.execute("SELECT fichas FROM uso_ia").fetchall() == [(5,)]
 
     ejecutar(caso())

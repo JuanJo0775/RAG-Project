@@ -32,6 +32,7 @@ from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
+from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
@@ -86,7 +87,9 @@ AYUDA_IA = (
     "📝 Pídeme «hazme el informe de julio» (añade «con evidencias» para el paquete) o "
     "«hazme la tabla de julio».\n"
     "🔌 Para usar Claude, ChatGPT u otra IA: en Espacios, «Conectar una IA», o pídeme «el "
-    "informe de julio para mi IA»."
+    "informe de julio para mi IA».\n"
+    "📐 Añade «con la plantilla resumen» (o actividades, cronología). Para la tuya, guarda un "
+    "archivo o nota llamado «plantilla colegio» y pide «con el formato colegio»."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -135,6 +138,7 @@ class Pantallas:
         self._archivos = PantallasDeArchivos(
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
+        plantillas = Plantillas(catalogo, lectura_externa.fuentes) if lectura_externa else None
         self._informes = (
             PantallasDeInformes(
                 informes,
@@ -144,6 +148,7 @@ class Pantallas:
                 catalogo,
                 documentos,
                 despertar,
+                plantillas,
             )
             if informes and documentos
             else None
@@ -156,8 +161,9 @@ class Pantallas:
                 accesos,
                 almacen,
                 url_publica or "",
+                plantillas,
             )
-            if accesos and lectura_externa
+            if accesos and lectura_externa and plantillas
             else None
         )
         self._conexion = (

@@ -54,6 +54,7 @@ from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
+from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.recepcion import Recepcion
 from rag.aplicacion.significado import Significado
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
@@ -168,8 +169,9 @@ def _analisis(
     entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
 
     informes = InformesPostgres(url)
+    plantillas = Plantillas(CatalogoPostgres(url), AccesoExternoPostgres(url).fuentes)
     informa = TrabajadorDeCola(
-        Informador(informes, propia, Word(), almacen, canal, reloj, datos.ia.modelo),
+        Informador(informes, propia, Word(), almacen, canal, reloj, datos.ia.modelo, plantillas),
         reloj,
         "informes",
     )

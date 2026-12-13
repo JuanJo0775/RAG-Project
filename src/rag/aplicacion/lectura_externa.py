@@ -4,6 +4,7 @@ Se entregan fragmentos con su lugar para poder citar; lo sensible nunca sale (DS
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -11,8 +12,9 @@ from uuid import UUID
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import NoRecuperable
 from rag.aplicacion.pantallas_paquete import Originales, seguro
+from rag.aplicacion.plantillas import Plantillas
 from rag.dominio.archivo import Guardado
-from rag.dominio.busqueda import recientes
+from rag.dominio.busqueda import llano, recientes
 from rag.dominio.fragmentos import mejores, partir
 from rag.dominio.informe import Fuente
 from rag.dominio.persona import Persona
@@ -65,6 +67,7 @@ class Lectura:
         acceso: AccesoExterno,
         originales: Originales,
         base: str,
+        plantillas: Plantillas,
     ) -> None:
         self._lectura = lectura
         self._catalogo = catalogo
@@ -72,6 +75,7 @@ class Lectura:
         self._acceso = acceso
         self._originales = originales
         self._base = base
+        self.plantillas = plantillas
 
     async def _encontrados(
         self, persona: Persona, consulta: str
@@ -194,10 +198,24 @@ class Lectura:
             return None
         return destino, nombre
 
-    async def documento(self, persona: Persona, consulta: str) -> tuple[str, int]:
+    async def formatos(self, persona: Persona, nombre: str = "") -> dict[str, Any]:
+        """Sin nombre, las que hay; con nombre, lo que pide esa plantilla."""
+        if not nombre:
+            return {"plantillas": await self.plantillas.nombres(persona)}
+        plantilla = await self.plantillas.hallar(persona, nombre)
+        if plantilla is None:
+            raise NoEncontrado
+        return asdict(plantilla)
+
+    async def documento(
+        self, persona: Persona, consulta: str, formato: str = ""
+    ) -> tuple[str, int]:
         """Un texto para subir a cualquier chat, con sus fuentes y cómo citarlas."""
         fuentes, anteriores, ocultos = await self._encontrados(persona, consulta)
+        fuentes = [f for f in fuentes if not formato or "plantilla" not in llano(f.titulo)]
         lineas = ["# Fuentes", "", f"Pedido: {consulta or 'lo más reciente'}", "", REGLAS, ""]
+        if formato and (plantilla := await self.plantillas.hallar(persona, formato)):
+            lineas += [f"## Formato: {plantilla.nombre}", "", plantilla.instrucciones, ""]
         if avisos := await self._avisos(persona, fuentes):
             lineas += ["## Avisos", "", *(f"- {a}" for a in avisos), ""]
         gastado, puestas = 0, 0

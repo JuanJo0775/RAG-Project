@@ -101,6 +101,7 @@ class Registro:
     alias: tuple[tuple[UUID, str], ...] = ()
     preguntas: tuple[Pregunta, ...] = ()  # al volver de registrar, solo las que se abrieron
     notas: tuple[str, ...] = ()  # lo que cambió sin preguntar, para el aviso
+    avisos: tuple[str, ...] = ()  # lo que cambió en cómo trabaja, no en un archivo concreto
 
 
 class RepositorioDeOrganizacion(Protocol):

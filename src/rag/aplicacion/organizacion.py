@@ -355,7 +355,8 @@ def _armar(
         tuple(dimensiones),
         tuple(alias),
         preguntas,
-        (*evolucion.notas, *(_AHORA_PREGUNTO[tipo] for tipo in previos.recien)),
+        tuple(evolucion.notas),
+        avisos=tuple(_AHORA_PREGUNTO[tipo] for tipo in previos.recien),
     )
     enviados = {pieza.archivo_id: pieza.enviado for _, pieza in _numeradas(material)}
     return con_prudencia(registro, previos.preguntar, enviados)
@@ -419,6 +420,7 @@ def _aviso(hecho: Registro, catalogo: Catalogo) -> str:
     for eje, valores in temas.items():
         lineas.append(f"{esc(eje)}: {esc(', '.join(valores.values()))}")
     lineas += [f"🔄 {esc(nota)}" for nota in hecho.notas]
+    lineas += [f"🙋 {aviso}" for aviso in hecho.avisos]
     return "\n".join(lineas)
 
 

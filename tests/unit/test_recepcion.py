@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
+from rag.adaptadores.postgres.comunes import PERMISOS
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
@@ -15,6 +16,7 @@ from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
+from rag.dominio.persona import ADMINISTRADOR, MIEMBRO
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
     AdministracionFalsa,
@@ -670,3 +672,13 @@ def test_rqf12_la_busqueda_dice_que_archivo_de_dentro_del_zip_lo_nombra() -> Non
     escena.enviar("200", "rubrica")
     assert "📦 Dentro de «" in escena.ultimo("200")
     assert "Rúbrica.docx" in escena.ultimo("200") and "notas.txt" not in escena.ultimo("200")
+
+
+def test_rqf50_el_miembro_usa_el_espacio_y_solo_la_administracion_depura_y_administra() -> None:
+    uso = {"consultar", "incorporar", "corregir", "exportar"}
+    assert set(PERMISOS[MIEMBRO]) == uso  # DS-02: seis permisos por espacio
+    assert set(PERMISOS[ADMINISTRADOR]) == uso | {"depurar", "administrar"}
+    escena = Escena().con_miembro()
+    for orden in ("/ajustes", "/invitar", "/personas", "/revocar", "/sensible"):
+        escena.enviar("200", orden)
+        assert "administración" in escena.ultimo("200"), orden

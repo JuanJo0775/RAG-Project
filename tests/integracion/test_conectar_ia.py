@@ -19,6 +19,7 @@ from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
+from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
@@ -333,6 +334,8 @@ def test_rqf12_cada_archivo_de_un_zip_se_cita_por_su_nombre(base: str) -> None:
         leido = _cuerpo((await montaje.herramienta(clave, "leer_elemento", id=archivo))[0])
         assert leido["contiene"] == ["acta.txt", "lista.txt"]
         assert [p["lugar"] for p in leido["fragmentos"]] == ["acta.txt", "lista.txt"]
+        exportado = await ExportacionPostgres(base).filas(persona)  # RQF-47
+        assert len(exportado["contenido"]) == 2
         with psycopg.connect(base) as c:  # al borrar el ZIP se va lo de dentro
             assert c.execute(
                 "SELECT confdeltype FROM pg_constraint WHERE conrelid = 'contenido'::regclass"

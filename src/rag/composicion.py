@@ -37,8 +37,10 @@ from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.gasto import GastoPostgres
 from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
+from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
@@ -53,6 +55,7 @@ from rag.aplicacion.control import Control
 from rag.aplicacion.informador import Informador
 from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.mantenimiento import Mantenimiento
+from rag.aplicacion.operacion import Instantaneas, Integridad
 from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
@@ -65,9 +68,11 @@ from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.ia import IA
 from rag.puertos.reloj import Reloj
+from rag.respaldo import USO
 from rag.trabajadores.cola import TrabajadorDeCola
 from rag.trabajadores.conservacion import Trabajador
 from rag.trabajadores.mantenimiento import TrabajadorDeMantenimiento
+from rag.trabajadores.operacion import TrabajadorDeOperacion
 
 registro = logging.getLogger(__name__)
 
@@ -206,10 +211,38 @@ def _presupuesto(datos: AjustesRecepcion, url: str, canal: Canal, reloj: Reloj) 
     """El tope de IA es de todo el sistema y avisa a su administración."""
     assert datos.ia is not None  # noqa: S101 - quien llama ya lo comprobó
 
-    async def avisar(texto: str) -> None:
-        await canal.enviar(datos.admin, texto)
-
+    avisar = _aviso_a_la_administracion(canal, datos.admin)
     return Presupuesto(GastoPostgres(url), reloj, datos.ia.tope_usd, avisar)
+
+
+def _aviso_a_la_administracion(canal: Canal, admin: str) -> Callable[[str], Awaitable[None]]:
+    async def avisar(texto: str) -> None:
+        await canal.enviar(admin, texto)
+
+    return avisar
+
+
+def _operacion(
+    url: str,
+    clave_maestra: bytes,
+    cuentas: Sequence[CuentaDeAlmacen],
+    almacen: Almacen,
+    repositorio: RepositorioPostgres,
+    reloj: Reloj,
+    avisar: Callable[[str], Awaitable[None]],
+) -> TrabajadorDeOperacion:
+    """La instantánea se sella como el respaldo en disco: se restaura con el mismo comando."""
+    instantaneas = Instantaneas(
+        InstantaneasPostgres(url),
+        cuentas,
+        lambda: exportar_con_marca(url),
+        Boveda(clave_maestra, USO).sellar,
+        reloj,
+    )
+    integridad = Integridad(
+        VerificacionesPostgres(url), almacen, repositorio, cuentas, reloj, avisar
+    )
+    return TrabajadorDeOperacion(instantaneas, integridad, reloj)
 
 
 def _cierre_de_envio(
@@ -275,6 +308,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     lectura = _analisis(
         datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
+    )
+    avisar = _aviso_a_la_administracion(canal, datos.admin)
+    operacion = _operacion(
+        url, datos.almacen.clave_maestra, cuentas, almacen, repositorio, reloj, avisar
     )
 
     accesos_en_base = AccesoExternoPostgres(url)
@@ -354,7 +391,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         except Exception:
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None
-        propias = (trabajador.ejecutar, mantenimiento.ejecutar, *lectura.tareas)
+        propias = (trabajador.ejecutar, mantenimiento.ejecutar, operacion.ejecutar, *lectura.tareas)
         tareas = [asyncio.create_task(ejecutar()) for ejecutar in propias]
         if datos.url_publica:
             try:

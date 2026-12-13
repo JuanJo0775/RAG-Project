@@ -1,5 +1,6 @@
 """Toda la base en un paquete: datos con COPY; el esquema lo ponen las migraciones."""
 
+import hashlib
 import io
 import json
 import zipfile
@@ -43,7 +44,7 @@ TABLAS = (
 )
 # No van en el respaldo: el índice se rehace solo desde lo analizado (RQF-48) y las claves de
 # los chats se crean de nuevo, para que restaurar no reviva una ya quitada.
-DERIVADAS = ("significado", "acceso_ia")
+DERIVADAS = ("significado", "acceso_ia", "instantanea")
 
 
 def _lista(columnas: list[str]) -> sql.Composed:
@@ -64,6 +65,16 @@ def exportar(database_url: str) -> bytes:
                 z.writestr(tabla, b"".join(copia))
         z.writestr("columnas.json", json.dumps(columnas))
     return paquete.getvalue()
+
+
+def exportar_con_marca(database_url: str) -> tuple[bytes, str]:
+    """El paquete y una huella de su contenido: igual contenido, igual marca."""
+    paquete = exportar(database_url)
+    huella = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(paquete)) as z:
+        for nombre in sorted(z.namelist()):
+            huella.update(nombre.encode() + z.read(nombre))
+    return paquete, huella.hexdigest()
 
 
 def vacia(database_url: str) -> bool:

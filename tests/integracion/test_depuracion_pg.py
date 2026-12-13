@@ -13,6 +13,8 @@ from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
+from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from tests.integracion.conftest import ejecutar
@@ -254,3 +256,26 @@ def test_rqf45_lo_que_se_esta_procesando_no_se_puede_depurar(base: str) -> None:
         assert await DepuracionesPostgres(base).pedir(ana, [archivo]) == 0
 
     ejecutar(caso())
+
+
+def test_rnf23_rnf26_instantaneas_y_copias_por_verificar(base: str) -> None:
+    async def caso() -> None:
+        ana = await _admin(base, "100", "Ana")
+        archivo = await _llenar(base, ana)
+        hechas, copias = InstantaneasPostgres(base), VerificacionesPostgres(base)
+        assert await hechas.marca_de_la_ultima() == ""
+        await hechas.anotar("instantanea-20261213-1200.cifrado", "a", "m1")
+        assert await hechas.marca_de_la_ultima() == "m1"
+        assert await hechas.todas() == [("instantanea-20261213-1200.cifrado", "a")]
+        await hechas.olvidar("instantanea-20261213-1200.cifrado", "a")
+        assert await hechas.todas() == []
+        manana = datetime(2100, 1, 1, tzinfo=UTC)
+        [una] = await copias.por_verificar(manana)  # solo una fracción por vez
+        assert una.archivo_id == archivo
+        await copias.marcar_verificada(archivo, una.copia.cuenta, manana)
+        [otra] = await copias.por_verificar(manana)
+        assert otra.copia.cuenta != una.copia.cuenta
+
+    ejecutar(caso())
+    primera, marca = exportar_con_marca(base)
+    assert primera and marca == exportar_con_marca(base)[1]

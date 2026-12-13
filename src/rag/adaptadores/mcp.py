@@ -73,6 +73,12 @@ HERRAMIENTAS = [
         {"id": _ID},
         ("id",),
     ),
+    _herramienta(
+        "plantillas",
+        "Los formatos de informe que hay; con 'nombre', lo que pide ese formato. Úsalo antes de "
+        "redactar un informe si la persona nombra una plantilla o formato.",
+        {"nombre": _TEXTO},
+    ),
     _herramienta("search", "Search the person's saved material.", {"query": _TEXTO}, ("query",)),
     _herramienta("fetch", "Full text of one search result.", {"id": _TEXTO}, ("id",)),
 ]
@@ -147,7 +153,7 @@ class ServidorMCP:
                 numero,
                 {
                     "protocolVersion": pedida if pedida in VERSIONES else VERSIONES[0],
-                    "capabilities": {"tools": {}},
+                    "capabilities": {"tools": {}, "prompts": {}},
                     "serverInfo": {"name": "rag-project", "version": "1"},
                     "instructions": REGLAS,
                 },
@@ -156,6 +162,8 @@ class ServidorMCP:
             return _exito(numero, {})
         if metodo == "tools/list":
             return _exito(numero, {"tools": HERRAMIENTAS})
+        if metodo in ("prompts/list", "prompts/get"):
+            return await self._pedidos(secreto, numero, metodo, parametros)
         if metodo != "tools/call":
             return _fallo(numero, -32601, "Método desconocido")
         nombre = parametros.get("name")
@@ -163,6 +171,32 @@ class ServidorMCP:
             return _fallo(numero, -32602, "Herramienta desconocida")
         argumentos = parametros.get("arguments")
         return _exito(numero, await self._llamar(secreto, str(nombre), argumentos or {}))
+
+    async def _pedidos(
+        self, secreto: Secreto, numero: Any, metodo: str, parametros: dict[str, Any]
+    ) -> Response:
+        """Las plantillas como pedidos listos, para los chats que los muestran."""
+        plantillas, persona = self._lectura.plantillas, secreto.persona
+        with solo_lectura():
+            if metodo == "prompts/list":
+                tema = {"name": "tema", "description": "De qué va", "required": False}
+                pedidos = [
+                    {"name": n, "description": f"Informe: {n}", "arguments": [tema]}
+                    for n in await plantillas.nombres(persona)
+                ]
+                return _exito(numero, {"prompts": pedidos})
+            plantilla = await plantillas.hallar(persona, str(parametros.get("name", "")))
+        if plantilla is None:
+            return _fallo(numero, -32602, "Plantilla desconocida")
+        argumentos = parametros.get("arguments")
+        tema_pedido = str(argumentos.get("tema", "")) if isinstance(argumentos, dict) else ""
+        texto = (
+            f"Redacta un informe sobre «{tema_pedido or 'lo más reciente'}». Primero usa buscar y "
+            f"leer_elemento para reunir las fuentes.\n{REGLAS}\n\nFormato:\n"
+            f"{plantilla.instrucciones}"
+        )
+        mensaje = {"role": "user", "content": {"type": "text", "text": texto}}
+        return _exito(numero, {"messages": [mensaje]})
 
     async def _llamar(self, secreto: Secreto, nombre: str, datos: Any) -> dict[str, Any]:
         try:
@@ -208,6 +242,8 @@ class ServidorMCP:
         if nombre == "leer_elemento":
             leido = await lectura.leer(persona, str(datos["id"]), int(datos.get("desde", 1)))
             return AVISO + _json(leido)
+        if nombre == "plantillas":
+            return _json(await lectura.formatos(persona, str(datos.get("nombre", ""))))
         if nombre == "listar_entidades":
             return AVISO + _json(await lectura.entidades(persona))
         if nombre == "historial":

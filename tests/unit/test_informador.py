@@ -1,14 +1,17 @@
 """RQF-31, RQF-33, RQF-34: el informe sale verificado, citado y abre."""
 
 import asyncio
+import json
 import re
 import struct
 import zlib
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid7
 
 from docx import Document
@@ -17,6 +20,7 @@ from rag.adaptadores.documentos import Word
 from rag.aplicacion.informador import Informador
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.plantillas import Plantillas
 from rag.dominio.archivo import Guardado
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.informe import Fuente
@@ -79,6 +83,7 @@ class Repo:
         self.reintentos: list[datetime] = []
         self.hecho: tuple[str, list[UUID]] | None = None
         self.encargos: list[tuple[str, list[UUID]]] = []
+        self.registrados: list[dict[str, Any]] = []
 
     async def permitido(self, espacio_id: UUID) -> bool:
         return not self.sensible
@@ -104,6 +109,7 @@ class Repo:
         self, encargo: Encargo, titulo: str, modelo: str, citados: Sequence[UUID], contenido: str
     ) -> None:
         self.hecho = titulo, list(citados)
+        self.registrados.append(json.loads(contenido))
 
     async def fallar(self, encargo: Encargo) -> None:
         self.fallado = True
@@ -132,9 +138,25 @@ def _texto_del_pdf(contenido: bytes) -> str:
     return "\n".join(trozos)
 
 
-def _hacer(repo: Repo, ia: IA) -> CanalFalso:
+async def _sin_fuentes(persona: Persona, ids: Sequence[UUID]) -> list[Fuente]:
+    return []
+
+
+class SinArchivos:
+    async def listar(self, persona: Persona) -> list[Guardado]:
+        return []
+
+
+PLANTILLAS = Plantillas(SinArchivos(), _sin_fuentes)  # type: ignore[arg-type]
+
+
+def _hacer(
+    repo: Repo, ia: IA, pedido: str = "", plantillas: Plantillas | None = None
+) -> CanalFalso:
     canal = CanalFalso()
-    informador = Informador(repo, ia, Word(), Originales(), canal, RelojFalso(), "m")
+    if pedido and repo.pendiente:
+        repo.pendiente = replace(repo.pendiente, pedido=pedido)
+    informador = Informador(repo, ia, Word(), Originales(), canal, RelojFalso(), "m", plantillas)
     asyncio.run(informador.procesar_pendientes())
     return canal
 
@@ -243,3 +265,13 @@ def test_rqf31_tambien_sale_en_pdf_con_las_mismas_citas() -> None:
     texto = _texto_del_pdf(contenido)
     assert "Los niños leen «el río» —" in texto and "[1]" in texto
     assert "Fuentes" in texto and "a.png" in texto
+
+
+def test_rqf32_el_redactor_sigue_la_plantilla_y_queda_su_version() -> None:
+    repo = Repo(Material((PLAN, FOTO), ()))
+    ia = IA(_borrador(("Hubo tres talleres.", "f1")), Respuesta({"sin_apoyo": []}, True, 5))
+    _hacer(repo, ia, "informe de julio con la plantilla resumen", PLANTILLAS)
+    assert "Resumen ejecutivo" in ia.pedidos[0] and "«formato»" in ia.pedidos[0]
+    assert "Resumen ejecutivo" not in ia.pedidos[1]  # la verificación no cambia
+    [registrado] = repo.registrados
+    assert registrado["plantilla"] == {"nombre": "resumen", "version": "1"}

@@ -80,6 +80,23 @@ def pide_tabla(texto: str) -> str | None:
     return None if hallado is None else hallado[1].strip(" .,:;")
 
 
+_PLANTILLA = re.compile(
+    r"\s*\bcon\s+(?:la\s+plantilla|el\s+formato)\s+(?:(?:de|del)\s+)?([^,.;]+)", re.IGNORECASE
+)
+# Donde acaba el nombre si detrás viene otra cosa sin coma.
+_TRAS_EL_NOMBRE = re.compile(r"\s+(?=(?:y\s+)?con\s|para\s+(?:mi|una|otra)\s)", re.IGNORECASE)
+
+
+def pide_plantilla(texto: str) -> tuple[str | None, str]:
+    """El nombre de la plantilla pedida y el pedido sin esa mención (RQF-32)."""
+    hallado = _PLANTILLA.search(texto)
+    if hallado is None:
+        return None, texto
+    nombre = _TRAS_EL_NOMBRE.split(hallado[1])[0].strip()
+    fin = hallado.start(1) + len(hallado[1].split(nombre)[0]) + len(nombre)
+    return nombre, (texto[: hallado.start()] + texto[fin:]).strip()
+
+
 def pide_paquete(texto: str) -> bool:
     return bool(_APOYOS.search(texto))
 

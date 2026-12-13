@@ -21,6 +21,7 @@ from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
+from rag.aplicacion.plantillas import Plantillas
 from rag.dominio.archivo import Guardado
 from rag.dominio.persona import Persona
 from tests.integracion.conftest import ejecutar
@@ -56,7 +57,10 @@ class Montaje:
         async def hallar(persona: Persona, escrito: str) -> list[Guardado]:
             return await catalogo.listar(persona)
 
-        self.lectura = Lectura(self.repo, catalogo, hallar, self.acceso, Originales(), BASE)
+        plantillas = Plantillas(catalogo, self.repo.fuentes)
+        self.lectura = Lectura(
+            self.repo, catalogo, hallar, self.acceso, Originales(), BASE, plantillas
+        )
         mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE)
 
         async def base_ok() -> bool:
@@ -119,6 +123,18 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         assert not (await montaje.herramienta(clave, "listar_entidades"))[1]
         chat = json.loads((await montaje.herramienta(clave, "search", query="plan"))[0])
         assert chat["results"][0]["url"].startswith(f"{BASE}/original/")
+
+        formatos = json.loads((await montaje.herramienta(clave, "plantillas"))[0])
+        assert "resumen" in formatos["plantillas"]
+        pedidos = (await montaje.mcp(clave, "prompts/list")).json()["result"]["prompts"]
+        assert "resumen" in {p["name"] for p in pedidos}
+        pedido = await montaje.mcp(
+            clave, "prompts/get", name="resumen", arguments={"tema": "julio"}
+        )
+        texto_del_pedido = pedido.json()["result"]["messages"][0]["content"]["text"]
+        assert "julio" in texto_del_pedido and "Cita cada dato" in texto_del_pedido
+        malo = await montaje.mcp(clave, "prompts/get", name="ninguna")
+        assert malo.json()["error"]["code"] == -32602
 
         enlace, _ = await montaje.herramienta(clave, "enlace_original", id=archivo)
         bajada = await montaje.web.get(enlace)

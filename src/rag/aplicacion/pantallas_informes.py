@@ -7,10 +7,16 @@ from uuid import UUID
 
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import legible
+from rag.aplicacion.plantillas import Plantillas, es_plantilla
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.formato import esc
-from rag.dominio.informe import MAXIMO_DE_FUENTES, pide_informe, pide_tabla
+from rag.dominio.informe import (
+    MAXIMO_DE_FUENTES,
+    pide_informe,
+    pide_plantilla,
+    pide_tabla,
+)
 from rag.dominio.mensaje import Mensaje
 from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
@@ -32,6 +38,7 @@ class PantallasDeInformes:
         catalogo: Catalogo,
         documentos: Documentos,
         despertar: Callable[[], None] | None = None,
+        plantillas: Plantillas | None = None,
     ) -> None:
         self._repo = repositorio
         self._hallar = hallar
@@ -40,6 +47,7 @@ class PantallasDeInformes:
         self._catalogo = catalogo
         self._documentos = documentos
         self._despertar = despertar
+        self._plantillas = plantillas
 
     async def pedir(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """Falso si no es un encargo: entonces es una consulta."""
@@ -47,13 +55,17 @@ class PantallasDeInformes:
         if de_tabla is not None:
             await self._tabla(persona, mensaje, de_tabla)
             return True
-        tema = pide_informe(escrito)
+        plantilla, sin_plantilla = pide_plantilla(escrito)
+        tema = pide_informe(sin_plantilla)
         if tema is None:
             return False
+        if plantilla and await self._falta(persona, mensaje, plantilla):
+            return True
         if not tema:
             await responder(self._canal, mensaje, f"¿De qué? Por ejemplo {EJEMPLO}.")
             return True
-        hallados = await self._hallar(persona, tema)
+        # Una plantilla dice cómo escribir, no es una fuente.
+        hallados = [g for g in await self._hallar(persona, tema) if not es_plantilla(g)]
         if not hallados:
             texto = f"No encontré nada de «{esc(tema[:40])}» para el informe."
             await responder(self._canal, mensaje, texto)
@@ -72,6 +84,15 @@ class PantallasDeInformes:
             await responder(self._canal, mensaje, texto)
             if self._despertar:
                 self._despertar()
+        return True
+
+    async def _falta(self, persona: Persona, mensaje: Mensaje, plantilla: str) -> bool:
+        """Avisa si no existe la plantilla nombrada, y dice cuáles hay."""
+        if not self._plantillas or await self._plantillas.hallar(persona, plantilla):
+            return False
+        hay = ", ".join(await self._plantillas.nombres(persona))
+        texto = f"No tengo la plantilla «{esc(plantilla[:40])}». Hay: {esc(hay)}."
+        await responder(self._canal, mensaje, texto)
         return True
 
     async def _tabla(self, persona: Persona, mensaje: Mensaje, tema: str) -> None:

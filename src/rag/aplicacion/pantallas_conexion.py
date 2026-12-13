@@ -8,6 +8,7 @@ from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.respuesta import responder
 from rag.dominio.formato import codigo, negrita
+from rag.dominio.informe import pide_plantilla
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.canal import Canal
@@ -57,13 +58,14 @@ class PantallasDeConexion:
 
     async def pedir(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """«… para mi IA»: las fuentes en un archivo. Falso si no es eso."""
-        tema = tema_para_ia(escrito)
+        formato, sin_formato = pide_plantilla(escrito)
+        tema = tema_para_ia(sin_formato)
         if tema is None:
             return False
         if not await self._acceso.puede_compartir(persona):
             await responder(self._canal, mensaje, _SENSIBLE)
             return True
-        texto, cuantas = await self._lectura.documento(persona, tema)
+        texto, cuantas = await self._lectura.documento(persona, tema, formato or "")
         if not cuantas:
             await responder(self._canal, mensaje, "No encontré nada que se pueda llevar con eso.")
             return True

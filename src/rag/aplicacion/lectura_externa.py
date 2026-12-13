@@ -12,7 +12,7 @@ from uuid import UUID
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import NoRecuperable
 from rag.aplicacion.pantallas_paquete import Originales, seguro
-from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.plantillas import Plantillas, enmarcar
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import llano, recientes
 from rag.dominio.fragmentos import mejores, partir
@@ -205,7 +205,7 @@ class Lectura:
         plantilla = await self.plantillas.hallar(persona, nombre)
         if plantilla is None:
             raise NoEncontrado
-        return asdict(plantilla)
+        return asdict(plantilla) | {"instrucciones": enmarcar(plantilla)}
 
     async def documento(
         self, persona: Persona, consulta: str, formato: str = ""
@@ -215,7 +215,7 @@ class Lectura:
         fuentes = [f for f in fuentes if not formato or "plantilla" not in llano(f.titulo)]
         lineas = ["# Fuentes", "", f"Pedido: {consulta or 'lo más reciente'}", "", REGLAS, ""]
         if formato and (plantilla := await self.plantillas.hallar(persona, formato)):
-            lineas += [f"## Formato: {plantilla.nombre}", "", plantilla.instrucciones, ""]
+            lineas += [f"## Formato: {plantilla.nombre}", "", enmarcar(plantilla), ""]
         if avisos := await self._avisos(persona, fuentes):
             lineas += ["## Avisos", "", *(f"- {a}" for a in avisos), ""]
         gastado, puestas = 0, 0

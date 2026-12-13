@@ -26,7 +26,9 @@ _ENCARGO = re.compile(
     r"\s*(?:sobre\s+|acerca de\s+)?(.*)$",
     re.IGNORECASE,
 )
-_CON_APOYOS = re.compile(r",?\s*\bcon\s+(?:las\s+|sus\s+)?(?:evidencias|fotos|fuentes|anexos)\b")
+_CON_APOYOS = re.compile(
+    r"(?:,\s*)?\bcon\s+(?:las\s+|sus\s+)?(?:evidencias|fotos|fuentes|anexos)\b"
+)
 _CIFRAS = re.compile(r"\d+")
 _MILES = re.compile(r"(?<=\d)[.,](?=\d{3}\b)")
 
@@ -81,10 +83,10 @@ def pide_tabla(texto: str) -> str | None:
 
 
 _PLANTILLA = re.compile(
-    r"\s*\bcon\s+(?:la\s+plantilla|el\s+formato)\s+(?:(?:de|del)\s+)?([^,.;]+)", re.IGNORECASE
+    r"\bcon\s+(?:la\s+plantilla|el\s+formato)\s+(?:(?:de|del)\s+)?([^,.;]+)", re.IGNORECASE
 )
 # Donde acaba el nombre si detrás viene otra cosa sin coma.
-_TRAS_EL_NOMBRE = re.compile(r"\s+(?=(?:y\s+)?con\s|para\s+(?:mi|una|otra)\s)", re.IGNORECASE)
+_TRAS_EL_NOMBRE = re.compile(r"\s(?=(?:y\s+)?con\s|para\s+(?:mi|una|otra)\s)", re.IGNORECASE)
 
 
 def pide_plantilla(texto: str) -> tuple[str | None, str]:
@@ -94,7 +96,7 @@ def pide_plantilla(texto: str) -> tuple[str | None, str]:
         return None, texto
     nombre = _TRAS_EL_NOMBRE.split(hallado[1])[0].strip()
     fin = hallado.start(1) + len(hallado[1].split(nombre)[0]) + len(nombre)
-    return nombre, (texto[: hallado.start()] + texto[fin:]).strip()
+    return nombre, (texto[: hallado.start()].rstrip() + texto[fin:]).strip()
 
 
 def pide_paquete(texto: str) -> bool:

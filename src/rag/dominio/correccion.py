@@ -14,7 +14,7 @@ _AFIRMA = {"si", "si es lo mismo", "es lo mismo", "claro", "correcto", "si es la
 _NIEGA = {"no", "no es lo mismo", "es otra", "es otro", "son distintos", "son distintas"}
 _PIDE_QUITAR = re.compile(r"\b(no|ni|sin|quit\w*|saca\w*|borra\w*|elimin\w*|en vez|en lugar)\b")
 _SUMA = re.compile(r"\b(tambien|ademas)\b")
-_DIRECTA = re.compile(r"^\s*(t[ií]tulo|fecha)\s*:\s*(.+)$", re.IGNORECASE)
+_DIRECTA = re.compile(r"^\s*(t[ií]tulo|fecha)\s*:(.+)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

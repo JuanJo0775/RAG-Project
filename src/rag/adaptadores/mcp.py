@@ -18,6 +18,7 @@ from starlette.routing import Route
 from rag.adaptadores.postgres.conexion import solo_lectura
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import REGLAS, Lectura, NoEncontrado
+from rag.aplicacion.plantillas import enmarcar
 from rag.puertos.acceso_externo import Secreto
 
 registro = logging.getLogger(__name__)
@@ -177,14 +178,16 @@ class ServidorMCP:
     ) -> Response:
         """Las plantillas como pedidos listos, para los chats que los muestran."""
         plantillas, persona = self._lectura.plantillas, secreto.persona
+        if metodo == "prompts/list":
+            with solo_lectura():
+                nombres = await plantillas.nombres(persona)
+            await self._anotar(persona, "pedidos")
+            tema = {"name": "tema", "description": "De qué va", "required": False}
+            pedidos = [
+                {"name": n, "description": f"Informe: {n}", "arguments": [tema]} for n in nombres
+            ]
+            return _exito(numero, {"prompts": pedidos})
         with solo_lectura():
-            if metodo == "prompts/list":
-                tema = {"name": "tema", "description": "De qué va", "required": False}
-                pedidos = [
-                    {"name": n, "description": f"Informe: {n}", "arguments": [tema]}
-                    for n in await plantillas.nombres(persona)
-                ]
-                return _exito(numero, {"prompts": pedidos})
             plantilla = await plantillas.hallar(persona, str(parametros.get("name", "")))
         if plantilla is None:
             return _fallo(numero, -32602, "Plantilla desconocida")
@@ -192,10 +195,10 @@ class ServidorMCP:
         tema_pedido = str(argumentos.get("tema", "")) if isinstance(argumentos, dict) else ""
         texto = (
             f"Redacta un informe sobre «{tema_pedido or 'lo más reciente'}». Primero usa buscar y "
-            f"leer_elemento para reunir las fuentes.\n{REGLAS}\n\nFormato:\n"
-            f"{plantilla.instrucciones}"
+            f"leer_elemento para reunir las fuentes.\n{REGLAS}\n\n{enmarcar(plantilla)}"
         )
         mensaje = {"role": "user", "content": {"type": "text", "text": texto}}
+        await self._anotar(persona, "pedido")
         return _exito(numero, {"messages": [mensaje]})
 
     async def _llamar(self, secreto: Secreto, nombre: str, datos: Any) -> dict[str, Any]:
@@ -243,7 +246,7 @@ class ServidorMCP:
             leido = await lectura.leer(persona, str(datos["id"]), int(datos.get("desde", 1)))
             return AVISO + _json(leido)
         if nombre == "plantillas":
-            return _json(await lectura.formatos(persona, str(datos.get("nombre", ""))))
+            return AVISO + _json(await lectura.formatos(persona, str(datos.get("nombre", ""))))
         if nombre == "listar_entidades":
             return AVISO + _json(await lectura.entidades(persona))
         if nombre == "historial":

@@ -97,8 +97,12 @@ class CanalFalso:
         self.vistos.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
 
-    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> str:
+    async def enviar_archivo(
+        self, conversacion: str, ruta: Path, nombre: str, pie: str, botones: Filas = ()
+    ) -> str:
         self._comprobar()
+        if botones:
+            self.botones[conversacion] = [b.dato for fila in botones for b in fila]
         self.entregados.append((conversacion, nombre, ruta.read_bytes()))
         return f"doc{len(self.entregados)}"
 
@@ -210,6 +214,10 @@ class CatalogoFalso:
         self.temas_: dict[UUID, set[UUID]] = {}
         self.datos: list[Afirmacion] = []
         self.llamados: dict[UUID, str] = {}
+        self.cadenas: dict[UUID, list[UUID]] = {}
+
+    async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
+        return self.cadenas.get(archivo_id, [])
 
     async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
         return self.llamados

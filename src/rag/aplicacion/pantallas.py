@@ -412,8 +412,11 @@ class Pantallas:
                 pie = f"⏳ Versión anterior: hay una más nueva.\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
+            botones: Filas = ()
+            if self._archivos:
+                botones = await self._archivos.relacionado.botones(persona, guardado.archivo_id)
             enviado = await self._canal.enviar_archivo(
-                mensaje.conversacion, destino, guardado.nombre, pie
+                mensaje.conversacion, destino, guardado.nombre, pie, botones
             )
             await self._ligar(persona, mensaje, guardado, enviado)
 

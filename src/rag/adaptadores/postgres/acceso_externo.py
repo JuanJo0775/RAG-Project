@@ -33,19 +33,8 @@ _TEMAS = (
     " GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2"
 )
 
+
 # La cadena de «es versión de», en los dos sentidos.
-_VERSIONES = """
-WITH RECURSIVE cadena (id) AS (
-  SELECT elemento_id FROM version WHERE archivo_id = %s
-  UNION
-  SELECT CASE WHEN r.origen_id = c.id THEN r.destino_id ELSE r.origen_id END
-  FROM cadena c JOIN relacion r ON (r.origen_id = c.id OR r.destino_id = c.id)
-  AND r.tipo = 'es_version_de' AND r.estado = 'confirmada'
-)
-SELECT DISTINCT v.archivo_id FROM cadena c JOIN version v ON v.elemento_id = c.id
-"""
-
-
 class AccesoExternoPostgres:
     def __init__(self, database_url: str) -> None:
         self._url = database_url
@@ -149,9 +138,7 @@ class AccesoExternoPostgres:
             return [(f[0], f[1], int(f[2])) for f in await cursor.fetchall()]
 
     async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
-        async with en_espacio(self._url, persona.espacio_id) as c:
-            cursor = await c.execute(_VERSIONES, (archivo_id,))
-            return [f[0] for f in await cursor.fetchall() if f[0] != archivo_id]
+        return await self._catalogo.versiones(persona, archivo_id)
 
     async def anotar(self, persona: Persona, herramienta: str) -> None:
         async with en_espacio(self._url, persona.espacio_id) as c:

@@ -240,6 +240,20 @@ async def puede_recibir_informe(url: str, resultado_id: UUID) -> bool:
     return fila is not None
 
 
+async def acceso_externo(url: str, huella: str, clases: list[str]) -> tuple[Any, ...] | None:
+    # Quien salió del espacio, o volvió después, no conserva lo que tenía (RNF-48).
+    return await _una(
+        url,
+        "SELECT a.usuario_id, a.espacio_id, m.rol, a.clase, a.creado, a.datos FROM acceso_ia a"
+        " JOIN membresia m ON m.espacio_id = a.espacio_id AND m.usuario_id = a.usuario_id"
+        " AND m.baja IS NULL AND a.creado >= m.alta"
+        " JOIN usuario u ON u.id = a.usuario_id AND u.estado = 'activo'"
+        " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
+        " WHERE a.huella = %s AND a.clase = ANY(%s) AND (a.vence IS NULL OR a.vence > now())",
+        (huella, clases),
+    )
+
+
 async def hay_vectores(url: str) -> bool:
     fila = await _una(
         url,
@@ -755,7 +769,7 @@ CONTENIDO = (
     "copia",
     "archivo",
 )
-RESTO = ("evento", "invitacion", "membresia")
+RESTO = ("evento", "invitacion", "acceso_ia", "membresia")
 
 
 async def borrar_filas_del_espacio(

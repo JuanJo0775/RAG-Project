@@ -7,9 +7,11 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
+from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen, NoRecuperable
 from rag.aplicacion.control import Control
 from rag.aplicacion.interprete import Interprete
+from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.menus import (
     AJUSTES,
     ARCHIVOS,
@@ -23,6 +25,7 @@ from rag.aplicacion.menus import (
     menu_de,
 )
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos, PorSignificado
+from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
@@ -36,6 +39,7 @@ from rag.dominio.cuota import gb
 from rag.dominio.formato import barra, esc, negrita
 from rag.dominio.mensaje import Adjunto, Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
+from rag.puertos.acceso_externo import LecturaExterna
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
@@ -80,7 +84,9 @@ AYUDA_IA = (
     "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
     "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje.\n"
     "📝 Pídeme «hazme el informe de julio» (añade «con evidencias» para el paquete) o "
-    "«hazme la tabla de julio»."
+    "«hazme la tabla de julio».\n"
+    "🔌 Para usar Claude, ChatGPT u otra IA: en Espacios, «Conectar una IA», o pídeme «el "
+    "informe de julio para mi IA»."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -108,6 +114,9 @@ class Pantallas:
         significado: PorSignificado | None = None,
         informes: RepositorioDeInformes | None = None,
         documentos: Documentos | None = None,
+        accesos: AccesoExterno | None = None,
+        lectura_externa: LecturaExterna | None = None,
+        url_publica: str | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -139,9 +148,28 @@ class Pantallas:
             if informes and documentos
             else None
         )
+        self.lectura = (
+            Lectura(
+                lectura_externa,
+                catalogo,
+                self._archivos.hallar,
+                accesos,
+                almacen,
+                url_publica or "",
+            )
+            if accesos and lectura_externa
+            else None
+        )
+        self._conexion = (
+            PantallasDeConexion(accesos, self.lectura, canal, url_publica)
+            if accesos and self.lectura
+            else None
+        )
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
+        if self._espacios:
+            self._espacios.conecta = self._conexion is not None
         self._guardado = (
             PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )
@@ -259,6 +287,8 @@ class Pantallas:
                 pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
                 await self._decir(mensaje, pregunta, (botones,))
                 return
+        if self._conexion and await self._conexion.pedir(persona, mensaje, escrito):
+            return
         if self._informes and await self._informes.pedir(persona, mensaje, escrito):
             return
         await self._archivos.buscar(persona, mensaje, escrito)
@@ -272,6 +302,8 @@ class Pantallas:
         if await self._paquete.toque(persona, mensaje, accion, resto):
             return True
         if self._informes and await self._informes.toque(persona, mensaje, accion, resto):
+            return True
+        if self._conexion and await self._conexion.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

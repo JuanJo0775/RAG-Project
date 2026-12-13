@@ -1,6 +1,7 @@
 """Arma la aplicación: el único sitio que conoce todos los adaptadores."""
 
 import asyncio
+import hmac
 import logging
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
@@ -13,11 +14,15 @@ from uuid import UUID
 
 import httpx
 from starlette.applications import Starlette
+from starlette.routing import Route
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
 from rag.adaptadores.documentos import Word
 from rag.adaptadores.extraccion import abrir_zip, extraer_texto
 from rag.adaptadores.gemini import IAGemini
+from rag.adaptadores.mcp import ServidorMCP
+from rag.adaptadores.oauth import OAuth
+from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
@@ -39,6 +44,7 @@ from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
+from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
@@ -197,6 +203,19 @@ def _cierre_de_envio(
     return cerrar
 
 
+def _puertas_externas(
+    url_publica: str | None,
+    pantallas: Pantallas,
+    acceso: AccesoExterno,
+    accesos: AccesoExternoPostgres,
+) -> list[Route]:
+    """MCP y OAuth para los chats; sin dirección pública no hay a dónde conectarse."""
+    if url_publica is None or pantallas.lectura is None:
+        return []
+    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica)
+    return [*mcp.rutas(), *OAuth(acceso, url_publica).rutas()]
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -236,6 +255,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
     )
 
+    accesos_en_base = AccesoExternoPostgres(url)
+    acceso_externo = AccesoExterno(
+        accesos_en_base, reloj, hmac.new(datos.token.encode(), b"rag-externo", "sha256").digest()
+    )
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -260,6 +283,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         significado=lectura.significado,
         informes=lectura.informes,
         documentos=Word(),
+        accesos=acceso_externo,
+        lectura_externa=accesos_en_base,
+        url_publica=datos.url_publica,
         interprete=(
             Interprete(organizacion, lectura.organizar, datos.ia.modelo)
             if datos.ia and lectura.organizar
@@ -323,4 +349,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
                 await cerrar()
             carpeta.cleanup()
 
-    return crear_app(comprobar_base, telegram=(secreto, atender), ciclo_de_vida=ciclo_de_vida)
+    externas = _puertas_externas(datos.url_publica, pantallas, acceso_externo, accesos_en_base)
+    return crear_app(
+        comprobar_base,
+        telegram=(secreto, atender),
+        ciclo_de_vida=ciclo_de_vida,
+        externas=externas,
+    )

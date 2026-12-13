@@ -26,6 +26,7 @@ from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
+from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
@@ -114,7 +115,8 @@ class Pantallas:
         self._despertar = despertar
         self._correcciones = correcciones
         self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
-        self._archivos = PantallasDeArchivos(catalogo, canal, reloj, interprete)
+        self._paquete = PantallasDePaquete(catalogo, almacen, canal)
+        self._archivos = PantallasDeArchivos(catalogo, canal, reloj, interprete, self._paquete)
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )
@@ -242,6 +244,8 @@ class Pantallas:
     ) -> bool:
         """Guardar cierra su modo si toca; las preguntas atienden sus botones."""
         if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
+            return True
+        if await self._paquete.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

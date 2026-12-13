@@ -1,6 +1,7 @@
 """RQF-14, RQF-16: de «Guardar» a «Organizado», con la IA simulada."""
 
 import json
+import time
 from pathlib import Path
 
 import httpx
@@ -31,7 +32,14 @@ PROPUESTA = {
 
 
 class ChatQueOrganiza(base_2c.Chat):
+    def __init__(self) -> None:
+        super().__init__()
+        self.paquetes: list[bytes] = []  # los envíos de documentos
+
     def recibir(self, pedido: httpx.Request) -> httpx.Response:
+        if pedido.url.path.endswith("/sendDocument"):
+            self.paquetes.append(pedido.read())
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
         if pedido.url.host == "generativelanguage.googleapis.com":
             respuesta = json.dumps(PROPUESTA)
             if "lengua castellana" in pedido.content.decode():  # el segundo envío
@@ -240,3 +248,31 @@ def test_rqf24_una_frase_encuentra_por_tema_y_dice_lo_que_aflojo(
         texto, botones = chat.ver("100", "1 resultado", antes)
         assert "Castellano" in texto and "aflojé la fecha" in texto
         assert any(b.startswith("ver:") for b in botones)
+
+
+def test_rqf28_lo_encontrado_llega_junto_en_un_zip(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    monkeypatch: object,
+) -> None:
+    entorno = {"RAG_GEMINI_API_KEY_TRANSCRIBIR": "clave-inventada"}
+    monkeypatch.setattr(base_2c, "Chat", ChatQueOrganiza)  # type: ignore[attr-defined]
+    with base_2c.bot(base, tmp_path, ejecutable, entorno) as chat:
+        assert isinstance(chat, ChatQueOrganiza)
+        chat.enviar("100", text="/start")
+        chat.ver("100", "Hola")
+        chat.enviar("100", text="📥 Guardar")
+        chat.ver("100", "Guardando en")
+        for n, nota in enumerate(("primera nota ficticia", "segunda nota ficticia"), 1):
+            chat.enviar("100", text=nota)
+            chat.ver("100", f"{n} nota")
+        chat.enviar("100", text="✅ Terminar")
+        antes = len(chat.salida)
+        chat.enviar("100", text="notas")
+        _, botones = chat.ver("100", "2 resultados", antes)
+        chat.tocar("100", next(b for b in botones if b.startswith("zip:")))
+        limite = time.monotonic() + 60
+        while not chat.paquetes and time.monotonic() < limite:
+            time.sleep(0.2)
+    assert len(chat.paquetes) == 1 and b".zip" in chat.paquetes[0]

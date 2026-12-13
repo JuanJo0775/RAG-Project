@@ -9,6 +9,7 @@ from datetime import date
 from uuid import UUID
 
 from rag.aplicacion.interprete import Interprete
+from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.busqueda import (
@@ -31,6 +32,7 @@ from rag.puertos.reloj import Reloj
 
 SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
 MESES_POR_PAGINA = 6
+MUCHOS = 30  # con más, se pregunta antes de enviar (DR-07)
 ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧", "nota": "🗒"}
 PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
 VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
@@ -89,11 +91,13 @@ class PantallasDeArchivos:
         canal: Canal,
         reloj: Reloj,
         interprete: Interprete | None = None,
+        paquete: PantallasDePaquete | None = None,
     ) -> None:
         self._catalogo = catalogo
         self._canal = canal
         self._reloj = reloj
         self._interprete = interprete
+        self._paquete = paquete
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -213,6 +217,22 @@ class PantallasDeArchivos:
             return
         cuantos = f"{len(hallados)} resultado{'' if len(hallados) == 1 else 's'}"
         texto = "\n".join([f"🔎 «{pedido}» · {cuantos}", *notas])
+        await self._mostrar(persona, mensaje, texto, hallados)
+
+    async def _mostrar(
+        self, persona: Persona, mensaje: Mensaje, texto: str, hallados: Sequence[Guardado]
+    ) -> None:
+        """Pocos se eligen; varios se ofrecen juntos; muchos se resumen (RQF-28)."""
+        if len(hallados) > MUCHOS:
+            por_mes = Counter(_clave_de_mes(g) for g in hallados)
+            resumen = [f"{_nombre_de_mes(c)}: {n}" for c, n in sorted(por_mes.items())]
+            texto = "\n".join([texto, "", *resumen, "", "Son muchos: añade una fecha o un tema."])
+            await self._decir(mensaje, texto, ((Boton("🕐 Recientes", "arc:rec"), *VOLVER),))
+            return
         if len(hallados) > SUELTOS:
-            texto += f"\nVes los {SUELTOS} más recientes; añade una fecha o más del nombre."
-        await self._decir(mensaje, texto, tuple(_fila(g) for g in hallados[:SUELTOS]))
+            texto += f"\nVes los {SUELTOS} más recientes."
+        filas = [_fila(g) for g in hallados[:SUELTOS]]
+        if self._paquete and len(hallados) > 1:
+            ids = [g.archivo_id for g in hallados]
+            filas.append((self._paquete.ofrecer(persona, ids),))
+        await self._decir(mensaje, texto, tuple(filas))

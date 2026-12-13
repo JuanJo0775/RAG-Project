@@ -206,3 +206,37 @@ def test_rqf42_responder_al_aviso_corrige_lo_organizado(
         assert c.execute("SELECT titulo, fecha::text, titulo_origen FROM elemento").fetchall() == [
             ("Salida al museo", "2026-07-10", "usuario")
         ]
+
+
+class ChatQueInterpreta(ChatQueOrganiza):
+    def recibir(self, pedido: httpx.Request) -> httpx.Response:
+        if "Convierte lo que alguien pide" in pedido.content.decode("utf-8", "ignore"):
+            consulta = {"entidades": ["Castellano"], "desde": "2026-01-01", "hasta": "2026-01-31"}
+            parte = {"text": json.dumps(consulta)}
+            candidato = {"content": {"parts": [parte]}, "finishReason": "STOP"}
+            return httpx.Response(200, json={"candidates": [candidato]})
+        return super().recibir(pedido)
+
+
+def test_rqf24_una_frase_encuentra_por_tema_y_dice_lo_que_aflojo(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(base_2c, "Chat", ChatQueInterpreta)  # type: ignore[attr-defined]
+    entorno = {"RAG_GEMINI_API_KEY_TRANSCRIBIR": "clave-inventada"}
+    with base_2c.bot(base, tmp_path, ejecutable, entorno) as chat:
+        chat.enviar("100", text="/start")
+        chat.ver("100", "Hola")
+        chat.enviar("100", text="📥 Guardar")
+        chat.ver("100", "Guardando en")
+        chat.enviar("100", text=NOTA)
+        chat.ver("100", "1 nota")
+        chat.enviar("100", text="✅ Terminar")
+        chat.ver("100", "Organizado")
+        antes = len(chat.salida)
+        chat.enviar("100", text="lo de esa materia en enero pasado")
+        texto, botones = chat.ver("100", "1 resultado", antes)
+        assert "Castellano" in texto and "aflojé la fecha" in texto
+        assert any(b.startswith("ver:") for b in botones)

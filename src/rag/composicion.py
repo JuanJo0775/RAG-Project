@@ -39,6 +39,7 @@ from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
+from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
@@ -232,6 +233,11 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             datos.ia.modelo if datos.ia else "",
         ),
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
+        interprete=(
+            Interprete(organizacion, lectura.organizar, datos.ia.modelo)
+            if datos.ia and lectura.organizar
+            else None
+        ),
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),

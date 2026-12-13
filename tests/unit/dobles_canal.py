@@ -206,6 +206,10 @@ class CatalogoFalso:
         self.guardados: dict[UUID, list[Guardado]] = {}
         self.en_espera = 0
         self.contenido: dict[UUID, Detalle] = {}
+        self.temas_: dict[UUID, set[UUID]] = {}
+
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        return self.temas_
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         return self.contenido.get(archivo_id)

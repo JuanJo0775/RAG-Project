@@ -5,12 +5,16 @@ El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
 
 from collections import Counter
 from collections.abc import Sequence
+from datetime import date
+from uuid import UUID
 
+from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.busqueda import (
     HORA_LOCAL,
     MESES,
+    Consulta,
     buscar,
     fecha_corta,
     interpretar,
@@ -20,6 +24,7 @@ from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
+from rag.dominio.solicitud import Solicitud, filtrar
 from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.reloj import Reloj
@@ -38,6 +43,17 @@ def _fila(guardado: Guardado) -> tuple[Boton, ...]:
         cuando = fecha_legible(guardado.acontecio, guardado.precision)
     etiqueta = f"{icono} {guardado.visible[:32]} · {cuando}"
     return (Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),)
+
+
+def _criterios(solicitud: Solicitud) -> str:
+    fechas = [fecha_legible(f, "dia") for f in (solicitud.desde, solicitud.hasta) if f]
+    partes = [
+        f"{solicitud.categoria}s" if solicitud.categoria else "",
+        *solicitud.nombres,
+        " – ".join(dict.fromkeys(fechas)),
+        " ".join(solicitud.palabras),
+    ]
+    return " · ".join(p for p in partes if p)
 
 
 def _clave_de_mes(guardado: Guardado) -> str:
@@ -67,10 +83,17 @@ def _flechas(prefijo: str, pagina: int, total: int) -> list[tuple[Boton, ...]]:
 
 
 class PantallasDeArchivos:
-    def __init__(self, catalogo: Catalogo, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        catalogo: Catalogo,
+        canal: Canal,
+        reloj: Reloj,
+        interprete: Interprete | None = None,
+    ) -> None:
         self._catalogo = catalogo
         self._canal = canal
         self._reloj = reloj
+        self._interprete = interprete
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -145,17 +168,40 @@ class PantallasDeArchivos:
         titulo = negrita(f"📅 {_nombre_de_mes(clave).capitalize()}") + f" · {len(lista)}"
         await self._decir(mensaje, titulo, tuple(filas))
 
+    async def _contenido(self, persona: Persona, palabras: Sequence[str]) -> dict[str, set[UUID]]:
+        return {p: await self._catalogo.con_palabra(persona, p) for p in palabras}
+
+    async def _por_consulta(
+        self, persona: Persona, escrito: str, hoy: date, consulta: Consulta
+    ) -> tuple[list[Guardado], list[str]]:
+        """Con la frase entendida (DR-01); solo si quedan palabras que no son ya un filtro."""
+        if self._interprete is None or not consulta.palabras:
+            return [], []
+        solicitud = await self._interprete.entender(persona, escrito, hoy)
+        if solicitud is None:
+            return [], []
+        hallados, aflojado = filtrar(
+            await self._catalogo.listar(persona),
+            solicitud,
+            await self._catalogo.temas(persona),
+            await self._contenido(persona, solicitud.palabras),
+        )
+        notas = [f"Busqué: {esc(_criterios(solicitud))}"]
+        if aflojado:
+            notas.append(f"No había nada con todo: aflojé {' y '.join(aflojado)}.")
+        return hallados, notas
+
     async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
         hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
         consulta = interpretar(escrito, hoy)
         if consulta.vacia:
             await self.resumen(persona, mensaje)
             return
-        contenido = {
-            palabra: await self._catalogo.con_palabra(persona, palabra)
-            for palabra in consulta.palabras
-        }
-        hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
+        hallados, notas = await self._por_consulta(persona, escrito, hoy, consulta)
+        if not hallados:
+            contenido = await self._contenido(persona, consulta.palabras)
+            hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
+            notas = []
         pedido = esc(escrito[:40])
         botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
         if not hallados:
@@ -166,7 +212,7 @@ class PantallasDeArchivos:
             await self._decir(mensaje, texto, (botones,))
             return
         cuantos = f"{len(hallados)} resultado{'' if len(hallados) == 1 else 's'}"
-        texto = f"🔎 «{pedido}» · {cuantos}"
+        texto = "\n".join([f"🔎 «{pedido}» · {cuantos}", *notas])
         if len(hallados) > SUELTOS:
             texto += f"\nVes los {SUELTOS} más recientes; añade una fecha o más del nombre."
         await self._decir(mensaje, texto, tuple(_fila(g) for g in hallados[:SUELTOS]))

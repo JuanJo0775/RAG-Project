@@ -14,6 +14,10 @@ class Catalogo(Protocol):
 
     async def pendientes(self, persona: Persona) -> int: ...
 
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        """Por cada original, las entidades con que está relacionado."""
+        ...
+
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:

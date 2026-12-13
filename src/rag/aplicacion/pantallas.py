@@ -281,7 +281,11 @@ class Pantallas:
         """Control tiene su propio código y una invitación trae el suyo: no piden PIN."""
         if self._pin is None or orden in ("/control", "/start"):
             return True
-        return await self._pin.paso(persona, mensaje, orden == "/revocar")
+        confirma = not orden.startswith("/") and self._espacios is not None
+        destructiva = orden == "/revocar" or (
+            confirma and await self._espacios.confirmando(persona)  # type: ignore[union-attr]
+        )
+        return await self._pin.paso(persona, mensaje, destructiva)
 
     async def _con_pin_en_toque(self, persona: Persona, mensaje: Mensaje, accion: str) -> bool:
         if self._pin is None or accion in ("pin", "ctl"):

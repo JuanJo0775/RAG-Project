@@ -463,6 +463,10 @@ class PantallasDeEspacios:
             menu=menu_de(persona),
         )
 
+    async def confirmando(self, persona: Persona) -> bool:
+        """Se espera el nombre del espacio: lo próximo que se escriba puede borrarlo."""
+        return await self._espacios.confirmacion(persona) is not None
+
     async def nombre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """True si ese texto era el nombre que se estaba esperando."""
         if await self._espacios.esperando_primer_nombre(persona):

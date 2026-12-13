@@ -434,7 +434,7 @@ def test_recuperar_devuelve_el_original_y_rechaza_lo_ajeno(tmp_path: Path) -> No
     escena.catalogo.guardados[espacio] = [
         Guardado(archivo.id, "acta.pdf", "documento", escena.reloj.ahora(), "Ana")
     ]
-    escena.tocar(ADMIN, f"ver:{archivo.id.hex}")
+    escena.tocar(ADMIN, f"orig:{archivo.id.hex}")
     assert escena.canal.entregados == [(ADMIN, "acta.pdf", b"acta ficticia")]
     for dato in (f"ver:{uuid7().hex}", "ver:no-es-un-id", "arch:z:x", "pag:t:-1", "nada"):
         escena.tocar(ADMIN, dato)
@@ -636,12 +636,12 @@ def test_rqf08_abrir_un_audio_ya_borrado_entrega_el_texto(tmp_path: Path) -> Non
     voz = _guardado("voz_1.ogg", "voz")
     escena.catalogo.guardados[espacio] = [voz]
     escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", "[00:00] <hola> & adiós", True)
-    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    escena.tocar(ADMIN, f"orig:{voz.archivo_id.hex}")
     assert "voz_1.ogg" in escena.ultimo(ADMIN) and "&lt;hola&gt;" in escena.ultimo(ADMIN)
     assert escena.canal.entregados == []
     largo = "palabra " * 900
     escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", largo, True)
-    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    escena.tocar(ADMIN, f"orig:{voz.archivo_id.hex}")
     assert escena.canal.entregados == [(ADMIN, "voz_1.txt", largo.encode())]
 
 
@@ -682,3 +682,21 @@ def test_rqf50_el_miembro_usa_el_espacio_y_solo_la_administracion_depura_y_admin
     for orden in ("/ajustes", "/invitar", "/personas", "/revocar", "/sensible"):
         escena.enviar("200", orden)
         assert "administración" in escena.ultimo("200"), orden
+
+
+def test_rqf28_al_tocar_un_archivo_se_ve_su_ficha_y_el_original_se_pide_aparte() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 1)
+    archivo, tema = propios[0].archivo_id, uuid7()
+    escena.catalogo.contenido[archivo] = Detalle("Acuerdos del <taller>", "texto", False)
+    escena.catalogo.temas_[archivo] = {tema}
+    escena.catalogo.llamados[tema] = "Cuento"
+    escena.catalogo.dentro[archivo] = [("acta.txt", "a"), ("lista.txt", "b")]
+    escena.tocar("200", f"ver:{archivo.hex}")
+    ficha = escena.ultimo("200")
+    for dicho in ("doc0.pdf", "Acuerdos del &lt;taller&gt;", "Cuento", "acta.txt, lista.txt"):
+        assert dicho in ficha, dicho
+    assert f"orig:{archivo.hex}" in escena.canal.botones["200"]
+    assert escena.canal.entregados == []  # nada se descarga sin pedirlo
+    escena.tocar("200", f"orig:{uuid7().hex}")  # uno que no es suyo no existe
+    assert escena.canal.entregados == []

@@ -10,9 +10,10 @@ from rag.adaptadores.postgres.migrar import migrar, revertir
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.dominio.correccion import Correccion
 from rag.dominio.organizacion import Catalogo, Resolucion, Valor, resolver
+from rag.puertos.organizacion import Ficha, Registro
 from tests.integracion.conftest import ejecutar
-from tests.integracion.test_analisis_pg import _persona
-from tests.integracion.test_organizacion_pg import _despues
+from tests.integracion.test_analisis_pg import _guardar, _persona
+from tests.integracion.test_organizacion_pg import _despues, _entender, _tomar
 from tests.integracion.test_preguntas_pg import _organizado
 
 CIENCIAS = Valor("Ciencias", "Asignatura", "valor", "usuario", 1.0, "")
@@ -132,3 +133,36 @@ def test_ds10_lo_anterior_a_la_marca_tampoco_va_a_la_ia(base_vacia: str) -> None
 def _marcar(base: str, sensible: bool) -> None:
     with psycopg.connect(base) as c:
         c.execute("UPDATE espacio SET sensible = %s", (sensible,))
+
+
+def test_ds10_lo_que_no_se_analizo_por_sensible_se_organiza_sin_ia(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        repo = OrganizacionPostgres(base)
+        archivo = await _guardar(base, persona, "acta.pdf", "documento", "1")
+        await _entender(base)
+        with psycopg.connect(base) as c:  # llegó siendo sensible y luego se quitó la marca
+            c.execute("UPDATE analisis SET estado = 'omitida', motivo = 'sensible'")
+        contexto = await _tomar(repo)
+        assert contexto.sensible is True
+        ficha = Ficha(archivo, "acta.pdf", "nombre", date(2026, 8, 1), "dia", "envio", "acta", ())
+        assert await repo.registrar(contexto, lambda c, p: Registro((ficha,), ())) is not None
+
+    ejecutar(caso())
+    with psycopg.connect(base) as c:
+        assert c.execute("SELECT sensible FROM elemento").fetchall() == [(True,)]
+
+
+def test_ds10_los_elementos_anteriores_a_la_marca_cuentan_como_sensibles(base_vacia: str) -> None:
+    migrar(base_vacia, "0013")
+    nuevo = (
+        "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen)"
+        " SELECT gen_random_uuid(), id, 'x', 'nombre' FROM espacio"
+    )
+    with psycopg.connect(base_vacia) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (gen_random_uuid(), 'x')")
+        c.execute(nuevo)
+    migrar(base_vacia)
+    with psycopg.connect(base_vacia) as c:
+        c.execute(nuevo)
+        assert sorted(c.execute("SELECT sensible FROM elemento").fetchall()) == [(False,), (True,)]

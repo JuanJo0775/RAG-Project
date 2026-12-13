@@ -14,7 +14,7 @@ POR_GRUPO = 5
 
 
 _PIDE = re.compile(
-    r"^(?:(?P<historial>que (?:ha )?cambi(?:o|ado) (?:en|de)|historial de)"
+    r"^(?:(?P<historial>que (?:ha )?cambi(?:o|ado) (?:en|del?)|historial del?)"
     r"|(?:todo )?(?:lo )?relacionado con) (?:el |la )?(?P<que>.+)$"
 )
 

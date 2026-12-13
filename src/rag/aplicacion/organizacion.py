@@ -111,7 +111,8 @@ PEDIDO = (
     "similares desde la fecha de envío y, si nada dice cuándo, omítela. "
     "«origen» usuario solo si la persona lo dijo; documento solo si está escrito en el archivo.\n"
     "«datos»: solo lo que puede cambiar después y el archivo afirma: cuándo es una entrega o una "
-    "evaluación, plazos, decisiones, estados y precios. «asunto» corto pero completo, siempre "
+    "evaluación, la fecha de una actividad, taller o reunión, plazos, decisiones, estados y "
+    "precios. «asunto» corto pero completo, siempre "
     "con de qué es («precio torta de chocolate», no «precio»), e igual para el mismo asunto; "
     "fechas como AAAA-MM-DD. Si no afirma nada así, lista vacía."
 )

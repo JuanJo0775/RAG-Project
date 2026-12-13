@@ -133,6 +133,10 @@ class PantallasDePin:
         huella = derivar(digitos, pin.sal)
         que = pin.esperando
         await self._pines.esperar(usuario, pin.sal, None)
+        actual = await self._pines.leer(usuario)
+        if actual is not None and _bloqueado(actual, ahora):  # otro intento acaba de bloquear
+            await self._decir(mensaje, _BLOQUEADO)
+            return
         if que == "nuevo":
             await self._pines.proponer(usuario, huella)
             await self._pedir(persona, mensaje, pin, "repetir")

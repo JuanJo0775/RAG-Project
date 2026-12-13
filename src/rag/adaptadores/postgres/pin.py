@@ -66,8 +66,9 @@ class PinesPostgres:
     async def confirmar(self, usuario_id: UUID, ahora: datetime, hasta: datetime) -> None:
         await self._una(
             "UPDATE pin SET fallos = 0, bloqueado_hasta = NULL, visto = %s,"
-            " confirmado_hasta = %s WHERE usuario_id = %s",
-            (ahora, hasta, usuario_id),
+            " confirmado_hasta = %s WHERE usuario_id = %s"
+            " AND (bloqueado_hasta IS NULL OR bloqueado_hasta <= %s)",
+            (ahora, hasta, usuario_id, ahora),
         )
 
     async def ver(self, usuario_id: UUID, ahora: datetime) -> None:

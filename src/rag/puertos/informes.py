@@ -32,6 +32,10 @@ class Material:
 class RepositorioDeInformes(Protocol):
     async def permitido(self, espacio_id: UUID) -> bool: ...
 
+    async def frenada(self, espacio_id: UUID) -> bool:
+        """El espacio ya gastó su parte de la IA de este mes (RQF-59)."""
+        ...
+
     async def encargar(
         self, persona: Persona, conversacion: str, pedido: str, archivos: Sequence[UUID]
     ) -> None: ...

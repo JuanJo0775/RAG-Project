@@ -42,3 +42,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-036](ADR-036-depurar-conservando-lo-entendido.md) | Depurar borra las copias y conserva la ficha, el texto y la organización | Aceptado |
 | [ADR-037](ADR-037-tope-de-ia-estimado.md) | El tope de IA se estima por lo alto y frena lo de fondo | Aceptado |
 | [ADR-038](ADR-038-pin-de-usuario.md) | El PIN de usuario protege leer y borrar, no recibir | Aceptado |
+| [ADR-039](ADR-039-parte-de-ia-por-espacio.md) | Cada espacio puede tener una parte del tope de IA | Aceptado |

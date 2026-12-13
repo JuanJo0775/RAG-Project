@@ -133,8 +133,9 @@ async def tomar_analisis(url: str, ahora: datetime) -> tuple[Any, ...] | None:
         url,
         "WITH elegida AS (SELECT a.archivo_id FROM analisis a"
         " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' WHERE"
-        " (a.estado IN ('pendiente', 'reintentar') AND a.no_antes_de <= %s)"
-        " OR (a.estado = 'en_curso' AND a.bloqueada_hasta <= %s)"
+        " ((a.estado IN ('pendiente', 'reintentar') AND a.no_antes_de <= %s)"
+        " OR (a.estado = 'en_curso' AND a.bloqueada_hasta <= %s))"
+        " AND (a.descartar OR NOT rag_ia_frenada(a.espacio_id))"
         " ORDER BY a.no_antes_de, a.archivo_id FOR UPDATE OF a SKIP LOCKED LIMIT 1)"
         " UPDATE analisis a SET estado = 'en_curso', intentos = a.intentos + 1,"
         " bloqueada_hasta = %s FROM elegida, espacio e"
@@ -159,7 +160,8 @@ async def proximo_analisis(url: str) -> datetime | None:
 # Un contexto se puede organizar cuando está cerrado y ya no falta guardar ni entender nada suyo.
 _CONTEXTO_LISTO = (
     " JOIN espacio e ON e.id = c.espacio_id AND e.estado = 'activo'"
-    " WHERE c.estado IN ('pendiente', 'en_curso', 'reintentar') AND NOT EXISTS ("
+    " WHERE c.estado IN ('pendiente', 'en_curso', 'reintentar')"
+    " AND NOT rag_ia_frenada(c.espacio_id) AND NOT EXISTS ("
     "SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
     " LEFT JOIN analisis a ON a.archivo_id = t.archivo_id WHERE r.contexto_id = c.id"
     " AND (t.estado NOT IN ('hecha', 'rechazada')"
@@ -215,7 +217,8 @@ async def tomar_encargo(url: str, ahora: datetime) -> tuple[Any, ...] | None:
     return await _una(
         url,
         "UPDATE resultado SET intentos = intentos + 1 WHERE id = (SELECT id FROM resultado"
-        " WHERE estado = 'pendiente' AND no_antes_de <= %s ORDER BY no_antes_de, id"
+        " WHERE estado = 'pendiente' AND no_antes_de <= %s AND NOT rag_ia_frenada(espacio_id)"
+        " ORDER BY no_antes_de, id"
         " FOR UPDATE SKIP LOCKED LIMIT 1)"
         " RETURNING id, espacio_id, conversacion, pedido, archivos, intentos",
         (ahora,),
@@ -223,7 +226,12 @@ async def tomar_encargo(url: str, ahora: datetime) -> tuple[Any, ...] | None:
 
 
 async def proximo_encargo(url: str) -> datetime | None:
-    fila = await _una(url, "SELECT min(no_antes_de) FROM resultado WHERE estado = 'pendiente'", ())
+    fila = await _una(
+        url,
+        "SELECT min(no_antes_de) FROM resultado WHERE estado = 'pendiente'"
+        " AND NOT rag_ia_frenada(espacio_id)",
+        (),
+    )
     return fila[0] if fila else None
 
 
@@ -272,7 +280,7 @@ async def proximo_por_indexar(url: str) -> tuple[Any, ...] | None:
         " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
         " JOIN version v ON v.archivo_id = a.archivo_id"
         " JOIN elemento el ON el.id = v.elemento_id AND NOT el.sensible"
-        " WHERE a.estado = 'hecha'"
+        " WHERE a.estado = 'hecha' AND NOT rag_ia_frenada(a.espacio_id)"
         " AND NOT EXISTS (SELECT 1 FROM significado s WHERE s.archivo_id = a.archivo_id)"
         " LIMIT 1",
         (),
@@ -1112,11 +1120,31 @@ async def usuarios_resumen(url: str) -> tuple[list[tuple[Any, ...]], list[tuple[
         espacios = await (
             await c.execute(
                 "SELECT e.dueno_id, e.nombre, e.tipo, e.tamano_bytes, " + OCUPADO + ","  # noqa: S608
-                " (SELECT count(*) FROM membresia m WHERE m.espacio_id = e.id AND m.baja IS NULL)"
+                " (SELECT count(*) FROM membresia m WHERE m.espacio_id = e.id AND m.baja IS NULL),"
+                " e.id, e.parte_ia"
                 " FROM espacio e WHERE e.dueno_id IS NOT NULL ORDER BY e.creado_en"
             )
         ).fetchall()
     return usuarios, espacios
+
+
+async def fijar_parte_ia(url: str, espacio_id: UUID, parte: int | None, por: UUID) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        cursor = await c.execute(
+            "UPDATE espacio SET parte_ia = %s WHERE id = %s", (parte, espacio_id)
+        )
+        if cursor.rowcount:
+            await c.execute(
+                "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo,"
+                " objetivo_id, operacion) VALUES (%s, %s, now(), %s, 'parte_ia', 'espacio',"
+                " %s, %s)",
+                (uuid7(), espacio_id, f"usuario:{por}", espacio_id, uuid7()),
+            )
+
+
+async def ia_frenada(url: str, espacio_id: UUID) -> bool:
+    fila = await _una(url, "SELECT rag_ia_frenada(%s)", (espacio_id,))
+    return bool(fila and fila[0])
 
 
 async def fijar_limites(url: str, usuario_id: UUID, por: UUID, cambios: dict[str, Any]) -> None:

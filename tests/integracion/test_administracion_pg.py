@@ -28,6 +28,8 @@ def test_rnf45_el_resumen_de_un_espacio_ajeno_solo_lleva_cifras(base: str) -> No
         "tamano_bytes",
         "ocupado_bytes",
         "miembros",
+        "espacio_id",  # opaco: para poner su parte de IA (RQF-59)
+        "parte_ia",
     }
 
     async def caso() -> None:

@@ -83,6 +83,10 @@ class PantallasDeControl:
             await self._limite(persona, mensaje, accion, dato)
         elif accion == "c":
             await self._copias(persona, mensaje, dato)
+        elif accion == "ia":
+            await self._elegir_parte(mensaje, dato)
+        elif accion == "iap":
+            await self._fijar_parte(persona, mensaje, dato)
         elif accion == "sinpin":
             await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
@@ -122,6 +126,26 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
+    async def _elegir_parte(self, mensaje: Mensaje, hexa: str) -> None:
+        partes = tuple(Boton(f"{n}%", f"ctl:iap:{hexa}:{n}") for n in (10, 25, 50))
+        filas = (partes, (Boton("Sin límite", f"ctl:iap:{hexa}:0"),))
+        texto = "¿Qué parte del tope de IA del mes puede gastar este espacio?"
+        await self._decir(mensaje, texto, filas)
+
+    async def _fijar_parte(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, numero = dato.partition(":")
+        if numero not in ("0", "10", "25", "50"):
+            return
+        try:
+            espacio = UUID(hex=hexa)
+        except ValueError:
+            return
+        parte = int(numero) or None
+        await self._administracion.fijar_parte_ia(espacio, parte, por=persona.usuario_id)
+        dicho = f"{parte}% del tope" if parte else "sin límite"
+        volver = (Boton("⬅️ Usuarios", "ctl:usr"),)
+        await self._decir(mensaje, f"🧠 IA de ese espacio: {dicho}.", (volver,))
+
     async def _quitar_pin(self, persona: Persona, mensaje: Mensaje, hexa: str) -> None:
         u = await self._buscar(hexa)
         if u is None or self._pines is None:
@@ -148,6 +172,7 @@ class PantallasDeControl:
             lineas.append(
                 f"• {esc(e.nombre)} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
                 f" · {e.miembros} persona{'s' if e.miembros != 1 else ''}"
+                f" · IA {f'{e.parte_ia}%' if e.parte_ia else 'sin límite'}"
             )
         valores = {
             "a": u.asignacion_bytes,
@@ -161,6 +186,11 @@ class PantallasDeControl:
             (Boton(f"{titulo}: {mostrar(valores[letra])}", f"ctl:{letra}:{hexa}"),)
             for letra, (_, titulo, _, mostrar) in LIMITES.items()
         ]
+        filas.extend(
+            (Boton(f"🧠 IA de {e.nombre[:30]}", f"ctl:ia:{e.espacio_id.hex}"),)
+            for e in u.espacios
+            if e.espacio_id
+        )
         cambio = "0" if u.permite_2_copias else "1"
         filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
         if u.usuario_id != persona.usuario_id:

@@ -84,6 +84,11 @@ class PantallasDeInformes:
             await self._repo.encargar(persona, mensaje.conversacion, escrito[:200], ids)
             cuantos = f"{len(ids)} archivo{'' if len(ids) == 1 else 's'}"
             texto = f"📝 Preparo el informe con {cuantos}. Te lo envío en un momento."
+            if await self._repo.frenada(persona.espacio_id):
+                texto = (
+                    f"📝 Encargado con {cuantos}, pero este espacio ya gastó su parte de IA "
+                    "del mes: lo haré cuando haya. Si lo quieres ya, pide «… para mi IA»."
+                )
             if self._presupuesto and await self._presupuesto.agotado():
                 texto = (
                     f"📝 Encargado con {cuantos}, pero el tope de IA de este mes está agotado: "

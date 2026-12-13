@@ -18,6 +18,8 @@ class ResumenEspacioAjeno:
     tamano_bytes: int
     ocupado_bytes: int
     miembros: int  # cuántos, no quiénes
+    espacio_id: UUID | None = None
+    parte_ia: int | None = None  # % del tope de IA del mes; None: sin límite
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,10 @@ class Nube:
 
 class Administracion(Protocol):
     async def usuarios(self) -> list[ResumenUsuario]: ...
+
+    async def fijar_parte_ia(self, espacio_id: UUID, parte: int | None, *, por: UUID) -> None:
+        """Qué parte del tope de IA puede gastar ese espacio al mes (RQF-59)."""
+        ...
 
     async def fijar_limites(
         self,

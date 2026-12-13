@@ -12,7 +12,14 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import HORA_LOCAL
 from rag.dominio.evolucion import DatoPrevio, DocumentoPrevio
-from rag.dominio.organizacion import Catalogo, Dimension, Entidad, clave
+from rag.dominio.organizacion import (
+    VENTANA_DE_DECISIONES,
+    Catalogo,
+    Dimension,
+    Entidad,
+    clave,
+    conviene_preguntar,
+)
 from rag.puertos.organizacion import Contexto, Ficha, Material, Pieza, Previos, Registro
 
 VENTANA = timedelta(minutes=5)  # sin envíos: se da por cerrado (AC-14)
@@ -282,7 +289,38 @@ async def _previos(c: psycopg.AsyncConnection) -> Previos:
         DatoPrevio(f[0], f[1], f[2], f[3], f[4], f[5], frozenset(f[6]))
         for f in await cursor.fetchall()
     )
-    return Previos(documentos, datos)
+    preguntar, recien = await prudencia(c)
+    return Previos(documentos, datos, preguntar, recien)
+
+
+async def prudencia(c: psycopg.AsyncConnection) -> tuple[frozenset[str], tuple[str, ...]]:
+    """Qué hay que preguntar en este espacio y cuál de eso se acaba de aprender (RQF-22)."""
+    preguntar, recien = set(), []
+    for tipo in ("fecha", "temas"):
+        cursor = await c.execute("SELECT preguntar, desde FROM politica WHERE tipo = %s", (tipo,))
+        ya, desde = await cursor.fetchone() or (False, None)
+        if ya:
+            preguntar.add(tipo)
+            continue
+        cursor = await c.execute(
+            "SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM evento v"
+            " WHERE v.objetivo_id = e.id AND v.accion = 'correccion'"
+            " AND (v.despues ->> %s)::boolean)), count(*)"
+            " FROM (SELECT id FROM elemento WHERE creado > coalesce(%s, '-infinity'::timestamptz)"
+            " ORDER BY creado DESC LIMIT %s) e",
+            (tipo, desde, VENTANA_DE_DECISIONES),
+        )
+        corregidas, decisiones = await cursor.fetchone() or (0, 0)
+        if conviene_preguntar(corregidas, decisiones):
+            await c.execute(
+                "INSERT INTO politica (espacio_id, tipo, preguntar)"
+                " VALUES (rag_espacio_actual(), %s, true)"
+                " ON CONFLICT (espacio_id, tipo) DO UPDATE SET preguntar = true",
+                (tipo,),
+            )
+            preguntar.add(tipo)
+            recien.append(tipo)
+    return frozenset(preguntar), tuple(recien)
 
 
 async def _guardar_evolucion(

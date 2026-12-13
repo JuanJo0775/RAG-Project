@@ -6,7 +6,8 @@ from uuid import UUID, uuid7
 import psycopg
 
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
-from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.conexion import en_espacio
+from rag.adaptadores.postgres.organizacion import OrganizacionPostgres, prudencia
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.dominio.evolucion import Dato
 from rag.dominio.organizacion import Asignado, Catalogo, Entidad
@@ -263,5 +264,56 @@ def test_los_temas_de_cada_archivo_tienen_nombre(base: str) -> None:
         nombres = await catalogo.nombres_de_temas(persona)
         [temas] = (await catalogo.temas(persona)).values()
         assert [nombres[t] for t in temas] == ["Castellano"]
+
+    ejecutar(caso())
+
+
+def test_rqf22_lo_corregido_seguido_se_pregunta_y_se_puede_volver_atras(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _envio(base, persona, "plan.docx", _dato("2026-08-15"))
+        with psycopg.connect(base) as c:
+            [elemento] = c.execute("SELECT id FROM elemento").fetchone()  # type: ignore[misc]
+            ids = [elemento, *(uuid7() for _ in range(29))]
+            for otro in ids[1:]:
+                c.execute(
+                    "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen, fecha,"
+                    " precision, fecha_origen, llano, contexto_id, sensible)"
+                    " SELECT %s, espacio_id, titulo, titulo_origen, fecha, precision,"
+                    " fecha_origen, llano, contexto_id, sensible FROM elemento WHERE id = %s",
+                    (otro, elemento),
+                )
+            for corregido in ids[:7]:
+                c.execute(
+                    "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo,"
+                    " objetivo_id, despues, operacion) VALUES (%s, %s, now(), 'usuario',"
+                    " 'correccion', 'elemento', %s, '{\"fecha\": true, \"temas\": false}', %s)",
+                    (uuid7(), persona.espacio_id, corregido, uuid7()),
+                )
+        async with en_espacio(base, persona.espacio_id) as c:
+            assert await prudencia(c) == (frozenset({"fecha"}), ("fecha",))
+        async with en_espacio(base, persona.espacio_id) as c:
+            assert await prudencia(c) == (frozenset({"fecha"}), ())  # se avisa una vez
+
+        pregunta = uuid7()
+        with psycopg.connect(base) as c:
+            c.execute(
+                "INSERT INTO pregunta (id, espacio_id, contexto_id, conversacion, dicho, llano,"
+                " elementos, tipo, antes, asunto) SELECT %s, espacio_id, contexto_id, '100',"
+                " '2026-07-10', 'x', ARRAY[id], 'fecha', titulo, 'dia' FROM elemento"
+                " WHERE id = %s",
+                (pregunta, elemento),
+            )
+        preguntas = PreguntasPostgres(base)
+        hecha = await preguntas.responder(persona, pregunta, True)
+        assert hecha is not None and hecha.tipo == "fecha"
+        with psycopg.connect(base) as c:
+            assert c.execute(
+                "SELECT fecha, fecha_origen FROM elemento WHERE id = %s", (elemento,)
+            ).fetchone() == (date(2026, 7, 10), "usuario")
+
+        await preguntas.volver_a_aplicar(persona, "fecha")
+        async with en_espacio(base, persona.espacio_id) as c:
+            assert await prudencia(c) == (frozenset(), ())  # empieza de cero
 
     ejecutar(caso())

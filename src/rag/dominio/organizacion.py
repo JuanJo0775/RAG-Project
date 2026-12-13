@@ -318,3 +318,15 @@ def resolver(
 def se_parecen_casi_igual(uno: str, otro: str) -> bool:
     """Iguales o con una errata; los números distintos son cosas distintas."""
     return uno == otro or (len(uno) >= LARGO_PARA_ERRATA and _parecido(uno, otro) >= ERRATA)
+
+
+VENTANA_DE_DECISIONES = 30
+CORREGIDAS_QUE_AGUANTA = 0.2
+
+
+def conviene_preguntar(corregidas: int, decisiones: int) -> bool:
+    """Más del 20 % de las últimas 30 corregidas: se deja de aplicar solo (RQF-22, DC-07)."""
+    return (
+        decisiones >= VENTANA_DE_DECISIONES
+        and corregidas > CORREGIDAS_QUE_AGUANTA * VENTANA_DE_DECISIONES
+    )

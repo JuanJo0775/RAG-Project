@@ -47,6 +47,8 @@ class Previos:
 
     documentos: tuple[DocumentoPrevio, ...] = ()
     datos: tuple[DatoPrevio, ...] = ()
+    preguntar: frozenset[str] = frozenset()  # lo que ya no se aplica solo: fecha, temas
+    recien: tuple[str, ...] = ()  # de eso, lo que cambió justo ahora: se avisa
 
 
 @dataclass(frozen=True)

@@ -38,12 +38,12 @@ def test_rqf35_con_evidencias_va_un_paquete_con_indice_y_huellas() -> None:
         Respuesta({"sin_apoyo": []}, True, 5),
     )
     canal = _hacer(repo, ia)
-    _, (_, nombre, contenido) = canal.entregados
+    _, _, (_, nombre, contenido) = canal.entregados
     assert nombre.endswith(".zip")
     with zipfile.ZipFile(BytesIO(contenido)) as z:
         dentro = z.namelist()
         filas = list(csv.DictReader(StringIO(z.read("indice.csv").decode("utf-8-sig"))))
-    assert "Informe-de-julio.docx" in dentro
+    assert "Informe-de-julio.docx" in dentro and "Informe-de-julio.pdf" in dentro
     assert "evidencias/2026-07-12_a.png" in dentro and "fuentes/2026-07-12_plan.pdf" in dentro
     assert [f["citado_como"] for f in filas] == ["[1]", "[2]"]
     assert filas[0]["huella"] == hashlib.sha256(PNG).hexdigest()

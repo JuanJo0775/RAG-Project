@@ -1,4 +1,4 @@
-"""El informe en Word y las tablas en Excel (ADR-013)."""
+"""El informe en Word y PDF, y las tablas en Excel (ADR-013, ADR-034)."""
 
 import logging
 from collections.abc import Mapping, Sequence
@@ -6,6 +6,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.shared import Inches
+from fpdf import FPDF
 from openpyxl import Workbook  # type: ignore[import-untyped]
 from openpyxl.styles import Font  # type: ignore[import-untyped]
 
@@ -22,6 +23,16 @@ _CONTROL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))
 
 def _limpio(texto: str) -> str:
     return texto.translate(_CONTROL)
+
+
+def _para_pdf(texto: str) -> str:
+    """Las letras de base del PDF son las de Windows: lo demás (emojis) se marca con «?»."""
+    return _limpio(texto).encode("cp1252", "replace").decode("cp1252")
+
+
+def _fuente_legible(numero: int, fuente: Fuente) -> str:
+    fecha = f" · {fecha_legible(fuente.fecha, 'dia')}" if fuente.fecha else ""
+    return f"[{numero}] {fuente.titulo}{fecha} · {fuente.nombre}"
 
 
 class Word:
@@ -77,7 +88,51 @@ class Word:
                 documento.add_paragraph(_limpio(aviso))
         documento.add_heading("Fuentes", 1)
         for fuente in fuentes:
-            fecha = f" · {fecha_legible(fuente.fecha, 'dia')}" if fuente.fecha else ""
-            linea = f"[{numeros[fuente.clave]}] {fuente.titulo}{fecha} · {fuente.nombre}"
-            documento.add_paragraph(_limpio(linea))
+            documento.add_paragraph(_limpio(_fuente_legible(numeros[fuente.clave], fuente)))
         documento.save(str(destino))
+
+    def pdf(
+        self,
+        informe: Informe,
+        fuentes: Sequence[Fuente],
+        avisos: Sequence[str],
+        imagenes: Mapping[str, Path],
+        destino: Path,
+    ) -> None:
+        numeros = {f.clave: n for n, f in enumerate(fuentes, 1)}
+        por_clave = {f.clave: f for f in fuentes}
+        hoja = FPDF(format="A4")
+        hoja.core_fonts_encoding = "windows-1252"
+        hoja.set_auto_page_break(True, margin=18)
+        hoja.add_page()
+
+        def escribir(texto: str, tamano: int = 11, estilo: str = "", aire: float = 2) -> None:
+            hoja.set_font("Helvetica", estilo, tamano)
+            hoja.multi_cell(0, tamano / 2, _para_pdf(texto), new_x="LMARGIN", new_y="NEXT")
+            hoja.ln(aire)
+
+        escribir(informe.titulo, 18, "B", 5)
+        puestas: set[str] = set()
+        for seccion in informe.secciones:
+            escribir(seccion.titulo, 14, "B")
+            for parrafo in seccion.parrafos:
+                marcas = "".join(f"[{numeros[c]}]" for c in parrafo.fuentes)
+                escribir(f"{parrafo.texto} {marcas}")
+            claves = dict.fromkeys(c for p in seccion.parrafos for c in p.fuentes)
+            fotos = [c for c in claves if c in imagenes and c not in puestas]
+            for clave in fotos[:FOTOS_POR_SECCION]:
+                try:
+                    hoja.image(str(imagenes[clave]), w=110, h=110, keep_aspect_ratio=True)
+                except Exception:  # una imagen dañada no debe tumbar el informe
+                    registro.warning("imagen_no_insertada", exc_info=True)
+                    continue
+                escribir(f"[{numeros[clave]}] {por_clave[clave].titulo}", 9, "I")
+                puestas.add(clave)
+        if avisos:
+            escribir("Advertencias", 14, "B")
+            for aviso in avisos:
+                escribir(aviso)
+        escribir("Fuentes", 14, "B")
+        for fuente in fuentes:
+            escribir(_fuente_legible(numeros[fuente.clave], fuente), 10, aire=1)
+        hoja.output(str(destino))

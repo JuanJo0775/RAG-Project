@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
     "cryptography>=51.0.1",
+    "fpdf2>=2.9.0",
     "httpx>=0.29.0",
     "openpyxl>=3.1.5",
     "psycopg[binary]>=3.3.9",

@@ -1,9 +1,11 @@
 """RQF-31, RQF-33, RQF-34: el informe sale verificado, citado y abre."""
 
 import asyncio
+import re
 import struct
 import zlib
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
@@ -121,6 +123,15 @@ class Originales:
         destino.write_bytes(PNG)
 
 
+def _texto_del_pdf(contenido: bytes) -> str:
+    """Lo escrito en las páginas, sin más lector que la biblioteca estándar."""
+    trozos = []
+    for flujo in re.findall(rb"stream\n(.*?)\nendstream", contenido, re.DOTALL):
+        with suppress(zlib.error):
+            trozos.append(zlib.decompress(flujo).decode("cp1252", "replace"))
+    return "\n".join(trozos)
+
+
 def _hacer(repo: Repo, ia: IA) -> CanalFalso:
     canal = CanalFalso()
     informador = Informador(repo, ia, Word(), Originales(), canal, RelojFalso(), "m")
@@ -139,7 +150,7 @@ def test_rqf33_el_word_cita_sus_fuentes_con_fotos_y_advertencias() -> None:
         Respuesta({"sin_apoyo": []}, True, 5),
     )
     canal = _hacer(repo, ia)
-    [(_, nombre, contenido)] = canal.entregados
+    (_, nombre, contenido), _ = canal.entregados
     texto = _texto_de(contenido)
     assert nombre == "Informe-de-julio.docx"
     assert "Los estudiantes leen. [1]" in texto and "22 de agosto. [2]" in texto
@@ -156,7 +167,7 @@ def test_rqf34_lo_que_el_verificador_no_apoya_no_sale_y_se_dice() -> None:
         Respuesta({"sin_apoyo": [2]}, True, 5),
     )
     canal = _hacer(repo, ia)
-    [(_, _, contenido)] = canal.entregados
+    (_, _, contenido), _ = canal.entregados
     assert "éxito" not in _texto_de(contenido)
     assert repo.hecho is not None and repo.hecho[1] == [FOTO.archivo_id]
 
@@ -218,3 +229,17 @@ def test_lo_que_no_se_puede_encargar_se_explica() -> None:
         repo, canal, atendido = _pedir(texto, cuantos, sensible)
         assert atendido and repo.encargos == [] and dicho in canal.nuevos[0][1], texto
     assert _pedir("las fotos de julio", 3)[2] is False
+
+
+def test_rqf31_tambien_sale_en_pdf_con_las_mismas_citas() -> None:
+    repo = Repo(Material((PLAN, FOTO), (CHOQUE,)))
+    ia = IA(
+        _borrador(("Los niños leen «el río» — y preguntan 😀.", "f2")),
+        Respuesta({"sin_apoyo": []}, True, 5),
+    )
+    canal = _hacer(repo, ia)
+    _, (_, nombre, contenido) = canal.entregados
+    assert nombre == "Informe-de-julio.pdf" and contenido.startswith(b"%PDF")
+    texto = _texto_del_pdf(contenido)
+    assert "Los niños leen «el río» —" in texto and "[1]" in texto
+    assert "Fuentes" in texto and "a.png" in texto

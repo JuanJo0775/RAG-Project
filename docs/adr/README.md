@@ -37,3 +37,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-031](ADR-031-versiones-y-contradicciones.md) | Versiones y contradicciones las decide el núcleo | Aceptado |
 | [ADR-032](ADR-032-intencion-y-correcciones.md) | La intención sale de la forma del mensaje; corregir es responder | Aceptado |
 | [ADR-033](ADR-033-indice-de-significado.md) | El índice de significado es derivado y pgvector es opcional | Aceptado |
+| [ADR-034](ADR-034-pdf-con-fpdf2.md) | El PDF se genera con fpdf2 | Aceptado |

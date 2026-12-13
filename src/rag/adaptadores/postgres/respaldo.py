@@ -39,6 +39,8 @@ TABLAS = (
     "sesion",
     "segundo_factor",
 )
+# Se rehace solo desde lo analizado (RQF-48): no va en el respaldo.
+DERIVADAS = ("significado",)
 
 
 def _lista(columnas: list[str]) -> sql.Composed:

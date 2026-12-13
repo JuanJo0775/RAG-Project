@@ -211,6 +211,31 @@ _RECORDABLES = (
 )
 
 
+async def hay_vectores(url: str) -> bool:
+    fila = await _una(
+        url,
+        "SELECT 1 FROM information_schema.columns"
+        " WHERE table_name = 'significado' AND column_name = 'vector'",
+        (),
+    )
+    return fila is not None
+
+
+async def proximo_por_indexar(url: str) -> tuple[Any, ...] | None:
+    # Solo lo ya organizado y nunca sensible: ni el espacio ahora, ni el elemento entonces (DS-10).
+    return await _una(
+        url,
+        "SELECT a.espacio_id, a.archivo_id, a.nombre, a.resumen, a.texto FROM analisis a"
+        " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
+        " JOIN version v ON v.archivo_id = a.archivo_id"
+        " JOIN elemento el ON el.id = v.elemento_id AND NOT el.sensible"
+        " WHERE a.estado = 'hecha'"
+        " AND NOT EXISTS (SELECT 1 FROM significado s WHERE s.archivo_id = a.archivo_id)"
+        " LIMIT 1",
+        (),
+    )
+
+
 async def puede_recibir(url: str, contexto_id: UUID) -> bool:
     """Si quien envió aquello sigue dentro: solo entonces se le habla del espacio (RNF-31)."""
     fila = await _una(
@@ -682,6 +707,7 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
 
 BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
 CONTENIDO = (
+    "significado",
     "ajuste_copia",
     "tarea",
     "tanda",

@@ -36,3 +36,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-030](ADR-030-organizar-por-envios.md) | Se organiza por envíos, y reutilizar o crear lo decide el núcleo | Aceptado |
 | [ADR-031](ADR-031-versiones-y-contradicciones.md) | Versiones y contradicciones las decide el núcleo | Aceptado |
 | [ADR-032](ADR-032-intencion-y-correcciones.md) | La intención sale de la forma del mensaje; corregir es responder | Aceptado |
+| [ADR-033](ADR-033-indice-de-significado.md) | El índice de significado es derivado y pgvector es opcional | Aceptado |

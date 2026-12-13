@@ -6,6 +6,7 @@ El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
 from collections import Counter
 from collections.abc import Sequence
 from datetime import date
+from typing import Protocol
 from uuid import UUID
 
 from rag.aplicacion.interprete import Interprete
@@ -87,6 +88,10 @@ def _flechas(prefijo: str, pagina: int, total: int) -> list[tuple[Boton, ...]]:
     ]
 
 
+class PorSignificado(Protocol):
+    async def parecidos(self, persona: Persona, texto: str) -> list[UUID]: ...
+
+
 class PantallasDeArchivos:
     def __init__(
         self,
@@ -95,12 +100,14 @@ class PantallasDeArchivos:
         reloj: Reloj,
         interprete: Interprete | None = None,
         paquete: PantallasDePaquete | None = None,
+        significado: PorSignificado | None = None,
     ) -> None:
         self._catalogo = catalogo
         self._canal = canal
         self._reloj = reloj
         self._interprete = interprete
         self._paquete = paquete
+        self._significado = significado
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -203,6 +210,14 @@ class PantallasDeArchivos:
     async def _contenido(self, persona: Persona, palabras: Sequence[str]) -> dict[str, set[UUID]]:
         return {p: await self._catalogo.con_palabra(persona, p) for p in palabras}
 
+    async def _parecidos(self, persona: Persona, escrito: str) -> list[Guardado]:
+        """Lo que quiere decir lo mismo con otras palabras, de lo más a lo menos (RQF-25)."""
+        if self._significado is None:
+            return []
+        orden = await self._significado.parecidos(persona, escrito)
+        por_id = {g.archivo_id: g for g in await self._catalogo.listar(persona)}
+        return [por_id[i] for i in orden if i in por_id]
+
     async def _por_consulta(
         self, persona: Persona, escrito: str, hoy: date, consulta: Consulta
     ) -> tuple[list[Guardado], list[str]]:
@@ -217,6 +232,9 @@ class PantallasDeArchivos:
             solicitud,
             await self._catalogo.temas(persona),
             await self._contenido(persona, solicitud.palabras),
+            await self._significado.parecidos(persona, " ".join(solicitud.palabras))
+            if self._significado and solicitud.palabras
+            else (),
         )
         notas = [f"Busqué: {esc(_criterios(solicitud))}"]
         if aflojado:
@@ -275,6 +293,9 @@ class PantallasDeArchivos:
             contenido = await self._contenido(persona, consulta.palabras)
             hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
             notas = []
+        if not hallados and consulta.palabras:
+            hallados = await self._parecidos(persona, escrito)
+            notas = ["Nada lo dice así; esto es lo más parecido."] if hallados else []
         pedido = esc(escrito[:40])
         botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
         if not hallados:
@@ -299,7 +320,7 @@ class PantallasDeArchivos:
             await self._decir(mensaje, texto, ((Boton("🕐 Recientes", "arc:rec"), *VOLVER),))
             return
         if len(hallados) > SUELTOS:
-            texto += f"\nVes los {SUELTOS} más recientes."
+            texto += f"\nVes los primeros {SUELTOS}."
         filas = [_fila(g) for g in hallados[:SUELTOS]]
         if self._paquete and len(hallados) > 1:
             ids = [g.archivo_id for g in hallados]

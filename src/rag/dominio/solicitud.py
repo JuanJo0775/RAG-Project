@@ -111,9 +111,16 @@ def _exactos(
 
 
 def _por_texto(
-    hallados: list[Guardado], solicitud: Solicitud, contenido: Contenido
+    hallados: list[Guardado],
+    solicitud: Solicitud,
+    contenido: Contenido,
+    parecidos: Sequence[UUID],
 ) -> list[Guardado]:
-    """Los que más dicen lo pedido; si ninguno lo dice, valen los filtros que haya."""
+    """Los que más dicen lo pedido y los que más se le parecen, fundidos por posiciones (RRF).
+
+    Si nadie lo dice ni se parece, valen los filtros que haya.
+    """
+    hallados = recientes(hallados)
     if not solicitud.palabras:
         return hallados
 
@@ -127,8 +134,15 @@ def _por_texto(
 
     puntos = {g.archivo_id: dice(g) for g in hallados}
     mejor = max(puntos.values(), default=0)
-    if mejor:
-        return [g for g in hallados if puntos[g.archivo_id] == mejor]
+    textual = [i for i, n in puntos.items() if mejor and n == mejor]
+    semantico = [i for i in parecidos if i in puntos]
+    nota: dict[UUID, float] = {}
+    for orden in (textual, semantico):
+        for posicion, archivo in enumerate(orden):
+            nota[archivo] = nota.get(archivo, 0.0) + 1 / (60 + posicion)
+    if nota:
+        con_nota = (g for g in hallados if g.archivo_id in nota)
+        return sorted(con_nota, key=lambda g: -nota[g.archivo_id])
     filtrado = solicitud.entidades or solicitud.desde or solicitud.hasta
     return hallados if filtrado else []
 
@@ -138,6 +152,7 @@ def filtrar(
     solicitud: Solicitud,
     temas: Mapping[UUID, set[UUID]],
     contenido: Contenido,
+    parecidos: Sequence[UUID] = (),
 ) -> tuple[list[Guardado], list[str]]:
     """Lo encontrado, lo vigente primero, y qué filtros hubo que aflojar (RQF-29)."""
     aflojado: list[str] = []
@@ -146,7 +161,7 @@ def filtrar(
         ("la fecha", bool(solicitud.desde or solicitud.hasta), {"desde": None, "hasta": None}),
         ("el tema", bool(solicitud.entidades), {"entidades": ()}),
     )
-    hallados = _por_texto(_exactos(guardados, intento, temas), intento, contenido)
+    hallados = _por_texto(_exactos(guardados, intento, temas), intento, contenido, parecidos)
     for nombre, hay, sin in pasos:
         if hallados or not hay:
             continue
@@ -155,7 +170,7 @@ def filtrar(
         # Sin ningún criterio saldría todo: eso no es una respuesta.
         if intento in (Solicitud(), Solicitud(por_envio=intento.por_envio)):
             break
-        hallados = _por_texto(_exactos(guardados, intento, temas), intento, contenido)
+        hallados = _por_texto(_exactos(guardados, intento, temas), intento, contenido, parecidos)
     if not hallados:
         return [], []
-    return sorted(recientes(hallados), key=lambda g: g.anterior), aflojado
+    return sorted(hallados, key=lambda g: g.anterior), aflojado

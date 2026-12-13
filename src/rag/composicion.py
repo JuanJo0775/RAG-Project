@@ -32,6 +32,7 @@ from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
+from rag.adaptadores.postgres.significado import SignificadoPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
@@ -45,6 +46,7 @@ from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.recepcion import Recepcion
+from rag.aplicacion.significado import Significado
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -107,6 +109,7 @@ class _Lectura:
     tareas: tuple[Callable[[], Coroutine[Any, Any, None]], ...] = ()
     cierres: tuple[Callable[[], Awaitable[None]], ...] = ()
     organizar: IA | None = None  # también entiende las correcciones
+    significado: Significado | None = None
 
 
 def _analisis(
@@ -147,16 +150,24 @@ def _analisis(
         PreguntasPostgres(url),
         CorreccionesPostgres(url),
     )
-    organiza = TrabajadorDeCola(organizador, reloj, "organizacion")
+    significado = Significado(SignificadoPostgres(url), propia, reloj)
+    indexa = TrabajadorDeCola(significado, reloj, "significado")
+    # Solo se indexa lo ya organizado: al acabar de organizar, se indexa.
+    organiza = TrabajadorDeCola(organizador, reloj, "organizacion", indexa.despertar)
     # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
     entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
 
     def despertar() -> None:
         entiende.despertar()
         organiza.despertar()
+        indexa.despertar()
 
     return _Lectura(
-        despertar, (entiende.ejecutar, organiza.ejecutar), (ia.cerrar, propia.cerrar), propia
+        despertar,
+        (entiende.ejecutar, organiza.ejecutar, indexa.ejecutar),
+        (ia.cerrar, propia.cerrar),
+        propia,
+        significado,
     )
 
 
@@ -233,6 +244,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             datos.ia.modelo if datos.ia else "",
         ),
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
+        significado=lectura.significado,
         interprete=(
             Interprete(organizacion, lectura.organizar, datos.ia.modelo)
             if datos.ia and lectura.organizar

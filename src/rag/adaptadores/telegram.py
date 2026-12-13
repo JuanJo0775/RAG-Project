@@ -6,6 +6,7 @@ El token va en la URL de cada llamada: ningún error ni registro debe citar la U
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -184,9 +185,13 @@ class CanalTelegram:
         except ErrorDeCanal:
             logging.getLogger(__name__).info("accion_no_enviada", exc_info=True)
 
-    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> str:
+    async def enviar_archivo(
+        self, conversacion: str, ruta: Path, nombre: str, pie: str, botones: Filas = ()
+    ) -> str:
         contenido = await asyncio.to_thread(ruta.read_bytes)
         datos: dict[str, object] = {"chat_id": conversacion, "caption": pie}
+        if botones:  # en un envío con archivo los botones viajan como texto JSON
+            datos["reply_markup"] = json.dumps(_teclado(botones, ())["reply_markup"])
         # Como documento: vuelve tal cual se guardó, sin que el canal lo recomprima.
         resultado = await self._llamar("sendDocument", datos, {"document": (nombre, contenido)})
         return str(resultado.get("message_id", "")) if isinstance(resultado, dict) else ""

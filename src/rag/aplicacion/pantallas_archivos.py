@@ -12,6 +12,7 @@ from uuid import UUID
 from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import legible
+from rag.aplicacion.pantallas_relacionado import PantallasDeRelacionado
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.busqueda import (
@@ -28,6 +29,7 @@ from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
+from rag.dominio.relacionado import pide_relacion
 from rag.dominio.solicitud import Solicitud, filtrar
 from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
@@ -108,6 +110,7 @@ class PantallasDeArchivos:
         self._interprete = interprete
         self._paquete = paquete
         self._significado = significado
+        self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -136,6 +139,9 @@ class PantallasDeArchivos:
             await self.resumen(persona, mensaje)
             return
         que, *datos = resto.split(":")
+        if que in ("his", "rel"):
+            await self._de_un_archivo(persona, mensaje, que, ":".join(datos))
+            return
         pagina = int(datos[-1]) if datos and datos[-1].isdecimal() else None
         if que == "res":
             await self.resumen(persona, mensaje)
@@ -149,6 +155,16 @@ class PantallasDeArchivos:
             await self._temas(persona, mensaje, pagina)
         elif que == "tema" and pagina is not None and len(datos) == 2:
             await self._tema(persona, mensaje, datos[0], pagina)
+
+    async def _de_un_archivo(self, persona: Persona, mensaje: Mensaje, que: str, hexa: str) -> None:
+        guardados = await self._catalogo.listar(persona)
+        guardado = next((g for g in guardados if g.archivo_id.hex == hexa), None)
+        if guardado is None:  # ajeno o ya no está
+            await self.resumen(persona, mensaje)
+        elif que == "his":
+            await self.relacionado.historial(persona, mensaje, guardado)
+        else:
+            await self.relacionado.relacionado(persona, mensaje, guardado)
 
     async def _lo_reciente(self, persona: Persona, mensaje: Mensaje, nuevo: bool = False) -> None:
         guardados = await self._catalogo.listar(persona)
@@ -303,7 +319,15 @@ class PantallasDeArchivos:
         return hallados, notas
 
     async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
-        if es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
+        if pedido_de := pide_relacion(escrito):
+            es_historial, de_que = pedido_de
+            if hallados := await self.hallar(persona, de_que):
+                mostrar = (
+                    self.relacionado.historial if es_historial else self.relacionado.relacionado
+                )
+                await mostrar(persona, mensaje, hallados[0])
+                return
+        elif es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
             return
         hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
         consulta = interpretar(escrito, hoy)

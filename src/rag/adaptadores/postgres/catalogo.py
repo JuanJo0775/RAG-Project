@@ -8,6 +8,17 @@ from rag.dominio.busqueda import formas
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.persona import Persona
 
+_VERSIONES = """
+WITH RECURSIVE cadena (id) AS (
+  SELECT elemento_id FROM version WHERE archivo_id = %s
+  UNION
+  SELECT CASE WHEN r.origen_id = c.id THEN r.destino_id ELSE r.origen_id END
+  FROM cadena c JOIN relacion r ON (r.origen_id = c.id OR r.destino_id = c.id)
+  AND r.tipo = 'es_version_de' AND r.estado = 'confirmada'
+)
+SELECT DISTINCT v.archivo_id FROM cadena c JOIN version v ON v.elemento_id = c.id
+"""
+
 
 class CatalogoPostgres:
     def __init__(self, database_url: str) -> None:
@@ -61,6 +72,11 @@ class CatalogoPostgres:
                 " AND r.estado <> 'rechazada' GROUP BY v.archivo_id"
             )
             return {fila[0]: set(fila[1]) for fila in await cursor.fetchall()}
+
+    async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(_VERSIONES, (archivo_id,))
+            return [f[0] for f in await cursor.fetchall() if f[0] != archivo_id]
 
     async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
         async with en_espacio(self._url, persona.espacio_id) as c:

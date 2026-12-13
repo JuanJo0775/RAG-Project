@@ -2,7 +2,7 @@
 
 import logging
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Literal
 from uuid import UUID
@@ -60,6 +60,7 @@ class PantallasDeEspacios:
         reloj: Reloj,
         despertar: Callable[[], None] | None = None,
     ) -> None:
+        self.al_estrenar: Callable[[Persona, Mensaje], Awaitable[None]] | None = None
         self._espacios = espacios
         self._despertar = despertar
         self._canal = canal
@@ -389,6 +390,8 @@ class PantallasDeEspacios:
             f"✅ Creé «{esc(nombre)}» ({gb(tamano)}) y ya trabajas en él.",
             menu=menu_de(activa) if activa else (),
         )
+        if activa and self.al_estrenar:
+            await self.al_estrenar(activa, mensaje)
 
     async def _resolver_reparto(self, persona: Persona, mensaje: Mensaje, acepta: bool) -> None:
         pendiente = await self._espacios.por_confirmar(persona)
@@ -462,6 +465,8 @@ class PantallasDeEspacios:
             "Con 📂 Espacios puedes crear más.",
             menu=menu_de(persona),
         )
+        if self.al_estrenar:
+            await self.al_estrenar(persona, mensaje)
 
     async def confirmando(self, persona: Persona) -> bool:
         """Se espera el nombre del espacio: lo próximo que se escriba puede borrarlo."""

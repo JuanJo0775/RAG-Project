@@ -199,6 +199,7 @@ class Pantallas:
         )
         if self._espacios:
             self._espacios.conecta = self._conexion is not None
+            self._espacios.al_estrenar = self._pedir_proposito  # RQF-15: cada espacio nuevo
         self._guardado = (
             PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )

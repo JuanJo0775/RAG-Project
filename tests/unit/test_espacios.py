@@ -49,7 +49,7 @@ def test_rqf65_crear_pide_el_nombre_y_el_nuevo_espacio_queda_activo() -> None:
     escena.tocar(ADMIN, f"esp:n:{2 * GB}")
     assert "cómo se llamará" in escena.ultimo(ADMIN).lower()
     escena.enviar(ADMIN, "Estudio")
-    assert "Estudio" in escena.ultimo(ADMIN)
+    assert "Estudio" in escena.canal.pantalla(ADMIN)[-2]  # después pide su propósito
     nombres = [r.nombre for r in _lista(escena)]
     assert nombres == ["Mi espacio", "Estudio"]
     assert _persona(escena).espacio_id == _lista(escena)[1].espacio_id  # trabaja en el nuevo
@@ -346,7 +346,7 @@ def test_rqf62_el_primer_espacio_se_renombra_y_conserva_toda_la_nube() -> None:
     escena.enviar("300", "Personal <b>x&y")
     espacio = _espacio_de(escena, persona)
     assert espacio.nombre == "Personal <b>x&y" and espacio.tamano_bytes == antes
-    assert "Personal &lt;b&gt;x&amp;y" in escena.ultimo("300")  # se ve literal
+    assert "Personal &lt;b&gt;x&amp;y" in escena.canal.pantalla("300")[-2]  # se ve literal
     assert len(escena.espacios.todos[persona.usuario_id]) == 1
     assert "📊 Estado" in escena.canal.menus["300"]
 

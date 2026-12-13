@@ -606,12 +606,16 @@ class AdministracionFalsa:
     """Los usuarios del sistema en memoria, a partir de las personas y espacios de los dobles."""
 
     def __init__(self, directorio: DirectorioFalso, espacios: EspaciosFalso) -> None:
+        self.partes: dict[UUID, int | None] = {}
         self.directorio = directorio
         self.espacios = espacios
         self.limites: dict[UUID, dict[str, int | bool]] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.eventos: list[tuple[UUID, UUID, dict[str, object]]] = []
         self.estados: dict[UUID, str] = {}
+
+    async def fijar_parte_ia(self, espacio_id: UUID, parte: int | None, *, por: UUID) -> None:
+        self.partes[espacio_id] = parte
 
     def _de(self, usuario_id: UUID) -> dict[str, int | bool]:
         return self.limites.setdefault(
@@ -641,7 +645,13 @@ class AdministracionFalsa:
                 sum(r.ocupado_bytes for r in propios),
                 tuple(
                     ResumenEspacioAjeno(
-                        r.nombre, r.tipo, r.tamano_bytes, r.ocupado_bytes, r.miembros
+                        r.nombre,
+                        r.tipo,
+                        r.tamano_bytes,
+                        r.ocupado_bytes,
+                        r.miembros,
+                        r.espacio_id,
+                        self.partes.get(r.espacio_id),
                     )
                     for r in propios
                 ),

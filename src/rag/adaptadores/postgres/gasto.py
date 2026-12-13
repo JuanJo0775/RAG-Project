@@ -31,3 +31,13 @@ class GastoPostgres:
                 (porcentaje, mes, porcentaje),
             )
             return cursor.rowcount == 1
+
+
+async def fijar_tope_de_ia(database_url: str, micro: int) -> None:
+    """Lo que las colas comparan con la parte de cada espacio."""
+    async with await psycopg.AsyncConnection.connect(database_url) as c:
+        await c.execute(
+            "INSERT INTO ajuste_ia (tope_micro) VALUES (%s)"
+            " ON CONFLICT (unico) DO UPDATE SET tope_micro = EXCLUDED.tope_micro",
+            (micro,),
+        )

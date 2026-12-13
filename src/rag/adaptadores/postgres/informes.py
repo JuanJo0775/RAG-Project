@@ -37,6 +37,9 @@ class InformesPostgres:
             fila = await cursor.fetchone()
         return bool(fila and fila[0])
 
+    async def frenada(self, espacio_id: UUID) -> bool:
+        return await sistema.ia_frenada(self._url, espacio_id)
+
     async def encargar(
         self, persona: Persona, conversacion: str, pedido: str, archivos: Sequence[UUID]
     ) -> None:

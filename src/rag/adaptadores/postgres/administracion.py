@@ -28,7 +28,7 @@ class AdministracionPostgres:
                     sum(int(e[3]) for e in propios),
                     sum(int(e[4]) for e in propios),
                     tuple(
-                        ResumenEspacioAjeno(e[1], e[2], int(e[3]), int(e[4]), int(e[5]))
+                        ResumenEspacioAjeno(e[1], e[2], int(e[3]), int(e[4]), int(e[5]), e[6], e[7])
                         for e in propios
                     ),
                     max_e,
@@ -38,6 +38,9 @@ class AdministracionPostgres:
                 )
             )
         return resumen
+
+    async def fijar_parte_ia(self, espacio_id: UUID, parte: int | None, *, por: UUID) -> None:
+        await sistema.fijar_parte_ia(self._url, espacio_id, parte, por)
 
     async def fijar_limites(
         self,

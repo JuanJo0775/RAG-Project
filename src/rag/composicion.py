@@ -35,7 +35,7 @@ from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.exportacion import ExportacionPostgres
-from rag.adaptadores.postgres.gasto import GastoPostgres
+from rag.adaptadores.postgres.gasto import GastoPostgres, fijar_tope_de_ia
 from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
@@ -286,6 +286,14 @@ def _despertar_pendientes(
     return despertar
 
 
+async def _preparar(
+    configuracion: ConfiguracionDeCuentas, datos: AjustesRecepcion, url: str
+) -> None:
+    await configuracion.preparar()
+    if datos.ia:
+        await fijar_tope_de_ia(url, round(datos.ia.tope_usd * 10**6))
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -406,7 +414,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     @asynccontextmanager
     async def ciclo_de_vida(_: Starlette) -> AsyncIterator[None]:
         try:
-            await configuracion.preparar()
+            await _preparar(configuracion, datos, url)
         except Exception:
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None

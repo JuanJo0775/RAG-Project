@@ -79,3 +79,14 @@ class Documentos(Protocol):
     ) -> None:
         """`fuentes`: en el orden en que se numeran; `imagenes`: por clave de fuente."""
         ...
+
+    def pdf(
+        self,
+        informe: Informe,
+        fuentes: Sequence[Fuente],
+        avisos: Sequence[str],
+        imagenes: Mapping[str, Path],
+        destino: Path,
+    ) -> None:
+        """Lo mismo que el Word, para leer e imprimir."""
+        ...

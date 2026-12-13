@@ -172,8 +172,13 @@ class Informador:
                 pie.append(f"⚠️ {len(avisos)} datos no coinciden entre fuentes: van advertidos.")
             nombre = f"{_nombre_de_archivo(informe.titulo)}.docx"
             await self._canal.enviar_archivo(encargo.conversacion, destino, nombre, "\n".join(pie))
+            en_pdf = carpeta / "informe.pdf"
+            self._documentos.pdf(informe, listadas, avisos, imagenes, en_pdf)
+            nombre_pdf = f"{nombre.removesuffix('.docx')}.pdf"
+            await self._canal.enviar_archivo(encargo.conversacion, en_pdf, nombre_pdf, "📄 En PDF")
             if pide_paquete(encargo.pedido):
-                await self._paquete(encargo, listadas, destino, nombre)
+                documentos = ((nombre, destino), (nombre_pdf, en_pdf))
+                await self._paquete(encargo, listadas, documentos)
         await self._repo.terminar(
             encargo,
             informe.titulo,
@@ -185,11 +190,15 @@ class Informador:
         await self._canal.enviar(encargo.conversacion, "¿Quieres los originales?", (boton,))
 
     async def _paquete(
-        self, encargo: Encargo, fuentes: Sequence[Fuente], documento: Path, nombre: str
+        self,
+        encargo: Encargo,
+        fuentes: Sequence[Fuente],
+        documentos: Sequence[tuple[str, Path]],
     ) -> None:
-        destino = documento.parent / "paquete.zip"
+        nombre = documentos[0][0]
+        destino = documentos[0][1].parent / "paquete.zip"
         faltan = await empaquetar(
-            self._originales, encargo.espacio_id, fuentes, documento, nombre, destino
+            self._originales, encargo.espacio_id, fuentes, documentos, destino
         )
         if faltan is None:
             texto = "El paquete pesa demasiado para un envío: usa el botón de los originales."

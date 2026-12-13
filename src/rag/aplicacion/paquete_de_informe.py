@@ -21,8 +21,7 @@ async def empaquetar(
     originales: Originales,
     espacio_id: UUID,
     fuentes: Sequence[Fuente],
-    documento: Path,
-    nombre_del_documento: str,
+    documentos: Sequence[tuple[str, Path]],
     destino: Path,
 ) -> list[str] | None:
     """Los nombres que no se pudieron incluir; None si no cabe en un envío."""
@@ -32,9 +31,10 @@ async def empaquetar(
     faltan: list[str] = []
     usados: set[str] = set()
     with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as comprimido:
-        comprimido.write(documento, nombre_del_documento)
+        for nombre, ruta in documentos:
+            comprimido.write(ruta, nombre)
         for numero, fuente in enumerate(fuentes, 1):
-            original = documento.parent / f"original-{numero}"
+            original = destino.parent / f"original-{numero}"
             try:
                 await originales.recuperar(espacio_id, fuente.archivo_id, original)
             except NoRecuperable:

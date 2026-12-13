@@ -56,13 +56,20 @@ class CorreccionesPostgres:
             filas = await cursor.fetchall()
             if not filas:
                 return None
-            elementos = await _elementos(c, list({f[0] for f in filas}))
+            ids = list({f[0] for f in filas})
+            elementos = await _elementos(c, ids)
+            cursor = await c.execute(
+                "SELECT bool_or(sensible) FROM elemento WHERE id = ANY (%s)", (ids,)
+            )
+            marcado = await cursor.fetchone()
         marcas = {f[1] for f in filas if f[1]}
         abiertas = await self._preguntas.abiertas(persona) if marcas else []
         return Referido(
             elementos,
             next((p for p in abiertas if p.id in marcas), None),
-            not await self._organizacion.permitido(persona.espacio_id),
+            # También lo que se escribió siendo sensible, aunque ya no lo sea (DS-10).
+            bool(marcado and marcado[0])
+            or not await self._organizacion.permitido(persona.espacio_id),
         )
 
     async def catalogo(self, persona: Persona) -> Catalogo:
@@ -134,7 +141,8 @@ async def _corregir_uno(
         "UPDATE elemento SET titulo = %s,"
         " titulo_origen = CASE WHEN %s THEN 'usuario' ELSE titulo_origen END,"
         " fecha = coalesce(%s, fecha), precision = coalesce(%s, precision),"
-        " fecha_origen = CASE WHEN %s THEN 'usuario' ELSE fecha_origen END, llano = %s"
+        " fecha_origen = CASE WHEN %s THEN 'usuario' ELSE fecha_origen END, llano = %s,"
+        " sensible = sensible OR (SELECT sensible FROM espacio s WHERE s.id = elemento.espacio_id)"
         " WHERE id = %s",
         (
             titulo,

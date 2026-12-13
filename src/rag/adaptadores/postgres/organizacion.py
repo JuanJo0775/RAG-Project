@@ -342,7 +342,9 @@ async def _guardar(
     if not fila:  # un archivo que vuelve a llegar ya es un elemento: no se pisa
         await c.execute(
             "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen, fecha, precision,"
-            " fecha_origen, llano, contexto_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " fecha_origen, llano, contexto_id, sensible)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " (SELECT sensible FROM espacio WHERE id = %s))",
             (
                 elemento,
                 espacio_id,
@@ -353,6 +355,7 @@ async def _guardar(
                 ficha.fecha_origen,
                 ficha.llano,
                 contexto.id,
+                espacio_id,
             ),
         )
         await c.execute(

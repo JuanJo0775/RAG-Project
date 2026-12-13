@@ -39,7 +39,7 @@ pythonpath = ["src"]
 addopts = "--strict-markers --cov --cov-report=term-missing --cov-report=xml"
 
 [tool.coverage.run]
-source = ["rag"]
+source = ["src/rag"]  # por carpeta: cuenta las migraciones
 branch = true
 relative_files = true
 

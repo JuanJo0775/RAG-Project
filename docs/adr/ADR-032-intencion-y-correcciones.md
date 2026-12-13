@@ -13,7 +13,8 @@ No se le pregunta a la IA por la intención: en «Guardar» o con adjunto se inc
 respuesta a una pregunta responde; responder a un mensaje sobre algo guardado corrige; una orden
 instruye; el resto es una consulta. La IA solo traduce la corrección a cambios; aplicarlos es del
 núcleo, con autor «usuario», evento con lo anterior y la frase guardada para los siguientes envíos.
-En un espacio sensible solo valen «título: …» y «fecha: …».
+En un espacio sensible, o sobre algo guardado cuando lo era, solo valen «título: …» y
+«fecha: …»: lo escrito entonces no sale hacia la IA aunque luego se quite la marca.
 
 ## Consecuencias
 

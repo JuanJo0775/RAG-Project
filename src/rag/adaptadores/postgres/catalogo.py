@@ -62,6 +62,11 @@ class CatalogoPostgres:
             )
             return {fila[0]: set(fila[1]) for fila in await cursor.fetchall()}
 
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute("SELECT id, nombre FROM entidad")
+            return {fila[0]: fila[1] for fila in await cursor.fetchall()}
+
     async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(

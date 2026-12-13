@@ -34,6 +34,7 @@ from rag.puertos.reloj import Reloj
 
 SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
 MESES_POR_PAGINA = 6
+TEMAS_POR_PAGINA = 8
 MUCHOS = 30  # con más, se pregunta antes de enviar (DR-07)
 ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧", "nota": "🗒"}
 PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
@@ -118,7 +119,7 @@ class PantallasDeArchivos:
         ]
         texto = f"📁 Mis archivos · {len(guardados)}\n{' · '.join(partes)}\n\n{PISTA}"
         botones = (Boton("🕐 Recientes", "arc:rec"), Boton("📅 Por mes", "arc:meses:0"))
-        await self._decir(mensaje, texto, (botones,))
+        await self._decir(mensaje, texto, (botones, (Boton("🏷 Por tema", "arc:temas:0"),)))
 
     async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> None:
         if accion == "arch":  # «📁 Ver» del aviso de guardado: ese aviso no se pisa
@@ -137,6 +138,10 @@ class PantallasDeArchivos:
             await self._meses(persona, mensaje, pagina)
         elif que == "mes" and pagina is not None and len(datos) == 2:
             await self._mes(persona, mensaje, datos[0], pagina)
+        elif que == "temas" and pagina is not None:
+            await self._temas(persona, mensaje, pagina)
+        elif que == "tema" and pagina is not None and len(datos) == 2:
+            await self._tema(persona, mensaje, datos[0], pagina)
 
     async def _lo_reciente(self, persona: Persona, mensaje: Mensaje, nuevo: bool = False) -> None:
         guardados = await self._catalogo.listar(persona)
@@ -217,6 +222,45 @@ class PantallasDeArchivos:
         if aflojado:
             notas.append(f"No había nada con todo: aflojé {' y '.join(aflojado)}.")
         return hallados, notas
+
+    async def _por_tema(self, persona: Persona) -> dict[UUID, list[Guardado]]:
+        """Por cada entidad con algo guardado, lo suyo."""
+        temas = await self._catalogo.temas(persona)
+        grupos: dict[UUID, list[Guardado]] = {}
+        for guardado in await self._catalogo.listar(persona):
+            for tema in temas.get(guardado.archivo_id, ()):
+                grupos.setdefault(tema, []).append(guardado)
+        return grupos
+
+    async def _temas(self, persona: Persona, mensaje: Mensaje, pagina: int) -> None:
+        grupos = await self._por_tema(persona)
+        if not grupos:
+            await self.resumen(persona, mensaje)
+            return
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        orden = sorted(grupos, key=lambda t: (-len(grupos[t]), nombres.get(t, "")))
+        pagina, total = _paginas(len(orden), TEMAS_POR_PAGINA, pagina)
+        filas: list[tuple[Boton, ...]] = [
+            (Boton(f"{nombres.get(t, '')[:40]} · {len(grupos[t])}", f"arc:tema:{t.hex}:0"),)
+            for t in orden[pagina * TEMAS_POR_PAGINA : (pagina + 1) * TEMAS_POR_PAGINA]
+        ]
+        filas += [*_flechas("arc:temas", pagina, total), VOLVER]
+        await self._decir(mensaje, "🏷 ¿De qué tema?", tuple(filas))
+
+    async def _tema(self, persona: Persona, mensaje: Mensaje, clave: str, pagina: int) -> None:
+        grupos = await self._por_tema(persona)
+        tema = next((t for t in grupos if t.hex == clave), None)
+        if tema is None:  # ya no tiene nada, o un dato que no es nuestro
+            await self.resumen(persona, mensaje)
+            return
+        lista = recientes(grupos[tema])
+        pagina, total = _paginas(len(lista), SUELTOS, pagina)
+        filas = [_fila(g) for g in lista[pagina * SUELTOS : (pagina + 1) * SUELTOS]]
+        filas += _flechas(f"arc:tema:{clave}", pagina, total)
+        filas.append((Boton("⬅️ Temas", "arc:temas:0"),))
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        titulo = negrita(f"🏷 {nombres.get(tema, '')}") + f" · {len(lista)}"
+        await self._decir(mensaje, titulo, tuple(filas))
 
     async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
         if es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):

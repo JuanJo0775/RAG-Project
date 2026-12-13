@@ -21,6 +21,10 @@ class Catalogo(Protocol):
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
 
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        """Cómo se llama cada entidad del espacio."""
+        ...
+
     async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
         """Los datos que afirman los documentos, sin los descartados."""
         ...

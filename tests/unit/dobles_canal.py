@@ -209,6 +209,10 @@ class CatalogoFalso:
         self.contenido: dict[UUID, Detalle] = {}
         self.temas_: dict[UUID, set[UUID]] = {}
         self.datos: list[Afirmacion] = []
+        self.llamados: dict[UUID, str] = {}
+
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        return self.llamados
 
     async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
         return self.datos

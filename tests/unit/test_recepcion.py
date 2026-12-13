@@ -367,7 +367,7 @@ def test_rqf28_mis_archivos_resume_y_no_enumera() -> None:
     assert "Mis archivos · 201" in escena.ultimo("200")
     assert "🖼 1 foto · 📄 200 documentos" in escena.ultimo("200")
     assert "🎧" not in escena.ultimo("200") and "Escribe lo que buscas" in escena.ultimo("200")
-    assert escena.canal.botones["200"] == ["arc:rec", "arc:meses:0"]
+    assert escena.canal.botones["200"] == ["arc:rec", "arc:meses:0", "arc:temas:0"]
 
 
 def test_rqf26_recientes_muestra_los_cinco_ultimos_sin_llenar_el_chat() -> None:

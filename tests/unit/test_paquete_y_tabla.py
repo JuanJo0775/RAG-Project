@@ -13,6 +13,7 @@ from openpyxl import load_workbook  # type: ignore[import-untyped]
 from rag.adaptadores.documentos import Word
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.paquete_de_informe import celda
 from rag.dominio.archivo import Guardado
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.informe import pide_tabla
@@ -106,3 +107,11 @@ def test_rqf36_al_pedir_los_originales_se_avisa_si_algo_cambio() -> None:
     repo.citados = citados  # type: ignore[method-assign, assignment]
     assert asyncio.run(pantallas.toque(PERSONA, _mensaje(), "inf", uuid7().hex))
     assert any("cambi" in texto for _, texto in canal.nuevos)
+
+
+def test_nada_del_indice_puede_abrirse_como_formula() -> None:
+    for titulo in ("=1+1", "  =1+1", "\t@SUMA(A1)", "\r\n-2", "acta;=1+1"):
+        limpia = celda(titulo)
+        assert not limpia.startswith(("=", "+", "-", "@", " ", "\t", "\r")), repr(titulo)
+        assert ";" not in limpia and "\n" not in limpia
+    assert celda("Acta de julio") == "Acta de julio"

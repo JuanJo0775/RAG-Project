@@ -25,6 +25,7 @@ from tests.unit.dobles_canal import (
     CatalogoFalso,
     DirectorioFalso,
     EspaciosFalso,
+    PapeleraFalsa,
     PinesFalso,
     RelojFalso,
     SegundoPasoFalso,
@@ -55,6 +56,7 @@ class Escena:
         self.despertares: list[str] = []
         self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
+        self.papelera = PapeleraFalsa(self.catalogo)
         pantallas = Pantallas(
             self.directorio,
             self.catalogo,
@@ -66,6 +68,7 @@ class Escena:
             espacios=self.espacios,
             analiza=analiza,
             pines=self.pines,
+            papelera=self.papelera,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -700,3 +703,34 @@ def test_rqf28_al_tocar_un_archivo_se_ve_su_ficha_y_el_original_se_pide_aparte()
     assert escena.canal.entregados == []  # nada se descarga sin pedirlo
     escena.tocar("200", f"orig:{uuid7().hex}")  # uno que no es suyo no existe
     assert escena.canal.entregados == []
+
+
+def test_rqf70_borrar_un_archivo_lo_manda_a_la_papelera_y_se_recupera() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    propios = _muchos(escena, 1)
+    archivo = propios[0].archivo_id
+    escena.tocar(ADMIN, f"ver:{archivo.hex}")
+    assert f"bor:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"bor:{archivo.hex}")
+    assert "7 días" in escena.ultimo(ADMIN) and escena.papelera.borrados == {}  # solo pregunta
+    escena.tocar(ADMIN, f"borsi:{archivo.hex}")
+    assert archivo in escena.papelera.borrados and "papelera" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "pape:ver")
+    assert "doc0.pdf" in escena.ultimo(ADMIN)
+    assert f"rest:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"rest:{archivo.hex}")
+    assert escena.papelera.borrados == {} and "Recuperé" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "pape:ver")
+    assert "vacía" in escena.ultimo(ADMIN)
+
+
+def test_rqf70_un_invitado_no_borra_lo_de_otro() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 1)
+    archivo = propios[0].archivo_id
+    escena.tocar("200", f"borsi:{archivo.hex}")
+    assert escena.papelera.borrados == {} and "lo que tú enviaste" in escena.ultimo("200")
+    escena.papelera.enviado_por[archivo] = escena.directorio.personas["200"].usuario_id
+    escena.tocar("200", f"borsi:{archivo.hex}")
+    assert archivo in escena.papelera.borrados

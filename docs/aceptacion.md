@@ -30,7 +30,7 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | # | Quién y qué hace | Debe pasar | Requisitos |
 | --- | --- | --- | --- |
 | 8 | A: escribe un tema, un mes y un tipo ("fotos de julio") | Devuelve lo que toca | RQF-24, RQF-25 |
-| 9 | A: toca un resultado | Recibe el original, igual al enviado | RQF-02, RNF-19 |
+| 9 | A: toca un resultado y después 📥 Original | Ve la ficha; recibe el original, igual al enviado | RQF-28, RNF-19 |
 | 10 | A: envía una versión corregida del Word y dice que reemplaza al anterior | "historial de …" muestra qué cambió y cuál vale | RQF-27 |
 | 11 | A: envía dos documentos con fechas distintas para lo mismo | Pregunta cuál vale, o lo deja en /pendientes | RQF-20, RQF-41 |
 
@@ -50,6 +50,8 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 16 | B: /ajustes e /invitar en el espacio compartido de A | Le dice que eso lo hace la administración | RQF-50 |
 | 17 | A: /sensible sí, envía un documento, y /sensible no | Lo guarda sin leerlo con IA | RQF-49 |
 | 18 | A: /exportar | Recibe los datos del espacio | RQF-47 |
+| 19 | A: 🗑 Borrar en una ficha, y después 📂 Espacios → 🗂 Archivos borrados | Desaparece de todo y se puede recuperar | RQF-70 |
+| 20 | B: intenta borrar algo que envió A | No puede | RQF-70 |
 
 ## 2. Piloto (4 semanas)
 

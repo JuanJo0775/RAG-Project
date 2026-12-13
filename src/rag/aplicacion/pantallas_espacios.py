@@ -52,6 +52,7 @@ def _entero(texto: str) -> int | None:
 
 class PantallasDeEspacios:
     conecta = False  # si hay cómo conectar un chat de IA
+    borra_archivos = False  # si hay papelera de archivos
 
     def __init__(
         self,
@@ -103,6 +104,8 @@ class PantallasDeEspacios:
         filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
         if self.conecta:
             filas.append((Boton("🔌 Conectar una IA", "ia:ver"),))
+        if self.borra_archivos:
+            filas.append((Boton("🗂 Archivos borrados", "pape:ver"),))
         if persona.rol == ADMINISTRADOR:
             filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
             filas.append((Boton("🧹 Vaciar este espacio", "esp:vaciar"),))

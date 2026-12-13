@@ -32,6 +32,7 @@ from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_exportar import PantallasDeExportacion
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
+from rag.aplicacion.pantallas_papelera import PantallasDePapelera
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_pin import PantallasDePin, es_destructivo
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
@@ -54,6 +55,7 @@ from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.exportacion import Exportacion
 from rag.puertos.informes import Documentos, RepositorioDeInformes
+from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.pin import Pines
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
@@ -84,6 +86,7 @@ AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
 AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda como nota.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
+AYUDA_TEXTO += "Toca un archivo para ver su ficha; desde ahí lo descargas o lo borras.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat.\n"
 AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas.\n"
 AYUDA_TEXTO += "🗄 /exportar (administración): los datos del espacio en JSON Lines.\n"
@@ -130,6 +133,7 @@ class Pantallas:
         presupuesto: Presupuesto | None = None,
         exportacion: Exportacion | None = None,
         pines: Pines | None = None,
+        papelera: PapeleraDeArchivos | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -153,6 +157,10 @@ class Pantallas:
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
         self._presupuesto = presupuesto
+        self._papelera = (
+            PantallasDePapelera(papelera, canal, reloj, self._buscar) if papelera else None
+        )
+        self._archivos.borra = papelera is not None
         self._pin = PantallasDePin(pines, canal, reloj) if pines else None
         self._exportacion = PantallasDeExportacion(exportacion, canal) if exportacion else None
         self._depuracion = (
@@ -200,6 +208,7 @@ class Pantallas:
         if self._espacios:
             self._espacios.conecta = self._conexion is not None
             self._espacios.al_estrenar = self._pedir_proposito  # RQF-15: cada espacio nuevo
+            self._espacios.borra_archivos = papelera is not None
         self._guardado = (
             PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )
@@ -366,6 +375,8 @@ class Pantallas:
         if self._informes and await self._informes.toque(persona, mensaje, accion, resto):
             return True
         if self._conexion and await self._conexion.toque(persona, mensaje, accion, resto):
+            return True
+        if self._papelera and await self._papelera.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

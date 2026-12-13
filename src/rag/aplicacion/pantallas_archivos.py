@@ -115,6 +115,7 @@ class PantallasDeArchivos:
         self._paquete = paquete
         self._significado = significado
         self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
+        self.borra = False  # hay papelera: la ficha ofrece borrar
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -398,6 +399,8 @@ class PantallasDeArchivos:
         lineas += ["", "Para corregir algo, responde a este mensaje."]
         botones: list[tuple[Boton, ...]] = [(Boton("📥 Original", f"orig:{archivo.hex}"),)]
         botones += await self.relacionado.botones(persona, archivo)
+        if self.borra:
+            botones.append((Boton("🗑 Borrar", f"bor:{archivo.hex}"),))
         botones.append((Boton("⬅️ Mis archivos", "arc:res"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(botones))
 

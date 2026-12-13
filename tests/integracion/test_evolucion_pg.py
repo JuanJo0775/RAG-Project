@@ -253,3 +253,15 @@ def test_rqf30_los_datos_salen_con_su_fuente_y_sin_los_descartados(base: str) ->
         assert [d.valor for d in await catalogo.afirmaciones(persona)] == ["2026-08-15"]
 
     ejecutar(caso())
+
+
+def test_los_temas_de_cada_archivo_tienen_nombre(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _envio(base, persona, "plan.docx", _dato("2026-08-15"))
+        catalogo = CatalogoPostgres(base)
+        nombres = await catalogo.nombres_de_temas(persona)
+        [temas] = (await catalogo.temas(persona)).values()
+        assert [nombres[t] for t in temas] == ["Castellano"]
+
+    ejecutar(caso())

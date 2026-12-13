@@ -9,6 +9,7 @@ from uuid import UUID
 
 from rag.aplicacion.almacen import Almacen, NoRecuperable
 from rag.aplicacion.control import Control
+from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.menus import (
     AJUSTES,
     ARCHIVOS,
@@ -98,6 +99,7 @@ class Pantallas:
         al_cerrar_envio: Callable[[UUID, str], Awaitable[None]] | None = None,
         preguntas: RepositorioDePreguntas | None = None,
         correcciones: PantallasDeCorreccion | None = None,
+        interprete: Interprete | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -112,7 +114,7 @@ class Pantallas:
         self._despertar = despertar
         self._correcciones = correcciones
         self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
-        self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
+        self._archivos = PantallasDeArchivos(catalogo, canal, reloj, interprete)
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )

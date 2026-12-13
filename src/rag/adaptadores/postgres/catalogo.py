@@ -52,6 +52,15 @@ class CatalogoPostgres:
             fila = await cursor.fetchone()
         return Detalle(*fila) if fila else None
 
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT v.archivo_id, array_agg(r.destino_id) FROM version v"
+                " JOIN relacion r ON r.origen_id = v.elemento_id AND r.destino_tipo = 'entidad'"
+                " AND r.estado <> 'rechazada' GROUP BY v.archivo_id"
+            )
+            return {fila[0]: set(fila[1]) for fila in await cursor.fetchall()}
+
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
         """Por lo que dice dentro, su título o los temas con que se relaciona."""
         async with en_espacio(self._url, persona.espacio_id) as c:

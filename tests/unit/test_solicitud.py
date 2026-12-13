@@ -5,11 +5,14 @@ from datetime import UTC, date, datetime
 from uuid import UUID, uuid7
 
 from rag.aplicacion.interprete import Interprete
+from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
 from rag.dominio.archivo import Guardado
+from rag.dominio.mensaje import Mensaje
 from rag.dominio.organizacion import Catalogo, Dimension, Entidad
 from rag.dominio.persona import Persona
 from rag.dominio.solicitud import Solicitud, filtrar, leer_solicitud
 from rag.puertos.ia import ErrorDeIA
+from tests.unit.dobles_canal import CanalFalso, CatalogoFalso, RelojFalso
 from tests.unit.test_organizador import IAFalsa
 
 GRUPO = Dimension(uuid7(), "Grupo")
@@ -40,7 +43,7 @@ def _nombres(hallados: list[Guardado]) -> list[str]:
 
 
 def test_rqf24_solo_quedan_los_nombres_que_existen() -> None:
-    datos = {
+    datos: dict[str, object] = {
         "tipo_de_archivo": "documento",
         "entidades": ["noveno b", "Taller de Lectura", "Inventada"],
         "desde": "2026-07-01",
@@ -55,7 +58,13 @@ def test_rqf24_solo_quedan_los_nombres_que_existen() -> None:
 
 
 def test_adr015_una_respuesta_sin_forma_no_es_una_consulta() -> None:
-    for datos in ({}, "x", {"elementos": []}, {"desde": "ayer", "entidades": "9B"}):
+    sin_forma: tuple[object, ...] = (
+        {},
+        "x",
+        {"elementos": []},
+        {"desde": "ayer", "entidades": "9B"},
+    )
+    for datos in sin_forma:
         assert leer_solicitud(datos, CATALOGO) is None, datos
 
 
@@ -108,3 +117,37 @@ def test_ds10_en_un_espacio_sensible_o_con_la_ia_caida_no_hay_interpretacion() -
     sensible = IAFalsa()
     assert _interpretar(sensible, Repo(False)) is None and sensible.pedidos == []
     assert _interpretar(IAFalsa(ErrorDeIA("sin cupo", temporal=True)), Repo()) is None
+
+
+def _buscar(frase: str, ia: IAFalsa) -> str:
+    catalogo, canal = CatalogoFalso(), CanalFalso()
+    catalogo.guardados[PERSONA.espacio_id] = [ACTA, PLAN]
+    catalogo.temas_ = TEMAS
+    pantallas = PantallasDeArchivos(catalogo, canal, RelojFalso(), Interprete(Repo(), ia, "m"))
+    mensaje = Mensaje("telegram", "100", "1", "100", "Ana", True, frase, datetime.now(UTC))
+    asyncio.run(pantallas.buscar(PERSONA, mensaje, frase))
+    botones = canal.botones["100"]
+    return f"{canal.nuevos[0][1]}\n{[b for b in botones if b.startswith('ver:')]}"
+
+
+def test_c07_se_entrega_diciendo_con_que_se_busco() -> None:
+    ia = IAFalsa({"entidades": ["Taller de lectura"], "desde": "2026-07-01", "hasta": "2026-07-31"})
+    salida = _buscar("lo del taller de julio", ia)
+    assert "1 resultado" in salida and f"ver:{ACTA.archivo_id.hex}" in salida
+    assert "Taller de lectura · 1 jul 2026 – 31 jul 2026" in salida
+
+
+def test_rqf29_se_avisa_lo_que_se_aflojo() -> None:
+    ia = IAFalsa({"entidades": ["Taller de lectura"], "desde": "2026-01-01", "hasta": "2026-01-31"})
+    assert "aflojé la fecha" in _buscar("taller en enero pasado", ia)
+
+
+def test_si_la_consulta_no_da_nada_se_busca_por_palabras() -> None:
+    for respuesta in ({"tipo_de_archivo": "audio"}, {}, ErrorDeIA("caída", temporal=True)):
+        salida = _buscar("plan", IAFalsa(respuesta))
+        assert "1 resultado" in salida and f"ver:{PLAN.archivo_id.hex}" in salida
+
+
+def test_lo_que_ya_se_entiende_sin_ia_no_la_gasta() -> None:
+    ia = IAFalsa()
+    assert "resultados" in _buscar("documentos de julio", ia) and ia.pedidos == []

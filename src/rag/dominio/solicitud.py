@@ -26,6 +26,7 @@ class Solicitud:
     hasta: date | None = None
     por_envio: bool = False  # «lo que subí»: cuenta cuándo llegó
     palabras: tuple[str, ...] = ()
+    nombres: tuple[str, ...] = ()  # los de sus entidades, para decir con qué se buscó
 
 
 def _fecha(valor: Any) -> date | None:
@@ -46,6 +47,7 @@ def leer_solicitud(datos: Any, catalogo: Catalogo) -> Solicitud | None:
     if not isinstance(datos, dict):
         return None
     conocidas: dict[str, UUID] = {}
+    llamadas = {e.id: e.nombre for e in catalogo.entidades}
     for entidad in catalogo.entidades:
         for forma in (entidad.nombre, *entidad.alias):
             conocidas.setdefault(clave(forma), entidad.id)
@@ -57,7 +59,8 @@ def leer_solicitud(datos: Any, catalogo: Catalogo) -> Solicitud | None:
             sueltas.append(nombre)
         elif hallada not in entidades:
             entidades.append(hallada)
-    texto = datos.get("texto") if isinstance(datos.get("texto"), str) else ""
+    crudo = datos.get("texto")
+    texto = crudo if isinstance(crudo, str) else ""
     # Las palabras de relleno se quitan como en la búsqueda sin IA.
     palabras = interpretar(" ".join([texto, *sueltas])[:300], date.min.replace(year=2000)).palabras
     desde, hasta = _fecha(datos.get("desde")), _fecha(datos.get("hasta"))
@@ -72,7 +75,9 @@ def leer_solicitud(datos: Any, catalogo: Catalogo) -> Solicitud | None:
         datos.get("tiempo") == "registro",
         tuple(dict.fromkeys(palabras))[:MAXIMO],
     )
-    return None if solicitud in (Solicitud(), Solicitud(por_envio=True)) else solicitud
+    if solicitud in (Solicitud(), Solicitud(por_envio=True)):
+        return None
+    return replace(solicitud, nombres=tuple(llamadas[e] for e in solicitud.entidades))
 
 
 def _periodo(guardado: Guardado, por_envio: bool) -> tuple[date, date]:
@@ -145,7 +150,7 @@ def filtrar(
     for nombre, hay, sin in pasos:
         if hallados or not hay:
             continue
-        intento = replace(intento, **sin)  # type: ignore[arg-type]
+        intento = replace(intento, **sin)
         aflojado.append(nombre)
         # Sin ningún criterio saldría todo: eso no es una respuesta.
         if intento in (Solicitud(), Solicitud(por_envio=intento.por_envio)):

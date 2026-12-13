@@ -22,7 +22,7 @@ from rag.aplicacion.menus import (
     TERMINAR,
     menu_de,
 )
-from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
+from rag.aplicacion.pantallas_archivos import PantallasDeArchivos, PorSignificado
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
@@ -101,6 +101,7 @@ class Pantallas:
         preguntas: RepositorioDePreguntas | None = None,
         correcciones: PantallasDeCorreccion | None = None,
         interprete: Interprete | None = None,
+        significado: PorSignificado | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -116,7 +117,9 @@ class Pantallas:
         self._correcciones = correcciones
         self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
         self._paquete = PantallasDePaquete(catalogo, almacen, canal)
-        self._archivos = PantallasDeArchivos(catalogo, canal, reloj, interprete, self._paquete)
+        self._archivos = PantallasDeArchivos(
+            catalogo, canal, reloj, interprete, self._paquete, significado
+        )
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
         )

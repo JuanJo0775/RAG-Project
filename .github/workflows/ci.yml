@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: pgvector/pgvector:pg18 # PostgreSQL oficial con la extensión
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
         ports: ["5432:5432"]
@@ -76,7 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: pgvector/pgvector:pg18 # PostgreSQL oficial con la extensión
         env:
           POSTGRES_HOST_AUTH_METHOD: trust # base desechable del job, sin datos
         ports: ["5432:5432"]

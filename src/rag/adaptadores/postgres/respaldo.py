@@ -40,8 +40,9 @@ TABLAS = (
     "segundo_factor",
     "resultado",
 )
-# Se rehace solo desde lo analizado (RQF-48): no va en el respaldo.
-DERIVADAS = ("significado",)
+# No van en el respaldo: el índice se rehace solo desde lo analizado (RQF-48) y las claves de
+# los chats se crean de nuevo, para que restaurar no reviva una ya quitada.
+DERIVADAS = ("significado", "acceso_ia")
 
 
 def _lista(columnas: list[str]) -> sql.Composed:

@@ -3,7 +3,7 @@
 import asyncio
 import hmac
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 
 from starlette.applications import Starlette
@@ -20,6 +20,7 @@ def crear_app(
     vigencia_s: float = 900,
     telegram: tuple[str, Callable[[object], Awaitable[None]]] | None = None,
     ciclo_de_vida: Callable[[Starlette], AbstractAsyncContextManager[None]] | None = None,
+    externas: Sequence[Route] = (),
 ) -> Starlette:
     # La ruta es pública: se recuerda el estado para que nadie mantenga despierta la base.
     cerrojo = asyncio.Lock()
@@ -55,7 +56,7 @@ def crear_app(
     ]
     if telegram is not None:
         rutas.append(Route("/telegram", _entrada(*telegram), methods=["POST"]))
-    return Starlette(routes=rutas, lifespan=ciclo_de_vida)
+    return Starlette(routes=[*rutas, *externas], lifespan=ciclo_de_vida)
 
 
 def _entrada(

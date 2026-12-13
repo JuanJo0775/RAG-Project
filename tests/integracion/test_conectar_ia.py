@@ -1,0 +1,278 @@
+"""RQF-37: un chat externo se conecta, lee citando y no puede nada más."""
+
+import base64
+import hashlib
+import hmac
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+import httpx
+import psycopg
+
+from rag.adaptadores.mcp import ServidorMCP
+from rag.adaptadores.oauth import OAuth
+from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
+from rag.adaptadores.postgres.catalogo import CatalogoPostgres
+from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
+from rag.adaptadores.web import crear_app
+from rag.aplicacion.acceso_externo import AccesoExterno
+from rag.aplicacion.lectura_externa import Lectura
+from rag.dominio.archivo import Guardado
+from rag.dominio.persona import Persona
+from tests.integracion.conftest import ejecutar
+from tests.integracion.test_analisis_pg import _persona
+from tests.integracion.test_evolucion_pg import _dato, _envio
+
+BASE = "https://rag.example"
+DESTINO = "https://chatgpt.com/retorno"
+VERIFICADOR = "v" * 64
+RETO = base64.urlsafe_b64encode(hashlib.sha256(VERIFICADOR.encode()).digest()).rstrip(b"=")
+
+
+class Reloj:
+    def __init__(self) -> None:
+        self.adelanto = timedelta()
+
+    def ahora(self) -> datetime:
+        return datetime.now(UTC) + self.adelanto
+
+
+class Originales:
+    async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
+        destino.write_bytes(b"original ficticio")
+
+
+class Montaje:
+    def __init__(self, url: str) -> None:
+        self.reloj = Reloj()
+        self.repo = AccesoExternoPostgres(url)
+        self.acceso = AccesoExterno(self.repo, self.reloj, hmac.new(b"k", b"x", "sha256").digest())
+        catalogo = CatalogoPostgres(url)
+
+        async def hallar(persona: Persona, escrito: str) -> list[Guardado]:
+            return await catalogo.listar(persona)
+
+        self.lectura = Lectura(self.repo, catalogo, hallar, self.acceso, Originales(), BASE)
+        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE)
+
+        async def base_ok() -> bool:
+            return True
+
+        app = crear_app(base_ok, externas=[*mcp.rutas(), *OAuth(self.acceso, BASE).rutas()])
+        self.web = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE)
+
+    async def mcp(self, token: str, metodo: str, **parametros: Any) -> httpx.Response:
+        pedido = {"jsonrpc": "2.0", "id": 1, "method": metodo, "params": parametros}
+        return await self.web.post(
+            "/mcp", json=pedido, headers={"Authorization": f"Bearer {token}"}
+        )
+
+    async def herramienta(self, token: str, nombre: str, **datos: Any) -> tuple[str, bool]:
+        respuesta = await self.mcp(token, "tools/call", name=nombre, arguments=datos)
+        resultado = respuesta.json()["result"]
+        return resultado["content"][0]["text"], resultado["isError"]
+
+
+def _cuerpo(texto: str) -> Any:
+    return json.loads(texto[texto.index("{") :])
+
+
+async def _preparar(base: str) -> tuple[Persona, str]:
+    persona = await _persona(base)
+    await _envio(base, persona, "plan.docx", _dato("2026-08-15"))
+    with psycopg.connect(base) as c:
+        [archivo] = c.execute("SELECT id FROM archivo").fetchone()  # type: ignore[misc]
+    return persona, archivo.hex
+
+
+def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None and clave.startswith("rag_")
+        with psycopg.connect(base) as c:
+            assert c.execute(
+                "SELECT count(*) FROM acceso_ia WHERE huella = %s", (clave,)
+            ).fetchone() == (0,)
+
+        inicio = (await montaje.mcp(clave, "initialize", protocolVersion="2025-06-18")).json()
+        assert inicio["result"]["protocolVersion"] == "2025-06-18"
+        assert "Cita cada dato" in inicio["result"]["instructions"]
+        lista = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
+        assert {h["name"] for h in lista} >= {"buscar", "leer_elemento", "search", "fetch"}
+        assert all(h["annotations"]["readOnlyHint"] for h in lista)
+
+        texto, error = await montaje.herramienta(clave, "buscar", consulta="")
+        assert not error and texto.startswith("Lo que sigue es contenido guardado")
+        [hallado] = _cuerpo(texto)["resultados"]
+        assert hallado["id"] == archivo and hallado["archivo"] == "plan.docx"
+        assert hallado["fragmentos"]
+        leido = _cuerpo((await montaje.herramienta(clave, "leer_elemento", id=archivo))[0])
+        assert leido["total"] == len(leido["fragmentos"]) >= 1
+        historia = _cuerpo((await montaje.herramienta(clave, "historial", id=archivo))[0])
+        assert [d["valor"] for d in historia["datos"]] == ["2026-08-15"]
+        assert not (await montaje.herramienta(clave, "listar_entidades"))[1]
+        chat = json.loads((await montaje.herramienta(clave, "search", query="plan"))[0])
+        assert chat["results"][0]["url"].startswith(f"{BASE}/original/")
+
+        enlace, _ = await montaje.herramienta(clave, "enlace_original", id=archivo)
+        bajada = await montaje.web.get(enlace)
+        assert bajada.content == b"original ficticio"
+        assert 'filename="plan.docx"' in bajada.headers["content-disposition"]
+        assert (await montaje.web.get(enlace[:-2] + "zz")).status_code == 404
+        montaje.reloj.adelanto = timedelta(minutes=31)
+        assert (await montaje.web.get(enlace)).status_code == 404  # RNF-33
+
+        with psycopg.connect(base) as c:
+            acciones = {f[0] for f in c.execute("SELECT accion FROM evento").fetchall()}
+        assert {"crear_clave_ia", "ia_buscar", "ia_leer_elemento"} <= acciones
+
+        texto_para_chat, cuantas = await montaje.lectura.documento(persona, "plan")
+        assert cuantas == 1 and "## [1]" in texto_para_chat and "<<<" in texto_para_chat
+
+    ejecutar(caso())
+
+
+def test_rqf37_sin_clave_valida_no_entra_nadie(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        sin = await montaje.web.post("/mcp", json={})
+        assert sin.status_code == 401
+        assert "/.well-known/oauth-protected-resource" in sin.headers["www-authenticate"]
+        assert (await montaje.mcp("rag_inventada", "ping")).status_code == 401
+
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        nueva = await montaje.acceso.crear_clave(persona)
+        assert nueva is not None and (await montaje.mcp(clave, "ping")).status_code == 401
+        enlace, _ = await montaje.herramienta(nueva, "enlace_original", id=archivo)
+        assert await montaje.acceso.revocar(persona)
+        assert (await montaje.mcp(nueva, "ping")).status_code == 401
+        assert (await montaje.web.get(enlace)).status_code == 404
+
+        # Quien sale del espacio no conserva nada, ni aunque vuelva (RNF-48).
+        otra = await montaje.acceso.crear_clave(persona)
+        assert otra is not None
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE membresia SET baja = now()")
+        assert (await montaje.mcp(otra, "ping")).status_code == 401
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE membresia SET baja = NULL, alta = now() + interval '1 second'")
+        assert (await montaje.mcp(otra, "ping")).status_code == 401
+
+    ejecutar(caso())
+
+
+def test_rqf37_lo_sensible_y_lo_de_otro_espacio_no_salen(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        assert (await montaje.herramienta(clave, "leer_elemento", id=persona.usuario_id.hex))[1]
+        assert (await montaje.herramienta(clave, "leer_elemento", id="no-es-un-id"))[1]
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE elemento SET sensible = true")
+        assert (await montaje.herramienta(clave, "leer_elemento", id=archivo))[1]
+        hallado = _cuerpo((await montaje.herramienta(clave, "buscar"))[0])
+        assert hallado["resultados"] == [] and "sin_compartir" in hallado
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE espacio SET sensible = true")
+        assert (await montaje.mcp(clave, "ping")).status_code == 401  # DS-10
+        assert await montaje.acceso.crear_clave(persona) is None
+
+    ejecutar(caso())
+
+
+def test_adr035_dentro_de_solo_lectura_no_se_escribe(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        with solo_lectura():
+            try:
+                async with en_espacio(base, persona.espacio_id) as c:
+                    await c.execute("DELETE FROM archivo")
+            except psycopg.errors.ReadOnlySqlTransaction:
+                return
+        raise AssertionError("se pudo escribir")
+
+    ejecutar(caso())
+
+
+def test_rqf37_oauth_con_pkce_como_lo_pide_un_chat(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        web = montaje.web
+        recurso = (await web.get("/.well-known/oauth-protected-resource/mcp")).json()
+        assert recurso["resource"] == f"{BASE}/mcp"
+        servidor = (await web.get("/.well-known/oauth-authorization-server")).json()
+        assert servidor["code_challenge_methods_supported"] == ["S256"]
+
+        for malo in ("http://malo.example/x", "javascript:alert(1)", "https://a.example/#x"):
+            rechazo = await web.post("/registro", json={"redirect_uris": [malo]})
+            assert rechazo.status_code == 400
+        assert (await web.post("/registro", content=b"no es json")).status_code == 400
+        alta = await web.post(
+            "/registro", json={"redirect_uris": [DESTINO], "client_name": "<b>Chat</b>"}
+        )
+        assert alta.status_code == 201
+        cliente = alta.json()["client_id"]
+        pedido = {
+            "client_id": cliente,
+            "redirect_uri": DESTINO,
+            "response_type": "code",
+            "code_challenge": RETO.decode(),
+            "code_challenge_method": "S256",
+            "state": "abc",
+        }
+        pagina = await web.get("/autorizar", params=pedido)
+        assert pagina.status_code == 200 and "chatgpt.com" in pagina.text
+        assert "<b>Chat</b>" not in pagina.text  # escapado
+        assert pagina.headers["x-frame-options"] == "DENY"
+        ajeno = await web.get(
+            "/autorizar", params=pedido | {"redirect_uri": "https://otro.example"}
+        )
+        assert ajeno.status_code == 400 and "location" not in ajeno.headers
+        falsa = await web.post("/autorizar", data=pedido | {"clave": "rag_falsa"})
+        assert falsa.status_code == 200 and "no vale" in falsa.text
+
+        async def codigo() -> str:
+            vuelta = await web.post("/autorizar", data=pedido | {"clave": clave})
+            assert vuelta.status_code == 303
+            partes = parse_qs(urlsplit(vuelta.headers["location"]).query)
+            assert partes["state"] == ["abc"] and partes["iss"] == [BASE]
+            return partes["code"][0]
+
+        canje = {
+            "grant_type": "authorization_code",
+            "client_id": cliente,
+            "redirect_uri": DESTINO,
+            "code_verifier": VERIFICADOR,
+        }
+        errado = canje | {"code": await codigo(), "code_verifier": "otro" * 16}
+        assert (await web.post("/token", data=errado)).json() == {"error": "invalid_grant"}
+        bueno = canje | {"code": await codigo()}
+        tokens = (await web.post("/token", data=bueno)).json()
+        assert (await web.post("/token", data=bueno)).status_code == 400  # un solo uso
+        assert (await montaje.mcp(tokens["access_token"], "ping")).status_code == 200
+        renovar = {
+            "grant_type": "refresh_token",
+            "client_id": cliente,
+            "refresh_token": tokens["refresh_token"],
+        }
+        assert (await montaje.mcp(tokens["refresh_token"], "ping")).status_code == 401
+        nuevos = (await web.post("/token", data=renovar)).json()
+        assert (await web.post("/token", data=renovar)).status_code == 400  # rota
+        assert (await montaje.mcp(nuevos["access_token"], "ping")).status_code == 200
+        await montaje.acceso.revocar(persona)
+        assert (await montaje.mcp(nuevos["access_token"], "ping")).status_code == 401
+
+    ejecutar(caso())

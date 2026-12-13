@@ -241,6 +241,11 @@ def test_rqf37_oauth_con_pkce_como_lo_pide_un_chat(base: str) -> None:
             "/autorizar", params=pedido | {"redirect_uri": "https://otro.example"}
         )
         assert ajeno.status_code == 400 and "location" not in ajeno.headers
+        assert pagina.text.index("chatgpt.com") < pagina.text.index("&lt;b&gt;Chat")
+        # Antes de que la persona haga nada no se redirige, ni para dar un error.
+        for roto in ({"response_type": "token"}, {"code_challenge": ""}):
+            parado = await web.get("/autorizar", params=pedido | roto)
+            assert parado.status_code == 400 and "location" not in parado.headers
         falsa = await web.post("/autorizar", data=pedido | {"clave": "rag_falsa"})
         assert falsa.status_code == 200 and "no vale" in falsa.text
 

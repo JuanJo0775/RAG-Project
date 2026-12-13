@@ -3,8 +3,10 @@
 from datetime import date
 
 import psycopg
+import pytest
 
 from rag.adaptadores.postgres.correccion import CorreccionesPostgres
+from rag.adaptadores.postgres.migrar import migrar, revertir
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.dominio.correccion import Correccion
 from rag.dominio.organizacion import Catalogo, Resolucion, Valor, resolver
@@ -60,3 +62,73 @@ def test_rqf42_se_corrige_lo_del_mensaje_citado_y_se_recuerda(base: str) -> None
         assert c.execute("SELECT autor FROM relacion WHERE estado = 'rechazada'").fetchall() == [
             ("usuario",)
         ]
+
+
+def test_ds10_lo_corregido_en_un_espacio_sensible_no_llega_despues_a_la_ia(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        archivo, _ = await _organizado(base, persona)
+        repo = CorreccionesPostgres(base)
+        await repo.ligar(persona.espacio_id, "100", "55", [archivo])
+        referido = await repo.referido(persona, "100", "55")
+        assert referido is not None
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE espacio SET sensible = true")
+        ids = [referido.elementos[0].id]
+        await repo.corregir(
+            persona, ids, Correccion("Dato reservado"), "título: Dato reservado", _resolver
+        )
+        with psycopg.connect(base) as c:
+            c.execute("UPDATE espacio SET sensible = false")
+            c.execute("UPDATE contexto SET estado = 'pendiente'")
+        organizacion = OrganizacionPostgres(base)
+        contexto = await organizacion.tomar(_despues())
+        assert contexto is not None
+        assert (await organizacion.material(contexto)).aclaraciones == ()
+
+    ejecutar(caso())
+
+
+@pytest.mark.parametrize("cuando", ["al_organizar", "al_corregir"])
+def test_ds10_un_archivo_de_cuando_era_sensible_se_sigue_corrigiendo_sin_ia(
+    base: str, cuando: str
+) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        if cuando == "al_organizar":
+            _marcar(base, True)
+        archivo, _ = await _organizado(base, persona)
+        repo = CorreccionesPostgres(base)
+        await repo.ligar(persona.espacio_id, "100", "55", [archivo])
+        if cuando == "al_corregir":
+            _marcar(base, True)
+            referido = await repo.referido(persona, "100", "55")
+            assert referido is not None
+            ids = [referido.elementos[0].id]
+            await repo.corregir(persona, ids, Correccion("Reservado"), "título: x", _resolver)
+        _marcar(base, False)
+        despues = await repo.referido(persona, "100", "55")
+        assert despues is not None and despues.sensible
+
+    ejecutar(caso())
+
+
+def test_ds10_lo_anterior_a_la_marca_tampoco_va_a_la_ia(base_vacia: str) -> None:
+    migrar(base_vacia, "0013")
+    with psycopg.connect(base_vacia) as c:
+        c.execute("INSERT INTO espacio (id, nombre) VALUES (gen_random_uuid(), 'x')")
+        c.execute(
+            "INSERT INTO aclaracion (id, espacio_id, usuario_id, texto)"
+            " SELECT gen_random_uuid(), id, gen_random_uuid(), 'vieja' FROM espacio"
+        )
+    migrar(base_vacia)
+    with psycopg.connect(base_vacia) as c:
+        assert c.execute("SELECT sensible FROM aclaracion").fetchall() == [(True,)]
+    revertir(base_vacia, "0013")
+    with psycopg.connect(base_vacia) as c:
+        assert c.execute("SELECT count(*) FROM aclaracion").fetchone() == (1,)
+
+
+def _marcar(base: str, sensible: bool) -> None:
+    with psycopg.connect(base) as c:
+        c.execute("UPDATE espacio SET sensible = %s", (sensible,))

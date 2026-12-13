@@ -27,6 +27,7 @@ from rag.aplicacion.menus import (
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos, PorSignificado
 from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
+from rag.aplicacion.pantallas_depuracion import PantallasDeDepuracion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
@@ -45,6 +46,7 @@ from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.depuracion import Depuraciones
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.informes import Documentos, RepositorioDeInformes
@@ -77,7 +79,8 @@ AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
 AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda como nota.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
-AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
+AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat.\n"
+AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas."
 AYUDA_IA = (
     "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
@@ -116,6 +119,7 @@ class Pantallas:
         interprete: Interprete | None = None,
         significado: PorSignificado | None = None,
         informes: RepositorioDeInformes | None = None,
+        depuraciones: Depuraciones | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -137,6 +141,11 @@ class Pantallas:
         self._paquete = PantallasDePaquete(catalogo, almacen, canal)
         self._archivos = PantallasDeArchivos(
             catalogo, canal, reloj, interprete, self._paquete, significado
+        )
+        self._depuracion = (
+            PantallasDeDepuracion(depuraciones, catalogo, canal, self._paquete, despertar)
+            if depuraciones
+            else None
         )
         plantillas = Plantillas(catalogo, lectura_externa.fuentes) if lectura_externa else None
         self._informes = (
@@ -249,7 +258,7 @@ class Pantallas:
             await self._texto_libre(persona, mensaje, escrito)
 
     async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
-        if self._preguntas and await self._preguntas.orden(persona, mensaje, orden):
+        if await self._orden_de_otra_pantalla(persona, mensaje, orden):
             return
         if orden == "/archivos":
             await self._archivos.resumen(persona, mensaje)
@@ -279,6 +288,13 @@ class Pantallas:
         else:
             await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
+    async def _orden_de_otra_pantalla(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
+        """Las preguntas y la depuración atienden sus propias órdenes."""
+        for pantalla in (self._preguntas, self._depuracion):
+            if pantalla and await pantalla.orden(persona, mensaje, orden):
+                return True
+        return False
+
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
         # Responder a algo guardado es corregirlo o contestar, no buscar (RQF-05).
         if self._correcciones and await self._correcciones.atender(persona, mensaje):
@@ -306,6 +322,8 @@ class Pantallas:
         if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
             return True
         if await self._paquete.toque(persona, mensaje, accion, resto):
+            return True
+        if self._depuracion and await self._depuracion.toque(persona, mensaje, accion, resto):
             return True
         if self._informes and await self._informes.toque(persona, mensaje, accion, resto):
             return True
@@ -389,6 +407,9 @@ class Pantallas:
         if guardado is None:
             return
         detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
+        if guardado.depurado:
+            await self._depurado(persona, mensaje, guardado, detalle.texto if detalle else "")
+            return
         es_nota = guardado.tipo == "nota"
         if detalle and (detalle.descartado or (es_nota and detalle.texto)):
             await self._entregar_texto(persona, mensaje, guardado, detalle.texto)
@@ -419,6 +440,14 @@ class Pantallas:
                 mensaje.conversacion, destino, guardado.nombre, pie, botones
             )
             await self._ligar(persona, mensaje, guardado, enviado)
+
+    async def _depurado(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, texto: str
+    ) -> None:
+        aviso = "🗑 El original se depuró para liberar espacio; se conserva su organización."
+        await self._decir(mensaje, f"{aviso}\n📄 {esc(guardado.visible)}")
+        if texto:
+            await self._entregar_texto(persona, mensaje, guardado, texto)
 
     async def _ligar(
         self, persona: Persona, mensaje: Mensaje, guardado: Guardado, enviado: str

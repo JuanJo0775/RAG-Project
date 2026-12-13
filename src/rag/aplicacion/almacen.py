@@ -60,6 +60,8 @@ class Almacen:
         archivo = await self._repositorio.registrar(
             espacio_id, huella, origen.stat().st_size, self._cifrador.nueva_clave(contexto)
         )
+        if archivo.depurandose:
+            raise SinCopias("se está borrando: se vuelve a intentar después")
         pedidas = copias or self._copias
         hechas = await self._repositorio.copias(espacio_id, archivo.id)
         proveedores = {

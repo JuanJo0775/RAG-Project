@@ -30,7 +30,7 @@ class Originales(Protocol):
     async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None: ...
 
 
-def _seguro(nombre: str) -> str:
+def seguro(nombre: str) -> str:
     """Un nombre de archivo sin carpetas ni caracteres de control."""
     limpio = "".join(c for c in nombre.replace("\\", "/") if c.isprintable())
     return limpio.rsplit("/", 1)[-1].lstrip(".")[-120:] or "archivo"
@@ -83,7 +83,7 @@ class PantallasDePaquete:
             partes: list[list[tuple[str, Path]]] = [[]]
             perdidos, peso = [], 0
             for numero, guardado in enumerate(guardados, 1):
-                nombre = f"{numero:02d} - {_seguro(guardado.nombre)}"
+                nombre = f"{numero:02d} - {seguro(guardado.nombre)}"
                 destino = carpeta / str(numero)
                 detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
                 if detalle and detalle.descartado:  # del audio queda el texto (AC-12)
@@ -121,7 +121,7 @@ class PantallasDePaquete:
             ruta = carpeta / nombre
             incluidos = {n for n, _ in parte}
             indice = "\n".join(
-                f"{n:02d} - {_seguro(g.nombre)} · {g.visible} · "
+                f"{n:02d} - {seguro(g.nombre)} · {g.visible} · "
                 f"{g.fecha.astimezone(HORA_LOCAL):%Y-%m-%d} · {g.quien}"
                 for n, g in enumerate(guardados, 1)
                 if any(i.startswith(f"{n:02d} - ") for i in incluidos)

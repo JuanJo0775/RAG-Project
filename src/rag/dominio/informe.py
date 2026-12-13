@@ -66,6 +66,24 @@ class Informe:
         return tuple(dict.fromkeys(claves))
 
 
+_TABLA = re.compile(
+    r"^\s*(?:hazme|haz|genera|generame|arma|armame|prepara|preparame|quiero|necesito|dame)"
+    r"\s+(?:la\s+|una?\s+)?(?:tabla|excel|consolidado|matriz)\b(?:\s+en\s+excel)?\s*(.*)$",
+    re.IGNORECASE,
+)
+_APOYOS = re.compile(r"\b(evidencias|fuentes|anexos|paquete|zip)\b", re.IGNORECASE)
+
+
+def pide_tabla(texto: str) -> str | None:
+    """De qué es la tabla encargada; None si no es un encargo."""
+    hallado = _TABLA.match(texto.strip())
+    return None if hallado is None else hallado[1].strip(" .,:;")
+
+
+def pide_paquete(texto: str) -> bool:
+    return bool(_APOYOS.search(texto))
+
+
 def pide_informe(texto: str) -> str | None:
     """De qué es el informe encargado; None si no es un encargo."""
     hallado = _ENCARGO.match(texto.strip())

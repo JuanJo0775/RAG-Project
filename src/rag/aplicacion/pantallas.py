@@ -42,7 +42,7 @@ from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
-from rag.puertos.informes import RepositorioDeInformes
+from rag.puertos.informes import Documentos, RepositorioDeInformes
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
@@ -78,7 +78,9 @@ AYUDA_IA = (
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
     "cuando compruebo que está completa.\n"
     "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
-    "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje."
+    "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje.\n"
+    "📝 Pídeme «hazme el informe de julio» (añade «con evidencias» para el paquete) o "
+    "«hazme la tabla de julio»."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -105,6 +107,7 @@ class Pantallas:
         interprete: Interprete | None = None,
         significado: PorSignificado | None = None,
         informes: RepositorioDeInformes | None = None,
+        documentos: Documentos | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -124,8 +127,16 @@ class Pantallas:
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
         self._informes = (
-            PantallasDeInformes(informes, self._archivos.hallar, self._paquete, canal, despertar)
-            if informes
+            PantallasDeInformes(
+                informes,
+                self._archivos.hallar,
+                self._paquete,
+                canal,
+                catalogo,
+                documentos,
+                despertar,
+            )
+            if informes and documentos
             else None
         )
         self._espacios = (

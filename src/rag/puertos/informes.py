@@ -63,7 +63,12 @@ class RepositorioDeInformes(Protocol):
         ...
 
 
+Hoja = tuple[str, Sequence[str], Sequence[Sequence[str]]]  # nombre, encabezados y filas
+
+
 class Documentos(Protocol):
+    def excel(self, hojas: Sequence[Hoja], destino: Path) -> None: ...
+
     def word(
         self,
         informe: Informe,

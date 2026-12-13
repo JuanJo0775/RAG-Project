@@ -277,7 +277,9 @@ class Analizador:
         except Exception:
             registro.warning("zip_ilegible", exc_info=True)
             raise _Ilegible() from None
-        textos, quedan = [], MAXIMO_EN_ZIP_A_LA_IA
+        dentro: list[tuple[str, str]] = []
+        quedan = MAXIMO_EN_ZIP_A_LA_IA
+        tope = MAXIMO_DE_TEXTO // max(1, len(partes))
         for nombre, parte in partes:
             clase = None if parte is None else clase_de("documento", nombre)
             leido = ""
@@ -291,10 +293,11 @@ class Analizador:
                 if mime := _mime(contenido[:12]):
                     quedan -= 1
                     leido = await self._de_dentro(trabajo, clase, contenido, mime)
-            textos.append(f"## {nombre}\n{leido}".rstrip())
+            dentro.append((nombre, leido[:tope]))
         nombres = ", ".join(nombre for nombre, _ in partes)
         resumen = f"{len(partes)} archivos: {nombres}"[:LARGO_DE_RESUMEN]
-        await self._terminar(trabajo, resumen, "\n\n".join(textos))
+        junto = "\n\n".join(f"## {nombre}\n{suyo}".rstrip() for nombre, suyo in dentro)
+        await self._terminar(trabajo, resumen, junto, dentro)
 
     async def _de_dentro(self, trabajo: Trabajo, clase: str, contenido: bytes, mime: str) -> str:
         try:
@@ -309,8 +312,15 @@ class Analizador:
                 raise
             return ""  # ese archivo no se deja leer: el resto del ZIP sí
 
-    async def _terminar(self, trabajo: Trabajo, resumen: str, texto: str) -> None:
-        await self._cola.guardar(trabajo, resumen, texto[:MAXIMO_DE_TEXTO], False, None)
+    async def _terminar(
+        self,
+        trabajo: Trabajo,
+        resumen: str,
+        texto: str,
+        contenidos: Sequence[tuple[str, str]] = (),
+    ) -> None:
+        texto = texto[:MAXIMO_DE_TEXTO]
+        await self._cola.guardar(trabajo, resumen, texto, False, None, contenidos)
         if not await self._cola.queda_algo(trabajo.espacio_id, trabajo.conversacion):
             with suppress(ErrorDeCanal):
                 await self._canal.enviar(

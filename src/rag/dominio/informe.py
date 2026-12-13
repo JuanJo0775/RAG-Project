@@ -41,6 +41,7 @@ class Fuente:
     fecha: date | None
     nombre: str
     texto: str
+    contenidos: tuple[tuple[str, str], ...] = ()  # de un ZIP: (nombre, texto) de cada archivo
 
 
 @dataclass(frozen=True)

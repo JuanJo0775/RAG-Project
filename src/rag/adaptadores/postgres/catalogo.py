@@ -1,5 +1,6 @@
 """Lo guardado en un espacio, para mostrarlo (siempre dentro de en_espacio)."""
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from rag.adaptadores.postgres.conexion import en_espacio
@@ -94,6 +95,20 @@ class CatalogoPostgres:
                 " WHERE a.vigencia <> 'descartada' ORDER BY a.creada, a.id"
             )
             return [Afirmacion(*fila) for fila in await cursor.fetchall()]
+
+    async def dentro_de(
+        self, persona: Persona, archivos: Sequence[UUID]
+    ) -> dict[UUID, list[tuple[str, str]]]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT archivo_id, nombre, texto FROM contenido WHERE archivo_id = ANY(%s)"
+                " ORDER BY archivo_id, posicion",
+                (list(archivos),),
+            )
+            dentro: dict[UUID, list[tuple[str, str]]] = {}
+            for archivo_id, nombre, texto in await cursor.fetchall():
+                dentro.setdefault(archivo_id, []).append((nombre, texto))
+            return dentro
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
         """Por lo que dice dentro, su título o los temas con que se relaciona."""

@@ -18,6 +18,7 @@ TABLAS = (
     "copia",
     "uso_de_cuenta",
     "analisis",
+    "contenido",
     "dimension",
     "entidad",
     "elemento",

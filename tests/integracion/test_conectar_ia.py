@@ -16,6 +16,7 @@ import psycopg
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
+from rag.adaptadores.postgres.analisis import AnalisisPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
@@ -25,6 +26,7 @@ from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.plantillas import Plantillas
 from rag.dominio.archivo import Guardado
 from rag.dominio.persona import Persona
+from rag.puertos.analisis import Trabajo
 from tests.integracion.conftest import ejecutar
 from tests.integracion.test_analisis_pg import _persona
 from tests.integracion.test_evolucion_pg import _dato, _envio
@@ -311,5 +313,30 @@ def test_rqf37_buscar_con_texto_anota_el_gasto_de_ia_aunque_el_chat_solo_lea(bas
             await OrganizacionPostgres(base).anotar_uso(persona.espacio_id, "m", "consultar", 5)
         with psycopg.connect(base) as c:
             assert c.execute("SELECT fichas FROM uso_ia").fetchall() == [(5,)]
+
+    ejecutar(caso())
+
+
+def test_rqf12_cada_archivo_de_un_zip_se_cita_por_su_nombre(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        contenidos = [("acta.txt", "acuerdos del taller"), ("lista.txt", "comprar tiza")]
+        trabajo = Trabajo(
+            persona.espacio_id, UUID(archivo), "zip", "curso.zip", "100", 1, False, False, 0
+        )
+        await AnalisisPostgres(base).guardar(trabajo, "2 archivos", "todo", False, None, contenidos)
+        catalogo = CatalogoPostgres(base)
+        assert await catalogo.dentro_de(persona, [UUID(archivo)]) == {UUID(archivo): contenidos}
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        leido = _cuerpo((await montaje.herramienta(clave, "leer_elemento", id=archivo))[0])
+        assert leido["contiene"] == ["acta.txt", "lista.txt"]
+        assert [p["lugar"] for p in leido["fragmentos"]] == ["acta.txt", "lista.txt"]
+        with psycopg.connect(base) as c:  # al borrar el ZIP se va lo de dentro
+            assert c.execute(
+                "SELECT confdeltype FROM pg_constraint WHERE conrelid = 'contenido'::regclass"
+                " AND contype = 'f'"
+            ).fetchone() == ("c",)
 
     ejecutar(caso())

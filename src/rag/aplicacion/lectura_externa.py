@@ -15,7 +15,7 @@ from rag.aplicacion.pantallas_paquete import Originales, seguro
 from rag.aplicacion.plantillas import Plantillas, enmarcar
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import llano, recientes
-from rag.dominio.fragmentos import mejores, partir
+from rag.dominio.fragmentos import mejores, partir_contenidos
 from rag.dominio.informe import Fuente
 from rag.dominio.persona import Persona
 from rag.puertos.acceso_externo import LecturaExterna, Secreto
@@ -46,6 +46,8 @@ def _ficha(fuente: Fuente, anterior: bool = False) -> dict[str, Any]:
         "fecha": fuente.fecha.isoformat() if fuente.fecha else None,
         "archivo": fuente.nombre,
     }
+    if fuente.contenidos:
+        ficha["contiene"] = [nombre for nombre, _ in fuente.contenidos]
     if anterior:
         ficha["vigencia"] = "hay una versión más nueva"
     return ficha
@@ -105,7 +107,9 @@ class Lectura:
         resultados: list[dict[str, Any]] = []
         gastado = 0
         for fuente in fuentes[:limite]:
-            partes = mejores(partir(fuente.nombre, fuente.texto), consulta, 2)
+            partes = mejores(
+                partir_contenidos(fuente.nombre, fuente.texto, fuente.contenidos), consulta, 2
+            )
             ficha = _ficha(fuente, fuente.archivo_id in anteriores)
             ficha["fragmentos"] = [
                 {"lugar": p.lugar, "texto": p.texto[:TROZO_EN_LA_LISTA]} for p in partes
@@ -129,7 +133,7 @@ class Lectura:
 
     async def leer(self, persona: Persona, archivo: str, desde: int = 1) -> dict[str, Any]:
         fuente = await self._una(persona, archivo)
-        partes = partir(fuente.nombre, fuente.texto)
+        partes = partir_contenidos(fuente.nombre, fuente.texto, fuente.contenidos)
         desde = max(1, desde)
         leidas: list[dict[str, str]] = []
         gastado = 0
@@ -220,7 +224,7 @@ class Lectura:
             lineas += ["## Avisos", "", *(f"- {a}" for a in avisos), ""]
         gastado, puestas = 0, 0
         for numero, fuente in enumerate(fuentes, 1):
-            partes = partir(fuente.nombre, fuente.texto)
+            partes = partir_contenidos(fuente.nombre, fuente.texto, fuente.contenidos)
             largo = sum(len(p.texto) for p in partes)
             if puestas and gastado + largo > PARA_EL_ARCHIVO:
                 break

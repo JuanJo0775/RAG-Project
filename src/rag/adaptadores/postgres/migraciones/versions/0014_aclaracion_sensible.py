@@ -8,8 +8,8 @@ down_revision = "0013"
 SUBIR = (
     # Por prudencia, lo ya guardado cuenta como sensible; lo nuevo dice su valor al insertarse.
     "ALTER TABLE aclaracion ADD sensible boolean NOT NULL DEFAULT true",
-    "ALTER TABLE elemento ADD sensible boolean NOT NULL DEFAULT false",
-    "UPDATE elemento e SET sensible = true FROM espacio s WHERE s.id = e.espacio_id AND s.sensible",
+    "ALTER TABLE elemento ADD sensible boolean NOT NULL DEFAULT true",
+    "ALTER TABLE elemento ALTER sensible SET DEFAULT false",
 )
 
 

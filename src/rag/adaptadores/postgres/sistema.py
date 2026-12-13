@@ -183,7 +183,11 @@ async def tomar_contexto(url: str, ahora: datetime, ventana: timedelta) -> tuple
         " UPDATE contexto c SET estado = 'en_curso', intentos = c.intentos + 1,"
         " cerrado = coalesce(c.cerrado, c.ultimo), bloqueada_hasta = %(hasta)s"
         " FROM elegido, espacio e WHERE c.id = elegido.id AND e.id = c.espacio_id"
-        " RETURNING c.id, c.espacio_id, c.conversacion, c.intentos, e.sensible",
+        # También si algo de este envío se dejó sin analizar por ser sensible (DS-10).
+        " RETURNING c.id, c.espacio_id, c.conversacion, c.intentos, e.sensible OR EXISTS"
+        " (SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
+        " JOIN analisis a ON a.archivo_id = t.archivo_id"
+        " WHERE r.contexto_id = c.id AND a.motivo = 'sensible')",
         {"ahora": ahora, "ventana": ventana, "hasta": ahora + BLOQUEO_DE_TAREA},
     )
 

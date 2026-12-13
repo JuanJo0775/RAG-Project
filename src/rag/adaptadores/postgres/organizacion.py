@@ -344,7 +344,7 @@ async def _guardar(
             "INSERT INTO elemento (id, espacio_id, titulo, titulo_origen, fecha, precision,"
             " fecha_origen, llano, contexto_id, sensible)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            " (SELECT sensible FROM espacio WHERE id = %s))",
+            " (SELECT %s OR sensible FROM espacio WHERE id = %s))",
             (
                 elemento,
                 espacio_id,
@@ -355,6 +355,7 @@ async def _guardar(
                 ficha.fecha_origen,
                 ficha.llano,
                 contexto.id,
+                contexto.sensible,
                 espacio_id,
             ),
         )

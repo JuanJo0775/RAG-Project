@@ -1,4 +1,4 @@
-"""El informe en Word (ADR-013)."""
+"""El informe en Word y las tablas en Excel (ADR-013)."""
 
 import logging
 from collections.abc import Mapping, Sequence
@@ -6,9 +6,12 @@ from pathlib import Path
 
 from docx import Document
 from docx.shared import Inches
+from openpyxl import Workbook  # type: ignore[import-untyped]
+from openpyxl.styles import Font  # type: ignore[import-untyped]
 
 from rag.dominio.informe import Fuente, Informe
 from rag.dominio.organizacion import fecha_legible
+from rag.puertos.informes import Hoja
 
 registro = logging.getLogger(__name__)
 
@@ -22,6 +25,23 @@ def _limpio(texto: str) -> str:
 
 
 class Word:
+    def excel(self, hojas: Sequence[Hoja], destino: Path) -> None:
+        libro = Workbook()
+        libro.remove(libro.worksheets[0])
+        for nombre, encabezados, filas in hojas:
+            hoja = libro.create_sheet(nombre)
+            for fila in (encabezados, *filas):
+                hoja.append([_limpio(str(v)) for v in fila])
+            for celda in (c for fila in hoja.iter_rows() for c in fila):
+                celda.data_type = "s"  # nada de lo guardado se vuelve fórmula
+            for celda in hoja[1]:
+                celda.font = Font(bold=True)
+            hoja.freeze_panes = "A2"
+            for columna in hoja.columns:
+                largo = max(len(str(c.value or "")) for c in columna)
+                hoja.column_dimensions[columna[0].column_letter].width = min(largo + 2, 60)
+        libro.save(destino)
+
     def word(
         self,
         informe: Informe,

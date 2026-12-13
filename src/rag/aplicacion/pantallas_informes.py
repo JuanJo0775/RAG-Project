@@ -1,17 +1,22 @@
 """Encargar un informe desde el chat (RQF-31)."""
 
-from collections.abc import Awaitable, Callable
+import tempfile
+from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from uuid import UUID
 
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.pantallas_preguntas import legible
 from rag.aplicacion.respuesta import responder
-from rag.dominio.archivo import Guardado
+from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.formato import esc
-from rag.dominio.informe import MAXIMO_DE_FUENTES, pide_informe
+from rag.dominio.informe import MAXIMO_DE_FUENTES, pide_informe, pide_tabla
 from rag.dominio.mensaje import Mensaje
+from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
 from rag.puertos.canal import Canal
-from rag.puertos.informes import RepositorioDeInformes
+from rag.puertos.catalogo import Catalogo
+from rag.puertos.informes import Documentos, Hoja, RepositorioDeInformes
 
 EJEMPLO = "«informe de julio» o «informe del taller de lectura»"
 Hallar = Callable[[Persona, str], Awaitable[list[Guardado]]]
@@ -24,16 +29,24 @@ class PantallasDeInformes:
         hallar: Hallar,
         paquete: PantallasDePaquete,
         canal: Canal,
+        catalogo: Catalogo,
+        documentos: Documentos,
         despertar: Callable[[], None] | None = None,
     ) -> None:
         self._repo = repositorio
         self._hallar = hallar
         self._paquete = paquete
         self._canal = canal
+        self._catalogo = catalogo
+        self._documentos = documentos
         self._despertar = despertar
 
     async def pedir(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """Falso si no es un encargo: entonces es una consulta."""
+        de_tabla = pide_tabla(escrito)
+        if de_tabla is not None:
+            await self._tabla(persona, mensaje, de_tabla)
+            return True
         tema = pide_informe(escrito)
         if tema is None:
             return False
@@ -61,6 +74,69 @@ class PantallasDeInformes:
                 self._despertar()
         return True
 
+    async def _tabla(self, persona: Persona, mensaje: Mensaje, tema: str) -> None:
+        """Sin IA: lo hallado y los datos que afirma (C06 §2)."""
+        hallados = await self._hallar(persona, tema) if tema else []
+        if not hallados:
+            texto = f"¿De qué la hago? Por ejemplo «hazme la tabla de julio». {esc(tema[:40])}"
+            if tema:
+                texto = f"No encontré nada de «{esc(tema[:40])}» para la tabla."
+            await responder(self._canal, mensaje, texto.strip())
+            return
+        temas = await self._catalogo.temas(persona)
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        archivos = [
+            (
+                fecha_legible(g.acontecio, g.precision) if g.acontecio else "",
+                g.visible,
+                categoria(g.tipo, g.nombre),
+                ", ".join(sorted(nombres.get(t, "") for t in temas.get(g.archivo_id, ()))),
+                g.quien,
+                g.nombre,
+            )
+            for g in hallados
+        ]
+        ids = {g.archivo_id for g in hallados}
+        datos = [
+            (a.asunto, a.atributo, legible(a.valor), a.vigencia.replace("_", " "), a.titulo)
+            for a in await self._catalogo.afirmaciones(persona)
+            if a.archivo_id in ids
+        ]
+        hojas: list[Hoja] = [
+            (
+                "Archivos",
+                ("Fecha", "Título", "Tipo", "Temas", "Enviado por", "Archivo"),
+                archivos,
+            ),
+            ("Datos", ("Asunto", "Qué es", "Valor", "Vigencia", "Según"), datos),
+        ]
+        with tempfile.TemporaryDirectory() as temporal:
+            destino = Path(temporal) / "tabla.xlsx"
+            self._documentos.excel(hojas, destino)
+            pie = f"📊 {len(archivos)} archivos y {len(datos)} datos."
+            await self._canal.enviar_archivo(mensaje.conversacion, destino, "tabla.xlsx", pie)
+
+    async def _avisar_cambios(
+        self, persona: Persona, mensaje: Mensaje, ids: Sequence[UUID]
+    ) -> None:
+        """El informe no cambia, pero se dice si sus fuentes ya no son lo último (RQF-36)."""
+        citados = set(ids)
+        cambiadas = {
+            g.archivo_id
+            for g in await self._catalogo.listar(persona)
+            if g.anterior and g.archivo_id in citados
+        }
+        cambiadas |= {
+            a.archivo_id
+            for a in await self._catalogo.afirmaciones(persona)
+            if a.vigencia == "sustituida" and a.archivo_id in citados
+        }
+        if cambiadas:
+            texto = (
+                f"⚠️ Desde ese informe cambiaron {len(cambiadas)} de sus fuentes. Pídelo de nuevo."
+            )
+            await self._canal.enviar(mensaje.conversacion, texto)
+
     async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> bool:
         if accion != "inf":
             return False
@@ -70,5 +146,6 @@ class PantallasDeInformes:
             return True
         ids = await self._repo.citados(persona, resultado)
         if ids:
+            await self._avisar_cambios(persona, mensaje, ids)
             await self._paquete.entregar(persona, mensaje, ids)
         return True

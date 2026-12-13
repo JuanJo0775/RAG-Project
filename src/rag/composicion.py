@@ -259,6 +259,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
         significado=lectura.significado,
         informes=lectura.informes,
+        documentos=Word(),
         interprete=(
             Interprete(organizacion, lectura.organizar, datos.ia.modelo)
             if datos.ia and lectura.organizar

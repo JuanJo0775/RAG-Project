@@ -197,7 +197,7 @@ def _pedir(texto: str, cuantos: int, sensible: bool = False) -> tuple[Repo, Cana
         return hallados
 
     paquete = PantallasDePaquete(CatalogoFalso(), Originales(), canal)
-    pantallas = PantallasDeInformes(repo, hallar, paquete, canal)
+    pantallas = PantallasDeInformes(repo, hallar, paquete, canal, CatalogoFalso(), Word())
     mensaje = Mensaje("telegram", "100", "1", "100", "Ana", True, texto, datetime.now(UTC))
     atendido = asyncio.run(pantallas.pedir(PERSONA, mensaje, texto))
     return repo, canal, atendido

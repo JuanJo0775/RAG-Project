@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rag.aplicacion.almacen import NoRecuperable
 from rag.aplicacion.pantallas_paquete import Originales
+from rag.aplicacion.paquete_de_informe import empaquetar
 from rag.dominio.archivo import categoria
 from rag.dominio.formato import esc
 from rag.dominio.informe import (
@@ -17,6 +18,7 @@ from rag.dominio.informe import (
     Informe,
     advertencias,
     leer_informe,
+    pide_paquete,
     sin_apoyo,
 )
 from rag.dominio.mensaje import Boton
@@ -170,6 +172,8 @@ class Informador:
                 pie.append(f"⚠️ {len(avisos)} datos no coinciden entre fuentes: van advertidos.")
             nombre = f"{_nombre_de_archivo(informe.titulo)}.docx"
             await self._canal.enviar_archivo(encargo.conversacion, destino, nombre, "\n".join(pie))
+            if pide_paquete(encargo.pedido):
+                await self._paquete(encargo, listadas, destino, nombre)
         await self._repo.terminar(
             encargo,
             informe.titulo,
@@ -179,6 +183,23 @@ class Informador:
         )
         boton = (Boton("📦 Originales citados", f"inf:{encargo.id.hex}"),)
         await self._canal.enviar(encargo.conversacion, "¿Quieres los originales?", (boton,))
+
+    async def _paquete(
+        self, encargo: Encargo, fuentes: Sequence[Fuente], documento: Path, nombre: str
+    ) -> None:
+        destino = documento.parent / "paquete.zip"
+        faltan = await empaquetar(
+            self._originales, encargo.espacio_id, fuentes, documento, nombre, destino
+        )
+        if faltan is None:
+            texto = "El paquete pesa demasiado para un envío: usa el botón de los originales."
+            await self._canal.enviar(encargo.conversacion, texto)
+            return
+        pie = "📦 Informe, evidencias, fuentes e índice."
+        if faltan:
+            pie += f" No pude recuperar: {', '.join(faltan)[:300]}"
+        en_zip = f"{nombre.removesuffix('.docx')}.zip"
+        await self._canal.enviar_archivo(encargo.conversacion, destino, en_zip, pie)
 
     async def _fotos(
         self, encargo: Encargo, fuentes: Sequence[Fuente], carpeta: Path

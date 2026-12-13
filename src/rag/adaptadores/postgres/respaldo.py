@@ -40,11 +40,12 @@ TABLAS = (
     "invitacion_persona",
     "sesion",
     "segundo_factor",
+    "pin",
     "resultado",
 )
 # No van en el respaldo: el índice se rehace solo desde lo analizado (RQF-48) y las claves de
 # los chats se crean de nuevo, para que restaurar no reviva una ya quitada.
-DERIVADAS = ("significado", "acceso_ia", "instantanea")
+DERIVADAS = ("significado", "acceso_ia", "instantanea", "ajuste_ia")
 
 
 def _lista(columnas: list[str]) -> sql.Composed:

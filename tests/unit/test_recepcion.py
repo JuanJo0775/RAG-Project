@@ -23,6 +23,7 @@ from tests.unit.dobles_canal import (
     CatalogoFalso,
     DirectorioFalso,
     EspaciosFalso,
+    PinesFalso,
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
@@ -50,6 +51,7 @@ class Escena:
         ]
         self.repositorio = RepositorioFalso()
         self.despertares: list[str] = []
+        self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
         pantallas = Pantallas(
             self.directorio,
@@ -61,6 +63,7 @@ class Escena:
             self.reloj,
             espacios=self.espacios,
             analiza=analiza,
+            pines=self.pines,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -70,6 +73,7 @@ class Escena:
                 CLAVE,
                 self.administracion,
                 self.cuentas,
+                pines=self.pines,
             ),
         )
         self.recepcion = Recepcion(
@@ -645,3 +649,13 @@ def test_rnf30_la_ayuda_avisa_que_se_analiza_con_ia_solo_si_es_cierto() -> None:
         escena.enviar(ADMIN, "/ayuda")
     assert "IA de Google" in con_ia.ultimo(ADMIN) and "IA de Google" not in sin_ia.ultimo(ADMIN)
     assert "borro el audio" in con_ia.ultimo(ADMIN)
+
+
+def test_rqf15_quien_entra_invitado_tambien_dice_para_que_es_su_espacio() -> None:
+    escena = Escena()
+    escena.enviar("200", f"/start {escena.invitar()}")
+    escena.tocar("200", "intro:2")
+    escena.enviar("200", "Trabajo")
+    assert "para qué" in escena.ultimo("200").lower()
+    escena.enviar("200", "Mis clases de cuento")
+    assert "¿Guardo «Mis clases de cuento»" in escena.ultimo("200")

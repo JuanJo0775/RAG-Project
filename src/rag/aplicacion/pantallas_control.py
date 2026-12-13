@@ -15,6 +15,7 @@ from rag.dominio.persona import Persona, transicion_valida
 from rag.puertos.administracion import Administracion, ResumenUsuario
 from rag.puertos.canal import Canal
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.pin import Pines
 from rag.puertos.reloj import Reloj
 
 GB = 10**9
@@ -59,11 +60,13 @@ class PantallasDeControl:
         canal: Canal,
         reloj: Reloj,
         cuentas: Sequence[CuentaDeAlmacen],
+        pines: Pines | None = None,
     ) -> None:
         self._administracion = administracion
         self._canal = canal
         self._reloj = reloj
         self._cuentas = cuentas
+        self._pines = pines
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, botones)
@@ -80,6 +83,12 @@ class PantallasDeControl:
             await self._limite(persona, mensaje, accion, dato)
         elif accion == "c":
             await self._copias(persona, mensaje, dato)
+        elif accion == "ia":
+            await self._elegir_parte(mensaje, dato)
+        elif accion == "iap":
+            await self._fijar_parte(persona, mensaje, dato)
+        elif accion == "sinpin":
+            await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
             await self._nubes(mensaje)
         elif accion == "inv":
@@ -117,6 +126,33 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
+    async def _elegir_parte(self, mensaje: Mensaje, hexa: str) -> None:
+        partes = tuple(Boton(f"{n}%", f"ctl:iap:{hexa}:{n}") for n in (10, 25, 50))
+        filas = (partes, (Boton("Sin límite", f"ctl:iap:{hexa}:0"),))
+        texto = "¿Qué parte del tope de IA del mes puede gastar este espacio?"
+        await self._decir(mensaje, texto, filas)
+
+    async def _fijar_parte(self, persona: Persona, mensaje: Mensaje, dato: str) -> None:
+        hexa, _, numero = dato.partition(":")
+        if numero not in ("0", "10", "25", "50"):
+            return
+        try:
+            espacio = UUID(hex=hexa)
+        except ValueError:
+            return
+        parte = int(numero) or None
+        await self._administracion.fijar_parte_ia(espacio, parte, por=persona.usuario_id)
+        dicho = f"{parte}% del tope" if parte else "sin límite"
+        volver = (Boton("⬅️ Usuarios", "ctl:usr"),)
+        await self._decir(mensaje, f"🧠 IA de ese espacio: {dicho}.", (volver,))
+
+    async def _quitar_pin(self, persona: Persona, mensaje: Mensaje, hexa: str) -> None:
+        u = await self._buscar(hexa)
+        if u is None or self._pines is None:
+            return
+        await self._pines.quitar(u.usuario_id)
+        await self._usuario(persona, mensaje, hexa, "🔓 Quité su PIN.\n")
+
     async def _usuario(
         self, persona: Persona, mensaje: Mensaje, hexa: str, aviso: str = ""
     ) -> None:
@@ -136,6 +172,7 @@ class PantallasDeControl:
             lineas.append(
                 f"• {esc(e.nombre)} · {e.tipo} · {gb(e.ocupado_bytes)} de {gb(e.tamano_bytes)}"
                 f" · {e.miembros} persona{'s' if e.miembros != 1 else ''}"
+                f" · IA {f'{e.parte_ia}%' if e.parte_ia else 'sin límite'}"
             )
         valores = {
             "a": u.asignacion_bytes,
@@ -149,10 +186,17 @@ class PantallasDeControl:
             (Boton(f"{titulo}: {mostrar(valores[letra])}", f"ctl:{letra}:{hexa}"),)
             for letra, (_, titulo, _, mostrar) in LIMITES.items()
         ]
+        filas.extend(
+            (Boton(f"🧠 IA de {e.nombre[:30]}", f"ctl:ia:{e.espacio_id.hex}"),)
+            for e in u.espacios
+            if e.espacio_id
+        )
         cambio = "0" if u.permite_2_copias else "1"
         filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
         if u.usuario_id != persona.usuario_id:
             filas.extend(self._botones_de_estado(u, hexa))
+        if self._pines and await self._pines.leer(u.usuario_id):
+            filas.append((Boton("🔓 Quitar su PIN", f"ctl:sinpin:{hexa}"),))
         filas.append((Boton("⬅️ Usuarios", "ctl:usr"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 

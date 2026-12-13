@@ -13,8 +13,10 @@ from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.pin import PinesPostgres
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Espacio, Persona
+from rag.dominio.pin import BLOQUEO
 from rag.dominio.tarea import Tarea
 from rag.puertos.bandeja import Uso
 from tests.integracion.conftest import ejecutar
@@ -371,5 +373,25 @@ def test_rqf57_uso_confirmado_y_umbral_se_anotan_y_se_reinician(base: str) -> No
         async with await psycopg.AsyncConnection.connect(base) as c:
             await c.execute("DELETE FROM copia")  # p. ej. una depuración
         assert (await bandeja.uso(tarea)).aviso == 0  # bajó del 80 %: volverá a avisar
+
+    ejecutar(caso())
+
+
+def test_rqf68_el_pin_bloquea_al_quinto_fallo_y_se_puede_quitar(base: str) -> None:
+    async def caso() -> None:
+        ahora = datetime(2026, 12, 13, 12, tzinfo=UTC)
+        ana = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        pines = PinesPostgres(base)
+        await pines.esperar(ana.usuario_id, b"s" * 16, "nuevo")
+        for tecla in "1234567":
+            await pines.teclear(ana.usuario_id, tecla)
+        assert await pines.teclear(ana.usuario_id, "b") == "12345"
+        await pines.proponer(ana.usuario_id, b"h" * 64)
+        await pines.fijar(ana.usuario_id, ahora, ahora)
+        assert [await pines.fallar(ana.usuario_id, ahora) for _ in range(5)][-1] is True
+        pin = await pines.leer(ana.usuario_id)
+        assert pin and pin.huella == b"h" * 64 and pin.bloqueado_hasta == ahora + BLOQUEO
+        await pines.quitar(ana.usuario_id)
+        assert await pines.leer(ana.usuario_id) is None
 
     ejecutar(caso())

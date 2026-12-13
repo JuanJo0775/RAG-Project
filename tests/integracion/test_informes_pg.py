@@ -4,6 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 
+from rag.adaptadores.postgres.administracion import AdministracionPostgres
+from rag.adaptadores.postgres.directorio import DirectorioPostgres
+from rag.adaptadores.postgres.gasto import fijar_tope_de_ia
 from rag.adaptadores.postgres.informes import InformesPostgres
 from tests.integracion.conftest import ejecutar
 from tests.integracion.test_analisis_pg import _persona
@@ -37,5 +40,23 @@ def test_rqf31_un_encargo_se_toma_se_termina_y_recuerda_sus_citas(base: str) -> 
             c.execute("UPDATE elemento SET sensible = true")
         apartado = await repo.material(encargo)
         assert apartado.fuentes == () and apartado.apartadas == 1  # DS-10
+
+    ejecutar(caso())
+
+
+def test_rqf59_un_espacio_que_gasto_su_parte_espera_y_los_demas_siguen(base: str) -> None:
+    async def caso() -> None:
+        ana = await DirectorioPostgres(base).crear_administrador("telegram", "100", "Ana")
+        administracion, informes = AdministracionPostgres(base), InformesPostgres(base)
+        await fijar_tope_de_ia(base, 1_000_000)  # 1 USD
+        await informes.encargar(ana, "100", "informe de prueba", [])
+        await informes.anotar_uso(ana.espacio_id, "modelo-lite", "informar", 200_000)  # 0,30 USD
+        assert not await informes.frenada(ana.espacio_id)
+        await administracion.fijar_parte_ia(ana.espacio_id, 25, por=ana.usuario_id)
+        assert await informes.frenada(ana.espacio_id)
+        assert await informes.tomar(datetime.now(UTC)) is None
+        assert await informes.proxima() is None  # no despierta en bucle
+        await administracion.fijar_parte_ia(ana.espacio_id, None, por=ana.usuario_id)
+        assert await informes.tomar(datetime.now(UTC)) is not None
 
     ejecutar(caso())

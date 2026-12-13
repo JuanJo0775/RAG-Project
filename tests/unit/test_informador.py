@@ -88,6 +88,9 @@ class Repo:
     async def permitido(self, espacio_id: UUID) -> bool:
         return not self.sensible
 
+    async def frenada(self, espacio_id: UUID) -> bool:
+        return False
+
     async def encargar(
         self, persona: Persona, conversacion: str, pedido: str, archivos: Sequence[UUID]
     ) -> None:

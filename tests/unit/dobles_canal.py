@@ -22,6 +22,7 @@ from rag.dominio.espacios import (
 )
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
 from rag.dominio.persona import Cupo, Espacio, Miembro, Persona, Resumen, transicion_valida
+from rag.dominio.pin import Pin
 from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
@@ -605,12 +606,16 @@ class AdministracionFalsa:
     """Los usuarios del sistema en memoria, a partir de las personas y espacios de los dobles."""
 
     def __init__(self, directorio: DirectorioFalso, espacios: EspaciosFalso) -> None:
+        self.partes: dict[UUID, int | None] = {}
         self.directorio = directorio
         self.espacios = espacios
         self.limites: dict[UUID, dict[str, int | bool]] = {}
         self.invitaciones: dict[str, tuple[UUID, datetime]] = {}
         self.eventos: list[tuple[UUID, UUID, dict[str, object]]] = []
         self.estados: dict[UUID, str] = {}
+
+    async def fijar_parte_ia(self, espacio_id: UUID, parte: int | None, *, por: UUID) -> None:
+        self.partes[espacio_id] = parte
 
     def _de(self, usuario_id: UUID) -> dict[str, int | bool]:
         return self.limites.setdefault(
@@ -640,7 +645,13 @@ class AdministracionFalsa:
                 sum(r.ocupado_bytes for r in propios),
                 tuple(
                     ResumenEspacioAjeno(
-                        r.nombre, r.tipo, r.tamano_bytes, r.ocupado_bytes, r.miembros
+                        r.nombre,
+                        r.tipo,
+                        r.tamano_bytes,
+                        r.ocupado_bytes,
+                        r.miembros,
+                        r.espacio_id,
+                        self.partes.get(r.espacio_id),
                     )
                     for r in propios
                 ),
@@ -690,3 +701,55 @@ class AdministracionFalsa:
         self.espacios._de(persona)
         self.espacios.sin_ver.add(persona.usuario_id)
         return persona
+
+
+class PinesFalso:
+    """El PIN en memoria, con las mismas reglas que la base."""
+
+    def __init__(self) -> None:
+        self.filas: dict[UUID, Pin] = {}
+        self.digitos: dict[UUID, str] = {}
+        self.fallos: dict[UUID, int] = {}
+
+    async def leer(self, usuario_id: UUID) -> Pin | None:
+        return self.filas.get(usuario_id)
+
+    async def esperar(self, usuario_id: UUID, sal: bytes, que: str | None) -> None:
+        self.filas[usuario_id] = replace(self.filas.get(usuario_id, Pin(sal)), esperando=que)
+        self.digitos[usuario_id] = ""
+
+    async def teclear(self, usuario_id: UUID, tecla: str) -> str | None:
+        actual = self.digitos.get(usuario_id, "")
+        if tecla != "b" and len(actual) >= 6:
+            return None
+        self.digitos[usuario_id] = actual[:-1] if tecla == "b" else actual + tecla
+        return self.digitos[usuario_id]
+
+    async def proponer(self, usuario_id: UUID, huella: bytes) -> None:
+        self.filas[usuario_id] = replace(self.filas[usuario_id], propuesta=huella)
+
+    async def fijar(self, usuario_id: UUID, ahora: datetime, hasta: datetime) -> None:
+        fila = self.filas[usuario_id]
+        self.filas[usuario_id] = replace(fila, huella=fila.propuesta, propuesta=None)
+        await self.confirmar(usuario_id, ahora, hasta)
+
+    async def confirmar(self, usuario_id: UUID, ahora: datetime, hasta: datetime) -> None:
+        self.fallos[usuario_id] = 0
+        self.filas[usuario_id] = replace(
+            self.filas[usuario_id], bloqueado_hasta=None, visto=ahora, confirmado_hasta=hasta
+        )
+
+    async def ver(self, usuario_id: UUID, ahora: datetime) -> None:
+        self.filas[usuario_id] = replace(self.filas[usuario_id], visto=ahora)
+
+    async def fallar(self, usuario_id: UUID, ahora: datetime) -> bool:
+        self.fallos[usuario_id] = self.fallos.get(usuario_id, 0) + 1
+        if self.fallos[usuario_id] < 5:
+            return False
+        self.fallos[usuario_id] = 0
+        hasta = ahora + timedelta(hours=24)
+        self.filas[usuario_id] = replace(self.filas[usuario_id], bloqueado_hasta=hasta)
+        return True
+
+    async def quitar(self, usuario_id: UUID) -> None:
+        self.filas.pop(usuario_id, None)

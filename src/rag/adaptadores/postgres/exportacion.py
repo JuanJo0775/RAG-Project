@@ -13,6 +13,7 @@ _TABLAS = (
     "relacion",
     "afirmacion",
     "analisis",
+    "contenido",
     "pregunta",
     "aclaracion",
     "resultado",

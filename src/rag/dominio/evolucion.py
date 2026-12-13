@@ -4,7 +4,7 @@ La IA solo extrae los datos; compararlos es de aquí.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -20,6 +20,11 @@ _MARCAS = re.compile(
     r"|borrador|de|del|la|el)\b"
 )
 _REEMPLAZA = re.compile(r"reemplaz|sustituy|nueva version|version (nueva|corregida|actualizada)")
+
+
+# No distinguen un asunto de otro: el atributo ya dice si es fecha, valor o estado.
+_RELLENO = {"de", "del", "la", "el", "los", "las", "en", "para", "a", "dia"}
+_RELLENO |= {"fecha", "plazo", "decision", "estado", "valor", "precio"}
 
 
 @dataclass(frozen=True)
@@ -95,6 +100,37 @@ def version_de(
 
 def dice_que_reemplaza(dicho: str) -> bool:
     return bool(_REEMPLAZA.search(clave(dicho)))
+
+
+def _palabras_del_asunto(asunto: str) -> set[str]:
+    return set(clave(asunto).split()) - _RELLENO
+
+
+def asunto_conocido(
+    dato: Dato,
+    entidades: frozenset[UUID],
+    previos: Sequence[DatoPrevio],
+    nombres: Mapping[UUID, Sequence[str]],
+) -> str:
+    """El asunto anterior si el nuevo solo le añade o le quita temas que ambos tienen.
+
+    El modelo no repite las mismas palabras de un documento a otro; las cifras sí mandan.
+    """
+    suyas = _palabras_del_asunto(dato.asunto)
+    for previo in reversed(previos):
+        comunes = entidades & previo.entidades
+        if previo.atributo != dato.atributo or not comunes:
+            continue
+        otras = _palabras_del_asunto(previo.asunto)
+        temas = {p for e in comunes for n in nombres.get(e, ()) for p in clave(n).split()}
+        if (
+            suyas & otras
+            and (suyas <= otras or otras <= suyas)
+            and suyas ^ otras <= temas
+            and {p for p in suyas if p.isdecimal()} == {p for p in otras if p.isdecimal()}
+        ):
+            return previo.asunto
+    return dato.asunto
 
 
 def comparar(

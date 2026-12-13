@@ -3,28 +3,22 @@
 from collections.abc import Sequence
 from uuid import UUID
 
+from rag.dominio.fragmentos import partir
+
 LARGO_DEL_TROZO = 1500
-TROZOS_POR_ARCHIVO = 8
+MAXIMO_DE_TROZOS = 200  # cubre el texto más largo que se guarda
 # Calibrado con textos ficticios: lo pertinente dio 0,68 o más y lo ajeno no pasó de 0,63.
 MINIMO = 0.65
 MARGEN = 0.05  # respecto al mejor
 
 
 def fragmentos(nombre: str, resumen: str, texto: str) -> list[str]:
-    """Trozos por párrafos, cada uno encabezado con el nombre para que no pierda el contexto."""
-    trozos: list[str] = []
-    actual = ""
-    for parrafo in f"{resumen}\n\n{texto}".split("\n\n"):
-        resto = parrafo.strip()
-        while resto:
-            if actual and len(actual) + len(resto) > LARGO_DEL_TROZO:
-                trozos.append(actual)
-                actual = ""
-            actual = f"{actual}\n{resto[:LARGO_DEL_TROZO]}".strip()
-            resto = resto[LARGO_DEL_TROZO:]
-    if actual:
-        trozos.append(actual)
-    return [f"{nombre}\n{t}" for t in trozos[:TROZOS_POR_ARCHIVO]] or [nombre]
+    """Todo el documento en trozos, cada uno con su nombre y su lugar como contexto (DR-04)."""
+    trozos = [f"{nombre}\n{resumen}"] if resumen.strip() else []
+    for parte in partir(nombre, texto, LARGO_DEL_TROZO):
+        cabecera = f"{nombre} · {parte.lugar}" if parte.lugar else nombre
+        trozos.append(f"{cabecera}\n{parte.texto}")
+    return trozos[:MAXIMO_DE_TROZOS] or [nombre]
 
 
 def cercanos(puntajes: Sequence[tuple[UUID, float]]) -> list[UUID]:

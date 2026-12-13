@@ -257,3 +257,19 @@ def test_una_diapositiva_demasiado_grande_no_llega_al_analizador_de_xml(tmp_path
     nombres = "".join(f"<e{i}/>" for i in range(300_000))  # nombres distintos: cada uno ocupa
     with pytest.raises(DocumentoExcesivo):
         extraer_texto("diapositivas", _pptx(tmp_path, slide1=f"<x>{nombres}</x>".encode()))
+
+
+def test_rqf25_los_vectores_se_piden_en_lotes() -> None:
+    lotes: list[int] = []
+
+    def responder(pedido: httpx.Request) -> httpx.Response:
+        pedidos = json.loads(pedido.content)["requests"]
+        assert pedido.url.path.endswith(":batchEmbedContents")
+        assert pedidos[0]["taskType"] == "RETRIEVAL_DOCUMENT"
+        lotes.append(len(pedidos))
+        return httpx.Response(200, json={"embeddings": [{"values": [0.5] * 768}] * len(pedidos)})
+
+    cliente = httpx.AsyncClient(transport=httpx.MockTransport(responder))
+    ia = IAGemini("clave", cliente)
+    vectores = asyncio.run(ia.vectorizar_varios(["a"] * 130, "documento"))
+    assert lotes == [100, 30] and len(vectores) == 130 and len(vectores[0]) == 768

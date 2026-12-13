@@ -31,10 +31,8 @@ class Significado:
             return
         while pendiente := await self._indice.siguiente():
             try:
-                vectores = [
-                    await self._ia.vectorizar(trozo, "documento")
-                    for trozo in fragmentos(pendiente.nombre, pendiente.resumen, pendiente.texto)
-                ]
+                trozos = fragmentos(pendiente.nombre, pendiente.resumen, pendiente.texto)
+                vectores = await self._ia.vectorizar_varios(trozos, "documento")
             except ErrorDeIA as error:
                 registro.warning("significado_fallido", extra={"motivo": str(error)})
                 if error.temporal:

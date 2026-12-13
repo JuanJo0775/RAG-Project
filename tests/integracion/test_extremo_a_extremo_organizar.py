@@ -276,3 +276,45 @@ def test_rqf28_lo_encontrado_llega_junto_en_un_zip(
         while not chat.paquetes and time.monotonic() < limite:
             time.sleep(0.2)
     assert len(chat.paquetes) == 1 and b".zip" in chat.paquetes[0]
+
+
+class ChatQueRedacta(ChatQueOrganiza):
+    def recibir(self, pedido: httpx.Request) -> httpx.Response:
+        cuerpo = pedido.content.decode("utf-8", "ignore")
+        if "Redacta el informe" in cuerpo:
+            parrafo = {"texto": "Hubo un taller de castellano.", "fuentes": ["f1"]}
+            informe = {"titulo": "Taller", "secciones": [{"titulo": "Q", "parrafos": [parrafo]}]}
+            parte = {"text": json.dumps(informe)}
+        elif "Comprueba un informe" in cuerpo:
+            parte = {"text": json.dumps({"sin_apoyo": []})}
+        else:
+            return super().recibir(pedido)
+        candidato = {"content": {"parts": [parte]}, "finishReason": "STOP"}
+        return httpx.Response(200, json={"candidates": [candidato]})
+
+
+def test_rqf31_un_informe_pedido_se_entrega_sin_esperar_otro_envio(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+    monkeypatch: object,
+) -> None:
+    monkeypatch.setattr(base_2c, "Chat", ChatQueRedacta)  # type: ignore[attr-defined]
+    entorno = {"RAG_GEMINI_API_KEY_TRANSCRIBIR": "clave-inventada"}
+    with base_2c.bot(base, tmp_path, ejecutable, entorno) as chat:
+        chat.enviar("100", text="/start")
+        chat.ver("100", "Hola")
+        chat.enviar("100", text="📥 Guardar")
+        chat.ver("100", "Guardando en")
+        chat.enviar("100", text=NOTA)
+        chat.ver("100", "1 nota")
+        chat.enviar("100", text="✅ Terminar")
+        chat.ver("100", "Organizado")
+        time.sleep(1)  # que las colas queden dormidas
+        chat.enviar("100", text="hazme un informe de castellano")
+        chat.ver("100", "Preparo el informe")
+        assert isinstance(chat, ChatQueRedacta)
+        limite = time.monotonic() + 20
+        while len(chat.paquetes) < 2 and time.monotonic() < limite:
+            time.sleep(0.1)
+        assert len(chat.paquetes) == 2  # Word y PDF

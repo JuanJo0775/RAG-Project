@@ -36,6 +36,7 @@ from rag.aplicacion.pantallas_papelera import PantallasDePapelera
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_pin import PantallasDePin, es_destructivo
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
+from rag.aplicacion.pantallas_temas import PantallasDeTemas
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
@@ -59,6 +60,7 @@ from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.pin import Pines
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
+from rag.puertos.temas import Temas
 
 registro = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ DEL_MENU = {
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
 SOLO_ADMIN = {"/personas", "/usuarios", "/invitar", "/revocar", "/ajustes", "/sensible"}
 BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "aj", "sens", "copias", "copias_si", "prop"}
-BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego"}
+BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego", "prop_buscar"}
 SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 
 VIGENCIA_INVITACION = timedelta(hours=24)
@@ -134,6 +136,7 @@ class Pantallas:
         exportacion: Exportacion | None = None,
         pines: Pines | None = None,
         papelera: PapeleraDeArchivos | None = None,
+        temas: Temas | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -161,6 +164,8 @@ class Pantallas:
             PantallasDePapelera(papelera, canal, reloj, self._buscar) if papelera else None
         )
         self._archivos.borra = papelera is not None
+        self._temas = PantallasDeTemas(temas, catalogo, canal) if temas else None
+        self._archivos.renombra_temas = temas is not None
         self._pin = PantallasDePin(pines, canal, reloj) if pines else None
         self._exportacion = PantallasDeExportacion(exportacion, canal) if exportacion else None
         self._depuracion = (
@@ -346,13 +351,16 @@ class Pantallas:
             return
         if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
             return
+        if self._temas and await self._temas.texto(persona, mensaje, escrito):
+            return
         if persona.rol == ADMINISTRADOR:
             espacio = await self._directorio.espacio(persona)
             if espacio.borrador is not None:
                 await self._directorio.pedir_proposito(persona, escrito)
                 botones = (Boton("✅ Sí", "prop_si"), Boton("✏️ Otro", "prop_otro"))
+                buscar = (Boton("🔎 No, era una búsqueda", "prop_buscar"),)
                 pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
-                await self._decir(mensaje, pregunta, (botones,))
+                await self._decir(mensaje, pregunta, (botones, buscar))
                 return
         if self._conexion and await self._conexion.pedir(persona, mensaje, escrito):
             return
@@ -377,6 +385,8 @@ class Pantallas:
         if self._conexion and await self._conexion.toque(persona, mensaje, accion, resto):
             return True
         if self._papelera and await self._papelera.toque(persona, mensaje, accion, resto):
+            return True
+        if self._temas and await self._temas.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)
@@ -442,6 +452,11 @@ class Pantallas:
     async def _proposito(self, persona: Persona, mensaje: Mensaje, accion: str) -> None:
         if accion in ("prop", "prop_otro"):
             await self._pedir_proposito(persona, mensaje)
+        elif accion == "prop_buscar":
+            escrito = (await self._directorio.espacio(persona)).borrador
+            await self._directorio.pedir_proposito(persona, None)
+            if escrito:
+                await self._archivos.buscar(persona, mensaje, escrito)
         elif accion == "prop_luego":
             await self._directorio.pedir_proposito(persona, None)
             await self._decir(mensaje, "Está bien. Lo puedes escribir luego en ⚙️ Ajustes.")
@@ -599,7 +614,6 @@ class Pantallas:
             (Boton("✏️ Cambiar propósito", "prop"),),
             (marca,),
             (Boton("💾 Copias", "copias"),),
-            (Boton("🧹 Limpiar chat", "limpiar"),),
         )
         await self._decir(mensaje, texto, filas)
 
@@ -687,7 +701,7 @@ class Pantallas:
             "💾 Cómo guardar los archivos\n\n"
             f"{simple_marca} Simple: una copia. Más espacio (unos {gb(total)}).\n"
             f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {gb(doble)}).\n\n"
-            "El cambio vale para lo que envíes desde ahora."
+            "El cambio se aplica también a lo que ya guardaste, poco a poco."
         )
         botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))
         await self._decir(

@@ -13,6 +13,7 @@ from rag.dominio.espacios import Reparto
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Cupo, Persona, Resumen
 from rag.puertos.espacios import LimiteExcedido
 
+RENOMBRE = "renombrar:"
 PRIMER_NOMBRE = "primer_nombre"
 PREFIJO_NUEVO = "nuevo:"
 PREFIJO_CREAR = "crear:"
@@ -159,6 +160,15 @@ class EspaciosPostgres:
 
     async def marcar_introduccion(self, usuario_id: UUID) -> None:
         await sistema.marcar_introduccion(self._url, usuario_id)
+
+    async def pedir_renombre(self, persona: Persona, esperando: bool) -> None:
+        anotado = f"{RENOMBRE}{persona.espacio_id.hex}" if esperando else None
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, anotado)
+
+    async def esperando_renombre(self, persona: Persona) -> bool:
+        # Solo vale para el espacio en que se pidió: si cambió, ese texto es otra cosa.
+        anotado = await sistema.leer_pendiente(self._url, persona.usuario_id)
+        return anotado == f"{RENOMBRE}{persona.espacio_id.hex}"
 
     async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
         pendiente = PRIMER_NOMBRE if esperando else None

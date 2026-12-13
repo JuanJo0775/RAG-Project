@@ -14,6 +14,7 @@ class Archivo:
     tamano: int
     clave: bytes = field(repr=False)  # clave del archivo, envuelta
     conservado: bool = False
+    depurandose: bool = False  # hay un borrado en curso: se espera a que termine
 
 
 @dataclass(frozen=True)
@@ -37,10 +38,14 @@ class Guardado:
     acontecio: date | None = None  # cuándo ocurrió, si se sabe
     precision: str | None = None  # dia, mes o anio
     anterior: bool = False  # ya hay una versión más nueva (RQF-19)
+    depurado: bool = False  # el original se borró a pedido; quedan texto y organización
+    tamano: int = 0
 
     @property
     def visible(self) -> str:
         nombre = self.titulo or self.nombre
+        if self.depurado:
+            return f"🗑 {nombre}"
         return f"⏳ {nombre}" if self.anterior else nombre
 
 

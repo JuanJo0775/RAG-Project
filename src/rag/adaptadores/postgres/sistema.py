@@ -341,7 +341,7 @@ async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
         url,
         "SELECT a.espacio_id, a.id, (SELECT t.adjunto ->> 'nombre' FROM tarea t"
         " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado"
-        " AND a.descartado_en IS NULL ORDER BY a.id",  # de un audio así queda solo el texto
+        " AND a.descartado_en IS NULL AND a.depurado_en IS NULL ORDER BY a.id",  # solo lo que hay
     )
 
 
@@ -822,13 +822,72 @@ async def borrar_filas_del_espacio(
     return True
 
 
+async def originales_por_depurar(url: str) -> list[tuple[Any, ...]]:
+    """Cada original pedido con sus copias, de todo espacio (AC-15)."""
+    return await _todas(
+        url,
+        "SELECT a.espacio_id, a.id, coalesce(array_agg(ARRAY[c.cuenta, c.objeto])"
+        " FILTER (WHERE c.cuenta IS NOT NULL), '{}') FROM archivo a"
+        " LEFT JOIN copia c ON c.archivo_id = a.id WHERE a.depurar_pedido IS NOT NULL"
+        " GROUP BY a.id ORDER BY a.depurar_pedido",
+    )
+
+
+async def cerrar_depuracion(
+    url: str, espacio_id: UUID, archivo_id: UUID, objetos: set[tuple[str, str]]
+) -> bool:
+    """Quita las copias ya borradas y deja rastro; falso si algo cambió desde que se listaron."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "SELECT depurar_pedido_por, huella, tamano FROM archivo WHERE id = %s"
+                " AND espacio_id = %s AND depurar_pedido IS NOT NULL FOR UPDATE",
+                (archivo_id, espacio_id),
+            )
+        ).fetchone()
+        cursor = await c.execute(
+            "SELECT cuenta, objeto FROM copia WHERE archivo_id = %s", (archivo_id,)
+        )
+        actuales = {(str(f[0]), str(f[1])) for f in await cursor.fetchall()}
+        if fila is None or not actuales <= objetos:
+            return False
+        await c.execute(
+            "UPDATE uso_de_cuenta u SET usado = greatest(u.usado - d.total, 0) FROM"
+            " (SELECT cuenta, sum(tamano) AS total FROM copia WHERE archivo_id = %s"
+            " GROUP BY cuenta) d WHERE u.cuenta = d.cuenta",
+            (archivo_id,),
+        )
+        for tabla in ("copia", "ajuste_copia"):
+            await c.execute(
+                sql.SQL("DELETE FROM {} WHERE archivo_id = %s").format(sql.Identifier(tabla)),
+                (archivo_id,),
+            )
+        await c.execute(
+            "UPDATE archivo SET depurado_en = now(), depurar_pedido = NULL WHERE id = %s",
+            (archivo_id,),
+        )
+        await c.execute(
+            "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo,"
+            " objetivo_id, antes, operacion)"
+            " SELECT %s, %s, now(), %s, 'depurar', 'archivo', %s, jsonb_build_object("
+            "'huella', %s::text, 'bytes', %s::bigint, 'nombre', (SELECT adjunto ->> 'nombre'"
+            " FROM tarea WHERE archivo_id = %s LIMIT 1)), %s",
+            (
+                uuid7(), espacio_id, f"usuario:{fila[0]}", archivo_id, fila[1], fila[2],
+                archivo_id, f"depurar:{uuid7()}",
+            ),
+        )  # fmt: skip
+    return True
+
+
 async def proxima_depuracion(url: str) -> datetime | None:
     fila = await _una(
         url,
         "SELECT min(cuando) FROM (SELECT borrar_en AS cuando FROM espacio"
         " WHERE estado = 'en_papelera' UNION ALL SELECT 'epoch'::timestamptz FROM espacio"
         " WHERE estado = 'activo' AND vaciar_pendiente"
-        " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente') x",
+        " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente'"
+        " UNION ALL SELECT depurar_pedido FROM archivo WHERE depurar_pedido IS NOT NULL) x",
         (),
     )
     return fila[0] if fila else None

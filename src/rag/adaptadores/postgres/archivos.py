@@ -19,8 +19,11 @@ class RepositorioPostgres:
                 " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (espacio_id, huella) DO NOTHING",
                 (uuid7(), espacio_id, huella, tamano, clave),
             )
+            # Volver a enviar lo depurado lo guarda de nuevo: quien lo manda lo quiere.
+            await c.execute("UPDATE archivo SET depurado_en = NULL WHERE huella = %s", (huella,))
             cursor = await c.execute(
-                "SELECT id, huella, tamano, clave, conservado FROM archivo WHERE huella = %s",
+                "SELECT id, huella, tamano, clave, conservado, depurar_pedido IS NOT NULL"
+                " FROM archivo WHERE huella = %s",
                 (huella,),
             )
             fila = await cursor.fetchone()

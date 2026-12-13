@@ -39,3 +39,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-033](ADR-033-indice-de-significado.md) | El índice de significado es derivado y pgvector es opcional | Aceptado |
 | [ADR-034](ADR-034-pdf-con-fpdf2.md) | El PDF se genera con fpdf2 | Aceptado |
 | [ADR-035](ADR-035-puertas-para-chats-externos.md) | Cualquier chat de IA entra por MCP, con clave o con OAuth, y solo lee | Aceptado |
+| [ADR-036](ADR-036-depurar-conservando-lo-entendido.md) | Depurar borra las copias y conserva la ficha, el texto y la organización | Aceptado |

@@ -31,6 +31,7 @@ from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
 from rag.adaptadores.postgres.correccion import CorreccionesPostgres
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
+from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.informes import InformesPostgres
@@ -285,6 +286,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         significado=lectura.significado,
         informes=lectura.informes,
         documentos=Word(),
+        depuraciones=DepuracionesPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,

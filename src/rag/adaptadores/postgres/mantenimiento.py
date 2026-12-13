@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from rag.adaptadores.postgres import sistema
+from rag.puertos.depuracion import PorDepurar
 from rag.puertos.mantenimiento import Ajuste, Vencido
 
 
@@ -22,6 +23,15 @@ class MantenimientoPostgres:
         self, espacio_id: UUID, entero: bool, objetos: tuple[tuple[str, str], ...]
     ) -> bool:
         return await sistema.borrar_filas_del_espacio(self._url, espacio_id, entero, set(objetos))
+
+    async def originales_por_depurar(self) -> list[PorDepurar]:
+        filas = await sistema.originales_por_depurar(self._url)
+        return [PorDepurar(e, a, tuple((c, o) for c, o in copias)) for e, a, copias in filas]
+
+    async def cerrar_depuracion(self, pedido: PorDepurar) -> bool:
+        return await sistema.cerrar_depuracion(
+            self._url, pedido.espacio_id, pedido.archivo_id, set(pedido.objetos)
+        )
 
     async def proxima(self) -> datetime | None:
         return await sistema.proxima_depuracion(self._url)

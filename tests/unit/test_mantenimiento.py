@@ -10,6 +10,7 @@ from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.dominio.archivo import Copia
+from rag.puertos.depuracion import PorDepurar
 from rag.puertos.mantenimiento import Ajuste, Vencido
 from tests.unit.dobles import CuentaFalsa
 from tests.unit.dobles import RepositorioFalso as ArchivosFalsos
@@ -30,6 +31,12 @@ class RepositorioFalso:
         self.quitadas: list[tuple[UUID, str]] = []
         self.cancelados: set[UUID] = set()
         self.cabe = True
+
+    async def originales_por_depurar(self) -> list[PorDepurar]:
+        return []
+
+    async def cerrar_depuracion(self, pedido: PorDepurar) -> bool:
+        return False
 
     async def vencidos(self, ahora: datetime) -> list[Vencido]:
         return [v for v in self.por_depurar if v.cuando <= ahora]

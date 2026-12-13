@@ -41,6 +41,16 @@ class Mantenimiento:
                 hechos += 1
         return hechos
 
+    async def depurar_archivos(self) -> int:
+        """Borra los originales pedidos: primero las nubes; si una falla, queda pendiente."""
+        hechos = 0
+        for pedido in await self._repositorio.originales_por_depurar():
+            if not await self._borrar_objetos(pedido.objetos):
+                continue
+            if await self._repositorio.cerrar_depuracion(pedido):
+                hechos += 1
+        return hechos
+
     async def ajustar_copias(self) -> int:
         """Repone o retira segundas copias; lo que falla se reintenta más tarde (RQF-61)."""
         hechos = 0

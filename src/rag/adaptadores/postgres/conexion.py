@@ -24,13 +24,19 @@ def solo_lectura() -> Iterator[None]:
 
 
 @asynccontextmanager
-async def en_espacio(database_url: str, espacio_id: UUID) -> AsyncIterator[psycopg.AsyncConnection]:
-    """Transacción con el rol sin privilegios y el espacio fijado; se confirma al salir."""
+async def en_espacio(
+    database_url: str, espacio_id: UUID, *, cuenta_propia: bool = False
+) -> AsyncIterator[psycopg.AsyncConnection]:
+    """Transacción con el rol sin privilegios y el espacio fijado; se confirma al salir.
+
+    `cuenta_propia` es para lo que el sistema anota de sí mismo (el gasto de IA): se escribe
+    aunque se esté atendiendo en solo lectura.
+    """
     async with (
         await psycopg.AsyncConnection.connect(database_url) as conexion,
         conexion.transaction(),
     ):
-        if _SOLO_LECTURA.get():
+        if _SOLO_LECTURA.get() and not cuenta_propia:
             await conexion.execute("SET TRANSACTION READ ONLY")
         await conexion.execute("SET LOCAL ROLE rag_app")
         await conexion.execute("SELECT set_config('rag.espacio_id', %s, true)", (str(espacio_id),))

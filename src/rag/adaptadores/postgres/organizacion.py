@@ -172,7 +172,8 @@ class OrganizacionPostgres:
         return replace(registro, preguntas=tuple(abiertas), notas=notas)
 
     async def anotar_uso(self, espacio_id: UUID, modelo: str, tarea: str, fichas: int) -> None:
-        async with en_espacio(self._url, espacio_id) as c:
+        # También lo llama la búsqueda de un chat externo, que atiende en solo lectura.
+        async with en_espacio(self._url, espacio_id, cuenta_propia=True) as c:
             await c.execute(
                 "INSERT INTO uso_ia (espacio_id, modelo, tarea, fichas) VALUES (%s, %s, %s, %s)",
                 (espacio_id, modelo, tarea, fichas),

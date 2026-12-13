@@ -4,6 +4,7 @@ from uuid import UUID, uuid7
 
 import psycopg
 
+from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Archivo, Copia
 
@@ -13,6 +14,7 @@ class RepositorioPostgres:
         self._url = database_url
 
     async def registrar(self, espacio_id: UUID, huella: str, tamano: int, clave: bytes) -> Archivo:
+        await sistema.rescatar_por_huella(self._url, espacio_id, huella)
         async with en_espacio(self._url, espacio_id) as c:
             await c.execute(
                 "INSERT INTO archivo (id, espacio_id, huella, tamano, clave)"

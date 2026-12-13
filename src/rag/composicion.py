@@ -40,6 +40,7 @@ from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.papelera import PapeleraPostgres
 from rag.adaptadores.postgres.pin import PinesPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.respaldo import exportar_con_marca
@@ -327,7 +328,15 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     directorio = DirectorioPostgres(url)
     administracion = AdministracionPostgres(url)
     mantenimiento = TrabajadorDeMantenimiento(
-        Mantenimiento(MantenimientoPostgres(url), cuentas, reloj, almacen, repositorio), reloj
+        Mantenimiento(
+            MantenimientoPostgres(url),
+            cuentas,
+            reloj,
+            almacen,
+            repositorio,
+            PapeleraPostgres(url),
+        ),
+        reloj,
     )
     lectura = _analisis(
         datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
@@ -370,6 +379,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         depuraciones=DepuracionesPostgres(url),
         exportacion=ExportacionPostgres(url),
         pines=PinesPostgres(url),
+        papelera=PapeleraPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,

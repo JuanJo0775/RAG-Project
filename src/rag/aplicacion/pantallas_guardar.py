@@ -15,7 +15,22 @@ from rag.puertos.reloj import Reloj
 
 CERRADO = "✅ Cerré el modo guardar."
 # Mirar lo guardado no cierra el modo; cualquier otro botón sí.
-TOQUES_DE_CONSULTA = {"arc", "arch", "pag", "ver", "orig", "nada", "preg", "desh", "zip", "inf"}
+TOQUES_DE_CONSULTA = {
+    "arc",
+    "arch",
+    "pag",
+    "ver",
+    "orig",
+    "nada",
+    "preg",
+    "desh",
+    "zip",
+    "inf",
+    "bor",
+    "borsi",
+    "pape",
+    "rest",
+}
 
 
 class PantallasDeGuardado:

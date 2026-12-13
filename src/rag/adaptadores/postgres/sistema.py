@@ -21,7 +21,7 @@ from rag.dominio.espacios import (
     motivo_de_vaciado,
     plan_de_reparto,
 )
-from rag.dominio.persona import ADMINISTRADOR, transicion_valida
+from rag.dominio.persona import ADMINISTRADOR, Persona, transicion_valida
 from rag.puertos.espacios import LimiteExcedido
 
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
@@ -128,15 +128,20 @@ async def proxima_tarea(url: str) -> datetime | None:
     return fila[0] if fila else None
 
 
+_BORRADO = "EXISTS (SELECT 1 FROM archivo x WHERE x.id = a.archivo_id AND x.borrar_en IS NOT NULL)"
+
+
 async def tomar_analisis(url: str, ahora: datetime) -> tuple[Any, ...] | None:
     return await _una(
         url,
-        "WITH elegida AS (SELECT a.archivo_id FROM analisis a"
+        "WITH elegida AS (SELECT a.archivo_id FROM analisis a"  # noqa: S608 - textos fijos
         " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' WHERE"
         " ((a.estado IN ('pendiente', 'reintentar') AND a.no_antes_de <= %s)"
         " OR (a.estado = 'en_curso' AND a.bloqueada_hasta <= %s))"
         " AND (a.descartar OR NOT rag_ia_frenada(a.espacio_id))"
-        " ORDER BY a.no_antes_de, a.archivo_id FOR UPDATE OF a SKIP LOCKED LIMIT 1)"
+        " AND NOT "
+        + _BORRADO
+        + " ORDER BY a.no_antes_de, a.archivo_id FOR UPDATE OF a SKIP LOCKED LIMIT 1)"
         " UPDATE analisis a SET estado = 'en_curso', intentos = a.intentos + 1,"
         " bloqueada_hasta = %s FROM elegida, espacio e"
         " WHERE a.archivo_id = elegida.archivo_id AND e.id = a.espacio_id"
@@ -149,9 +154,9 @@ async def tomar_analisis(url: str, ahora: datetime) -> tuple[Any, ...] | None:
 async def proximo_analisis(url: str) -> datetime | None:
     fila = await _una(
         url,
-        "SELECT min(CASE WHEN a.estado = 'en_curso' THEN a.bloqueada_hasta ELSE a.no_antes_de END)"
+        "SELECT min(CASE WHEN a.estado = 'en_curso' THEN a.bloqueada_hasta ELSE a.no_antes_de END)"  # noqa: S608
         " FROM analisis a JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo'"
-        " WHERE a.estado IN ('pendiente', 'en_curso', 'reintentar')",
+        " WHERE a.estado IN ('pendiente', 'en_curso', 'reintentar') AND NOT " + _BORRADO,
         (),
     )
     return fila[0] if fila else None
@@ -165,7 +170,8 @@ _CONTEXTO_LISTO = (
     "SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
     " LEFT JOIN analisis a ON a.archivo_id = t.archivo_id WHERE r.contexto_id = c.id"
     " AND (t.estado NOT IN ('hecha', 'rechazada')"
-    " OR a.estado IN ('pendiente', 'en_curso', 'reintentar')))"
+    " OR (a.estado IN ('pendiente', 'en_curso', 'reintentar') AND NOT EXISTS (SELECT 1"
+    " FROM archivo x WHERE x.id = a.archivo_id AND x.borrar_en IS NOT NULL))))"
 )
 _CUANDO_TOCA = (
     "CASE WHEN c.estado = 'en_curso' THEN c.bloqueada_hasta"
@@ -279,7 +285,7 @@ async def proximo_por_indexar(url: str) -> tuple[Any, ...] | None:
         "SELECT a.espacio_id, a.archivo_id, a.nombre, a.resumen, a.texto FROM analisis a"
         " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
         " JOIN version v ON v.archivo_id = a.archivo_id"
-        " JOIN elemento el ON el.id = v.elemento_id AND NOT el.sensible"
+        " JOIN elemento el ON el.id = v.elemento_id AND NOT el.sensible AND el.borrar_en IS NULL"
         " WHERE a.estado = 'hecha' AND NOT rag_ia_frenada(a.espacio_id)"
         " AND NOT EXISTS (SELECT 1 FROM significado s WHERE s.archivo_id = a.archivo_id)"
         " LIMIT 1",
@@ -657,7 +663,9 @@ async def ajustes_pendientes(url: str, ahora: datetime) -> list[tuple[Any, ...]]
         cursor = await c.execute(
             "SELECT j.id, j.espacio_id, j.archivo_id, j.accion, j.intentos FROM ajuste_copia j"
             " JOIN espacio e ON e.id = j.espacio_id WHERE j.estado = 'pendiente'"
-            " AND j.no_antes_de <= %s AND e.estado = 'activo' ORDER BY j.no_antes_de LIMIT 50",
+            " AND j.no_antes_de <= %s AND e.estado = 'activo' AND NOT EXISTS"
+            " (SELECT 1 FROM archivo x WHERE x.id = j.archivo_id AND x.borrar_en IS NOT NULL)"
+            " ORDER BY j.no_antes_de LIMIT 50",
             (ahora,),
         )
         return await cursor.fetchall()
@@ -914,7 +922,8 @@ async def proxima_depuracion(url: str) -> datetime | None:
         " WHERE estado = 'en_papelera' UNION ALL SELECT 'epoch'::timestamptz FROM espacio"
         " WHERE estado = 'activo' AND vaciar_pendiente"
         " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente'"
-        " UNION ALL SELECT depurar_pedido FROM archivo WHERE depurar_pedido IS NOT NULL) x",
+        " UNION ALL SELECT depurar_pedido FROM archivo WHERE depurar_pedido IS NOT NULL"
+        " UNION ALL SELECT borrar_en FROM archivo WHERE borrar_en IS NOT NULL) x",
         (),
     )
     return fila[0] if fila else None
@@ -1228,3 +1237,177 @@ async def gastar_invitacion_persona(url: str, huella: str, ahora: datetime) -> b
         (huella, ahora),
     )
     return fila is not None
+
+
+# Borrar un archivo (ADR-042). Todo aquí: la aplicación ya no ve lo borrado y no podría devolverlo.
+_ENVIADO_POR = (
+    "EXISTS (SELECT 1 FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
+    " WHERE t.archivo_id = a.id AND r.usuario_id = %(quien)s)"
+)
+_SUYO = " AND a.espacio_id = %(espacio)s AND (%(todos)s OR " + _ENVIADO_POR + ")"
+_SUS_ELEMENTOS = (
+    "UPDATE elemento SET borrar_en = %s WHERE espacio_id = %s"
+    " AND id IN (SELECT elemento_id FROM version WHERE archivo_id = %s)"
+)
+
+
+# Qué datos valen sin contar lo borrado. Se recalcula entero, así el orden de borrar o recuperar no
+# importa: lo que reemplazó o contradijo un dato deja de pesar mientras su archivo esté borrado.
+_REVISAR_VIGENCIA = """
+WITH RECURSIVE datos AS (
+  SELECT a.id, coalesce(a.antes_de_borrar, a.vigencia) AS original, a.frente_a,
+         e.borrar_en IS NOT NULL AS oculta
+  FROM afirmacion a JOIN elemento e ON e.id = a.elemento_id WHERE a.espacio_id = %s
+), cadena (id, sigue) AS (
+  SELECT id, frente_a FROM datos WHERE frente_a IS NOT NULL
+  UNION
+  SELECT c.id, d.frente_a FROM cadena c JOIN datos d ON d.id = c.sigue AND d.oculta
+), con_rival AS (
+  SELECT c.id FROM cadena c JOIN datos d ON d.id = c.sigue AND NOT d.oculta
+), efectiva AS (
+  SELECT d.id, d.original, CASE
+    WHEN d.oculta OR d.original NOT IN ('sustituida', 'en_contradiccion') THEN d.original
+    WHEN d.frente_a IS NOT NULL THEN
+      CASE WHEN d.id IN (SELECT id FROM con_rival) THEN d.original ELSE 'vigente' END
+    WHEN d.original = 'en_contradiccion'
+      AND NOT EXISTS (SELECT 1 FROM datos o WHERE o.frente_a = d.id AND NOT o.oculta)
+      THEN 'vigente'
+    ELSE d.original END AS nueva
+  FROM datos d
+)
+UPDATE afirmacion a SET vigencia = f.nueva,
+  antes_de_borrar = CASE WHEN f.nueva = f.original THEN NULL ELSE f.original END
+FROM efectiva f
+WHERE a.id = f.id
+  AND (a.vigencia <> f.nueva OR (f.nueva = f.original AND a.antes_de_borrar IS NOT NULL))
+"""
+
+
+async def _marcar(
+    url: str,
+    persona: Persona,
+    archivo_id: UUID,
+    purgar_en: datetime | None,
+    de_todos: bool,
+) -> bool:
+    accion = "borrar_archivo" if purgar_en else "restaurar_archivo"
+    estaba = "a.borrar_en IS NULL" if purgar_en else "a.borrar_en IS NOT NULL"
+    datos = {
+        "cuando": purgar_en,
+        "archivo": archivo_id,
+        "espacio": persona.espacio_id,
+        "quien": persona.usuario_id,
+        "todos": de_todos,
+    }
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        cursor = await c.execute(
+            "UPDATE archivo a SET borrar_en = %(cuando)s WHERE a.id = %(archivo)s"  # noqa: S608
+            " AND " + estaba + _SUYO + " RETURNING a.id",
+            datos,
+        )
+        if not await cursor.fetchone():
+            return False
+        await c.execute(_SUS_ELEMENTOS, (purgar_en, persona.espacio_id, archivo_id))
+        await c.execute(_REVISAR_VIGENCIA, (persona.espacio_id,))
+        await anotar_evento(
+            c, persona.espacio_id, persona.usuario_id, accion, archivo_id, "archivo"
+        )
+    return True
+
+
+async def borrar_archivo(
+    url: str, persona: Persona, archivo_id: UUID, purgar_en: datetime, de_todos: bool
+) -> bool:
+    return await _marcar(url, persona, archivo_id, purgar_en, de_todos)
+
+
+async def restaurar_archivo(url: str, persona: Persona, archivo_id: UUID, de_todos: bool) -> bool:
+    return await _marcar(url, persona, archivo_id, None, de_todos)
+
+
+async def rescatar_por_huella(url: str, espacio_id: UUID, huella: str) -> None:
+    """Volver a enviar lo borrado lo saca de la papelera: quien lo manda lo quiere."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        cursor = await c.execute(
+            "UPDATE archivo SET borrar_en = NULL WHERE espacio_id = %s AND huella = %s"
+            " AND borrar_en IS NOT NULL RETURNING id",
+            (espacio_id, huella),
+        )
+        if fila := await cursor.fetchone():
+            await c.execute(_SUS_ELEMENTOS, (None, espacio_id, fila[0]))
+            await c.execute(_REVISAR_VIGENCIA, (espacio_id,))
+
+
+async def archivos_en_papelera(
+    url: str, persona: Persona, de_todos: bool
+) -> list[tuple[UUID, str, datetime]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT a.id, coalesce((SELECT t.adjunto ->> 'nombre' FROM tarea t"  # noqa: S608
+            " WHERE t.archivo_id = a.id ORDER BY t.id LIMIT 1), 'archivo'), a.borrar_en"
+            " FROM archivo a WHERE a.borrar_en IS NOT NULL" + _SUYO + " ORDER BY a.borrar_en",
+            {"espacio": persona.espacio_id, "quien": persona.usuario_id, "todos": de_todos},
+        )
+        return await cursor.fetchall()
+
+
+async def archivos_vencidos(url: str, ahora: datetime) -> list[tuple[Any, ...]]:
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        cursor = await c.execute(
+            "SELECT a.espacio_id, a.id, coalesce(json_agg(json_build_array(k.cuenta, k.objeto))"
+            " FILTER (WHERE k.cuenta IS NOT NULL), '[]') FROM archivo a"
+            " LEFT JOIN copia k ON k.archivo_id = a.id WHERE a.borrar_en <= %s"
+            " GROUP BY a.espacio_id, a.id",
+            (ahora,),
+        )
+        return [(f[0], f[1], tuple((c_, o) for c_, o in f[2])) for f in await cursor.fetchall()]
+
+
+async def purgar_archivo(url: str, espacio_id: UUID, archivo_id: UUID) -> None:
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        vencido = await c.execute(
+            "SELECT 1 FROM archivo WHERE id = %s AND espacio_id = %s AND borrar_en IS NOT NULL"
+            " FOR UPDATE",
+            (archivo_id, espacio_id),
+        )
+        if not await vencido.fetchone():
+            return  # lo recuperaron entretanto
+        # El texto que acompañaba el envío, si no queda ningún otro archivo suyo.
+        await c.execute(
+            "UPDATE recepcion r SET texto = '' WHERE r.id IN (SELECT recepcion_id FROM tarea"
+            " WHERE archivo_id = %(a)s) AND NOT EXISTS (SELECT 1 FROM tarea t"
+            " WHERE t.recepcion_id = r.id AND t.archivo_id IS DISTINCT FROM %(a)s)",
+            {"a": archivo_id},
+        )
+        cursor = await c.execute(
+            "SELECT elemento_id FROM version WHERE archivo_id = %s", (archivo_id,)
+        )
+        elementos = [f[0] for f in await cursor.fetchall()]
+        # Lo que apuntaba a un dato que se va queda apuntando a lo que ese apuntaba.
+        await c.execute(
+            "UPDATE afirmacion a SET frente_a = h.frente_a,"
+            " antes_de_borrar = CASE WHEN h.frente_a IS NULL THEN NULL ELSE a.antes_de_borrar END"
+            " FROM afirmacion h WHERE a.frente_a = h.id AND h.elemento_id = ANY (%s)",
+            (elementos,),
+        )
+        for sentencia in (
+            "DELETE FROM pregunta WHERE elementos && %s::uuid[]",
+            "DELETE FROM relacion WHERE origen_id = ANY (%s)",
+            "DELETE FROM relacion WHERE destino_id = ANY (%s)",
+            "DELETE FROM elemento WHERE id = ANY (%s)",
+        ):
+            await c.execute(sentencia, (elementos,))
+        cursor = await c.execute(
+            "DELETE FROM copia WHERE archivo_id = %s RETURNING cuenta, tamano", (archivo_id,)
+        )
+        for cuenta, tamano in await cursor.fetchall():
+            await c.execute(
+                "UPDATE uso_de_cuenta SET usado = greatest(usado - %s, 0) WHERE cuenta = %s",
+                (tamano, cuenta),
+            )
+        for tabla in ("tarea", "ajuste_copia", "version"):
+            await c.execute(
+                sql.SQL("DELETE FROM {} WHERE archivo_id = %s").format(sql.Identifier(tabla)),
+                (archivo_id,),
+            )
+        await c.execute("DELETE FROM archivo WHERE id = %s", (archivo_id,))

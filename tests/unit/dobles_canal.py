@@ -27,6 +27,7 @@ from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
 from rag.puertos.espacios import LimiteExcedido
+from rag.puertos.papelera import Vencido
 from rag.puertos.segundo_paso import Factor
 from rag.puertos.sesiones import CONTROL, MI_ESPACIO
 
@@ -759,3 +760,49 @@ class PinesFalso:
 
     async def quitar(self, usuario_id: UUID) -> None:
         self.filas.pop(usuario_id, None)
+
+
+class PapeleraFalsa:
+    """Mueve lo borrado fuera del catálogo; recuerda quién lo envió."""
+
+    def __init__(self, catalogo: CatalogoFalso) -> None:
+        self.catalogo = catalogo
+        self.borrados: dict[UUID, tuple[UUID, Guardado, datetime]] = {}
+        self.enviado_por: dict[UUID, UUID] = {}
+
+    async def borrar(
+        self, persona: Persona, archivo_id: UUID, purgar_en: datetime, de_todos: bool
+    ) -> bool:
+        lista = self.catalogo.guardados.get(persona.espacio_id, [])
+        hallado = next((g for g in lista if g.archivo_id == archivo_id), None)
+        if hallado is None or not (de_todos or self._es_suyo(persona, archivo_id)):
+            return False
+        lista.remove(hallado)
+        self.borrados[archivo_id] = (persona.espacio_id, hallado, purgar_en)
+        return True
+
+    def _es_suyo(self, persona: Persona, archivo_id: UUID) -> bool:
+        return self.enviado_por.get(archivo_id) == persona.usuario_id
+
+    async def restaurar(self, persona: Persona, archivo_id: UUID, de_todos: bool) -> bool:
+        borrado = self.borrados.get(archivo_id)
+        if borrado is None or borrado[0] != persona.espacio_id:
+            return False
+        if not (de_todos or self._es_suyo(persona, archivo_id)):
+            return False
+        del self.borrados[archivo_id]
+        self.catalogo.guardados[persona.espacio_id].append(borrado[1])
+        return True
+
+    async def vencidos(self, ahora: datetime) -> list[Vencido]:
+        return [Vencido(e, i, ()) for i, (e, _, c) in self.borrados.items() if c <= ahora]
+
+    async def purgar(self, vencido: Vencido) -> None:
+        del self.borrados[vencido.archivo_id]
+
+    async def listar(self, persona: Persona, de_todos: bool) -> list[tuple[UUID, str, datetime]]:
+        return [
+            (i, g.nombre, cuando)
+            for i, (espacio, g, cuando) in self.borrados.items()
+            if espacio == persona.espacio_id and (de_todos or self._es_suyo(persona, i))
+        ]

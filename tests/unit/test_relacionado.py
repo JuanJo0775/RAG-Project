@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID, uuid7
 
 import httpx
+import pytest
 
 from rag.adaptadores.telegram import CanalTelegram
 from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
@@ -14,6 +15,7 @@ from rag.dominio.archivo import Guardado
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.mensaje import Boton, Mensaje
 from rag.dominio.persona import Persona
+from rag.dominio.relacionado import pide_relacion
 from tests.unit.dobles_canal import CanalFalso, CatalogoFalso, RelojFalso
 
 PERSONA = Persona(uuid7(), uuid7(), "administrador")
@@ -118,3 +120,11 @@ def test_rqf24_tambien_se_piden_escribiendo() -> None:
     assert "Historial" in escribir("historial de plan-v1")
     assert "Taller de cuento" in escribir("todo lo relacionado con plan-v2")
     assert "No encontré" in escribir("historial de zzz")
+
+
+@pytest.mark.parametrize(
+    ("dicho", "historial"),
+    [("historial del plan del taller", True), ("¿qué cambió del plan del taller?", True)],
+)
+def test_rqf24_pedir_el_historial_con_del(dicho: str, historial: bool) -> None:
+    assert pide_relacion(dicho) == (historial, "plan del taller")

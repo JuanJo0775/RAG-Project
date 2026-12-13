@@ -211,6 +211,35 @@ _RECORDABLES = (
 )
 
 
+async def tomar_encargo(url: str, ahora: datetime) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        "UPDATE resultado SET intentos = intentos + 1 WHERE id = (SELECT id FROM resultado"
+        " WHERE estado = 'pendiente' AND no_antes_de <= %s ORDER BY no_antes_de, id"
+        " FOR UPDATE SKIP LOCKED LIMIT 1)"
+        " RETURNING id, espacio_id, conversacion, pedido, archivos, intentos",
+        (ahora,),
+    )
+
+
+async def proximo_encargo(url: str) -> datetime | None:
+    fila = await _una(url, "SELECT min(no_antes_de) FROM resultado WHERE estado = 'pendiente'", ())
+    return fila[0] if fila else None
+
+
+async def puede_recibir_informe(url: str, resultado_id: UUID) -> bool:
+    """Si quien lo pidió sigue dentro: solo entonces se le envía (RNF-31)."""
+    fila = await _una(
+        url,
+        "SELECT 1 FROM resultado r JOIN usuario u ON u.id = r.usuario_id AND u.estado = 'activo'"  # noqa: S608 - textos fijos
+        " JOIN espacio e ON e.id = r.espacio_id"
+        " JOIN membresia m ON m.espacio_id = r.espacio_id AND m.usuario_id = r.usuario_id"
+        " AND m.baja IS NULL" + DUENO + " WHERE r.id = %s" + ACCESO,
+        (resultado_id,),
+    )
+    return fila is not None
+
+
 async def hay_vectores(url: str) -> bool:
     fila = await _una(
         url,
@@ -707,6 +736,7 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
 
 BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
 CONTENIDO = (
+    "resultado",
     "significado",
     "ajuste_copia",
     "tarea",

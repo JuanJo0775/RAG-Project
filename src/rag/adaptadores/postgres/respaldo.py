@@ -38,6 +38,7 @@ TABLAS = (
     "invitacion_persona",
     "sesion",
     "segundo_factor",
+    "resultado",
 )
 # Se rehace solo desde lo analizado (RQF-48): no va en el respaldo.
 DERIVADAS = ("significado",)

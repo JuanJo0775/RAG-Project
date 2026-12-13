@@ -26,6 +26,7 @@ from rag.aplicacion.pantallas_archivos import PantallasDeArchivos, PorSignificad
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
+from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
 from rag.aplicacion.respuesta import responder
@@ -41,6 +42,7 @@ from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
+from rag.puertos.informes import RepositorioDeInformes
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
@@ -102,6 +104,7 @@ class Pantallas:
         correcciones: PantallasDeCorreccion | None = None,
         interprete: Interprete | None = None,
         significado: PorSignificado | None = None,
+        informes: RepositorioDeInformes | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -119,6 +122,11 @@ class Pantallas:
         self._paquete = PantallasDePaquete(catalogo, almacen, canal)
         self._archivos = PantallasDeArchivos(
             catalogo, canal, reloj, interprete, self._paquete, significado
+        )
+        self._informes = (
+            PantallasDeInformes(informes, self._archivos.hallar, self._paquete, canal, despertar)
+            if informes
+            else None
         )
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
@@ -240,6 +248,8 @@ class Pantallas:
                 pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
                 await self._decir(mensaje, pregunta, (botones,))
                 return
+        if self._informes and await self._informes.pedir(persona, mensaje, escrito):
+            return
         await self._archivos.buscar(persona, mensaje, escrito)
 
     async def _toque_de_un_modo(
@@ -249,6 +259,8 @@ class Pantallas:
         if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
             return True
         if await self._paquete.toque(persona, mensaje, accion, resto):
+            return True
+        if self._informes and await self._informes.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

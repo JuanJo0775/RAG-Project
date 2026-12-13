@@ -280,14 +280,18 @@ class PantallasDeArchivos:
         titulo = negrita(f"🏷 {nombres.get(tema, '')}") + f" · {len(lista)}"
         await self._decir(mensaje, titulo, tuple(filas))
 
-    async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
-        if es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
-            return
+    async def hallar(self, persona: Persona, escrito: str) -> list[Guardado]:
+        """Lo que se encontraría al buscar eso, sin mostrarlo."""
         hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
         consulta = interpretar(escrito, hoy)
         if consulta.vacia:
-            await self.resumen(persona, mensaje)
-            return
+            return []
+        return (await self._hallar(persona, escrito, hoy, consulta))[0]
+
+    async def _hallar(
+        self, persona: Persona, escrito: str, hoy: date, consulta: Consulta
+    ) -> tuple[list[Guardado], list[str]]:
+        """Primero la frase entendida; si no sale nada, palabras; y al final, significado."""
         hallados, notas = await self._por_consulta(persona, escrito, hoy, consulta)
         if not hallados:
             contenido = await self._contenido(persona, consulta.palabras)
@@ -296,6 +300,17 @@ class PantallasDeArchivos:
         if not hallados and consulta.palabras:
             hallados = await self._parecidos(persona, escrito)
             notas = ["Nada lo dice así; esto es lo más parecido."] if hallados else []
+        return hallados, notas
+
+    async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
+            return
+        hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
+        consulta = interpretar(escrito, hoy)
+        if consulta.vacia:
+            await self.resumen(persona, mensaje)
+            return
+        hallados, notas = await self._hallar(persona, escrito, hoy, consulta)
         pedido = esc(escrito[:40])
         botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
         if not hallados:

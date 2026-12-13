@@ -15,6 +15,7 @@ import httpx
 from starlette.applications import Starlette
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.documentos import Word
 from rag.adaptadores.extraccion import abrir_zip, extraer_texto
 from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
@@ -27,6 +28,7 @@ from rag.adaptadores.postgres.correccion import CorreccionesPostgres
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
@@ -40,6 +42,7 @@ from rag.adaptadores.web import crear_app
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
+from rag.aplicacion.informador import Informador
 from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.mantenimiento import Mantenimiento
 from rag.aplicacion.organizacion import Organizador
@@ -110,6 +113,7 @@ class _Lectura:
     cierres: tuple[Callable[[], Awaitable[None]], ...] = ()
     organizar: IA | None = None  # también entiende las correcciones
     significado: Significado | None = None
+    informes: InformesPostgres | None = None
 
 
 def _analisis(
@@ -157,17 +161,26 @@ def _analisis(
     # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
     entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
 
+    informes = InformesPostgres(url)
+    informa = TrabajadorDeCola(
+        Informador(informes, propia, Word(), almacen, canal, reloj, datos.ia.modelo),
+        reloj,
+        "informes",
+    )
+
     def despertar() -> None:
+        informa.despertar()
         entiende.despertar()
         organiza.despertar()
         indexa.despertar()
 
     return _Lectura(
         despertar,
-        (entiende.ejecutar, organiza.ejecutar, indexa.ejecutar),
+        (entiende.ejecutar, organiza.ejecutar, indexa.ejecutar, informa.ejecutar),
         (ia.cerrar, propia.cerrar),
         propia,
         significado,
+        informes,
     )
 
 
@@ -245,6 +258,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         ),
         al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
         significado=lectura.significado,
+        informes=lectura.informes,
         interprete=(
             Interprete(organizacion, lectura.organizar, datos.ia.modelo)
             if datos.ia and lectura.organizar

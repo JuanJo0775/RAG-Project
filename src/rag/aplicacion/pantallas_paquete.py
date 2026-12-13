@@ -65,11 +65,14 @@ class PantallasDePaquete:
         if ofrecido is None or ofrecido[:2] != (persona.usuario_id, persona.espacio_id):
             await responder(self._canal, mensaje, "Ese paquete ya no está: vuelve a buscar.")
             return True
-        pedidos = set(ofrecido[2])
+        await self.entregar(persona, mensaje, ofrecido[2])
+        return True
+
+    async def entregar(self, persona: Persona, mensaje: Mensaje, ids: Sequence[UUID]) -> None:
+        pedidos = set(ids)
         # Se vuelve a listar: solo sale lo que sigue en su espacio.
         guardados = [g for g in await self._catalogo.listar(persona) if g.archivo_id in pedidos]
         await self._entregar(persona, mensaje, guardados)
-        return True
 
     async def _entregar(
         self, persona: Persona, mensaje: Mensaje, guardados: Sequence[Guardado]

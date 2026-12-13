@@ -84,7 +84,7 @@ solo el valor inicial (ADR-022).
 
 **IA (Gemini):** `RAG_GEMINI_API_KEY_TRANSCRIBIR` y `RAG_GEMINI_API_KEY_ORGANIZAR` en Render (secretas).
 Sin la primera no se analiza ni organiza nada y lo recibido queda en cola; sin la segunda se usa la
-primera. `RAG_CONTEXTO_MINUTOS` (5) es la espera sin envíos antes de organizar. `RAG_IA_MODELO` y `RAG_IA_VERIFICADOR` cambian los modelos (ADR-029). Las dos
+primera. `RAG_CONTEXTO_MINUTOS` (5) es la espera sin envíos antes de organizar. `RAG_IA_MODELO` y `RAG_IA_VERIFICADOR` cambian los modelos (ADR-029). `RAG_IA_TOPE_USD` (5) es el gasto máximo de IA al mes (ADR-037). Las dos
 claves deben ser de proyectos propios, sin sumar cuentas para multiplicar el cupo (ADR-011).
 
 **Páginas públicas:** `/` y `/privacidad` (`src/rag/adaptadores/paginas.py`). Si cambia lo que el

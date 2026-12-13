@@ -27,6 +27,7 @@ TABLAS = (
     "relacion",
     "pregunta",
     "uso_ia",
+    "gasto_ia",
     "contexto",
     "recepcion",
     "tanda",

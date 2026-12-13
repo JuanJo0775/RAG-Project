@@ -41,3 +41,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-035](ADR-035-puertas-para-chats-externos.md) | Cualquier chat de IA entra por MCP, con clave o con OAuth, y solo lee | Aceptado |
 | [ADR-036](ADR-036-depurar-conservando-lo-entendido.md) | Depurar borra las copias y conserva la ficha, el texto y la organización | Aceptado |
 | [ADR-037](ADR-037-tope-de-ia-estimado.md) | El tope de IA se estima por lo alto y frena lo de fondo | Aceptado |
+| [ADR-038](ADR-038-pin-de-usuario.md) | El PIN de usuario protege leer y borrar, no recibir | Aceptado |

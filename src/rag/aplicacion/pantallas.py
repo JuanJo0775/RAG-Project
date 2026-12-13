@@ -33,6 +33,7 @@ from rag.aplicacion.pantallas_exportar import PantallasDeExportacion
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.pantallas_pin import PantallasDePin, es_destructivo
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import Presupuesto
@@ -53,6 +54,7 @@ from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
 from rag.puertos.exportacion import Exportacion
 from rag.puertos.informes import Documentos, RepositorioDeInformes
+from rag.puertos.pin import Pines
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
@@ -84,7 +86,8 @@ AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda com
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat.\n"
 AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas.\n"
-AYUDA_TEXTO += "🗄 /exportar (administración): los datos del espacio en JSON Lines."
+AYUDA_TEXTO += "🗄 /exportar (administración): los datos del espacio en JSON Lines.\n"
+AYUDA_TEXTO += "🔒 /pin: protege tu archivo con 6 dígitos."
 AYUDA_IA = (
     "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
@@ -126,6 +129,7 @@ class Pantallas:
         depuraciones: Depuraciones | None = None,
         presupuesto: Presupuesto | None = None,
         exportacion: Exportacion | None = None,
+        pines: Pines | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -149,6 +153,7 @@ class Pantallas:
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
         self._presupuesto = presupuesto
+        self._pin = PantallasDePin(pines, canal, reloj) if pines else None
         self._exportacion = PantallasDeExportacion(exportacion, canal) if exportacion else None
         self._depuracion = (
             PantallasDeDepuracion(depuraciones, catalogo, canal, self._paquete, despertar)
@@ -199,6 +204,8 @@ class Pantallas:
         )
 
     async def esperando_codigo(self, persona: Persona) -> bool:
+        if self._pin and await self._pin.esperando(persona):
+            return True
         return await self._control.esperando(persona) if self._control else False
 
     async def nota(self, persona: Persona, mensaje: Mensaje) -> Adjunto | None:
@@ -253,7 +260,11 @@ class Pantallas:
             else:
                 await self._control.codigo(persona, mensaje)
                 return
+        if self._pin and await self._pin.escrito(persona, mensaje):
+            return
         orden, _, resto = DEL_MENU.get(escrito, escrito).partition(" ")
+        if not await self._con_pin(persona, mensaje, orden):
+            return
         if orden == "/start" and resto and self._espacios:
             await self._espacios.canjear(persona, mensaje, resto.strip())
         elif orden == "/start":
@@ -265,6 +276,17 @@ class Pantallas:
                 await self._orden(persona, mensaje, orden, resto.strip())
         else:
             await self._texto_libre(persona, mensaje, escrito)
+
+    async def _con_pin(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
+        """Control tiene su propio código y una invitación trae el suyo: no piden PIN."""
+        if self._pin is None or orden in ("/control", "/start"):
+            return True
+        return await self._pin.paso(persona, mensaje, orden == "/revocar")
+
+    async def _con_pin_en_toque(self, persona: Persona, mensaje: Mensaje, accion: str) -> bool:
+        if self._pin is None or accion in ("pin", "ctl"):
+            return True
+        return await self._pin.paso(persona, mensaje, es_destructivo(mensaje.dato))
 
     async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
         if await self._orden_de_otra_pantalla(persona, mensaje, orden):
@@ -298,8 +320,8 @@ class Pantallas:
             await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
     async def _orden_de_otra_pantalla(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
-        """Las preguntas, la depuración y la exportación atienden sus propias órdenes."""
-        for pantalla in (self._preguntas, self._depuracion, self._exportacion):
+        """Las preguntas, la depuración, la exportación y el PIN atienden sus órdenes."""
+        for pantalla in (self._preguntas, self._depuracion, self._exportacion, self._pin):
             if pantalla and await pantalla.orden(persona, mensaje, orden):
                 return True
         return False
@@ -328,6 +350,8 @@ class Pantallas:
         self, persona: Persona, mensaje: Mensaje, accion: str, resto: str
     ) -> bool:
         """Guardar cierra su modo si toca; las preguntas atienden sus botones."""
+        if not await self._con_pin_en_toque(persona, mensaje, accion):
+            return True  # pide el PIN y lo tocado se descarta
         if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
             return True
         if await self._paquete.toque(persona, mensaje, accion, resto):
@@ -356,8 +380,9 @@ class Pantallas:
             if self._espacios and persona.rol == ADMINISTRADOR:
                 await self._espacios.introduccion(persona, mensaje, resto)
         elif accion == "pin":
-            if self._control:
-                await self._control.tecla(persona, mensaje, resto)
+            await self._tecla(persona, mensaje, resto)
+        elif accion == "pinm" and self._pin:
+            await self._pin.menu(persona, mensaje, resto)
         elif accion == "limpiar":
             await self._confirmar_limpieza(mensaje)
         elif accion == "limpiar_si":
@@ -369,6 +394,13 @@ class Pantallas:
             await self._espacios.toque(persona, mensaje, resto)
         elif accion in BOTONES_ADMIN:
             await self._toque_de_admin(persona, mensaje, accion, resto)
+
+    async def _tecla(self, persona: Persona, mensaje: Mensaje, tecla: str) -> None:
+        """El mismo teclado sirve para el PIN y para el código de Control."""
+        if self._pin and await self._pin.tecla(persona, mensaje, tecla):
+            return
+        if self._control:
+            await self._control.tecla(persona, mensaje, tecla)
 
     async def _toque_de_admin(
         self, persona: Persona, mensaje: Mensaje, accion: str, resto: str

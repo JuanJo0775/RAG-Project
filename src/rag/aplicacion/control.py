@@ -16,6 +16,7 @@ from rag.dominio.teclado import LARGO, mascara, teclas
 from rag.puertos.administracion import Administracion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.pin import Pines
 from rag.puertos.reloj import Reloj
 from rag.puertos.segundo_paso import SegundoPaso
 from rag.puertos.sesiones import VIGENCIA_CONTROL, Sesiones
@@ -35,6 +36,7 @@ class Control:
         clave: bytes,
         administracion: Administracion | None = None,
         cuentas: Sequence[CuentaDeAlmacen] = (),
+        pines: Pines | None = None,
     ) -> None:
         self._segundo_paso = segundo_paso
         self._sesiones = sesiones
@@ -42,7 +44,9 @@ class Control:
         self._reloj = reloj
         self._clave = clave
         self._pantallas = (
-            PantallasDeControl(administracion, canal, reloj, cuentas) if administracion else None
+            PantallasDeControl(administracion, canal, reloj, cuentas, pines)
+            if administracion
+            else None
         )
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: tuple[Boton, ...] = ()) -> None:

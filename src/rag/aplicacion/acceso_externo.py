@@ -33,7 +33,8 @@ VIDA_DEL_ENLACE = timedelta(minutes=30)
 MAXIMO_DE_DESTINOS = 5
 LARGO_DE_DESTINO = 400
 LOCALES = ("localhost", "127.0.0.1", "::1")
-PELIGROSOS = ("javascript", "data", "file", "vbscript", "blob", "about")
+# Programas de escritorio que vuelven por su propio esquema; el resto usa el equipo (127.0.0.1).
+APLICACIONES = ("cursor", "vscode", "vscode-insiders", "windsurf")
 
 
 def huella(texto: str) -> str:
@@ -57,7 +58,7 @@ def destino_aceptable(uri: str) -> bool:
         return bool(partes.hostname)
     if partes.scheme == "http":
         return partes.hostname in LOCALES
-    return partes.scheme not in PELIGROSOS
+    return partes.scheme in APLICACIONES
 
 
 def _mismo_destino(registrado: str, pedido: str) -> bool:

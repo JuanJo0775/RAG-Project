@@ -126,12 +126,15 @@ class OAuth:
         if nombre is None:
             # Con un destino sin comprobar no se redirige a ninguna parte.
             return _pagina("<p>Esta solicitud de conexión no es válida.</p>", 400)
-        estado = datos.get("state", "")
-        if datos.get("response_type") != "code":
-            return self._volver(destino, estado, {"error": "unsupported_response_type"})
+        # Cualquiera puede registrar un destino: hasta que la persona lo apruebe no se va a él.
         reto = datos.get("code_challenge", "")
-        if not reto or datos.get("code_challenge_method") != "S256":
-            return self._volver(destino, estado, {"error": "invalid_request"})
+        if (
+            datos.get("response_type") != "code"
+            or not reto
+            or datos.get("code_challenge_method") != "S256"
+        ):
+            return _pagina("<p>El chat pidió la conexión de una forma que no se admite.</p>", 400)
+        estado = datos.get("state", "")
         aviso = ""
         if enviado:
             codigo = await self._acceso.autorizar(datos.get("clave", ""), cliente, destino, reto)
@@ -143,8 +146,9 @@ class OAuth:
             f'<input type="hidden" name="{c}" value="{escape(datos.get(c, ""))}">' for c in CAMPOS
         )
         return _pagina(
-            f"<p><b>{escape(nombre or a_donde)}</b> quiere <b>leer</b> lo guardado en tu espacio."
-            f" No podrá cambiar ni borrar nada.</p><p>Volverás a: <b>{escape(a_donde)}</b></p>"
+            f"<p>La aplicación en <b>{escape(a_donde)}</b> quiere <b>leer</b> lo guardado en tu"
+            f" espacio. No podrá cambiar ni borrar nada.</p><p>Dice llamarse: "
+            f"{escape(nombre or a_donde)}</p>"
             f"{aviso}<form method=post action=/autorizar>{ocultos}"
             "<label>Clave que te dio el bot"
             '<input type="password" name="clave" required autocomplete="off"></label>'

@@ -88,3 +88,15 @@ def mejores(partes: Sequence[Fragmento], consulta: str, cuantos: int) -> list[Fr
 
     con_algo = [p for p in sorted(partes, key=puntos, reverse=True) if puntos(p)]
     return (con_algo or list(partes))[:cuantos]
+
+
+def partir_contenidos(
+    nombre: str, texto: str, contenidos: Sequence[tuple[str, str]]
+) -> list[Fragmento]:
+    """Como `partir`; de un ZIP, cada fragmento dice de qué archivo de dentro es (RQF-12)."""
+    partes = [
+        Fragmento(f"{dentro} · {p.lugar}" if p.lugar else dentro, p.texto)
+        for dentro, suyo in contenidos
+        for p in partir(dentro, suyo)
+    ]
+    return partes or partir(nombre, texto)

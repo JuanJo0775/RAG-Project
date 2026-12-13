@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID, uuid7
 
 from rag.aplicacion.pantallas_preguntas import botones_de, legible, recordar, texto_de
+from rag.aplicacion.prudencia import con_prudencia
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import llano
 from rag.dominio.evolucion import (
@@ -348,14 +349,23 @@ def _armar(
         )
     # La versión primero: al confirmarla, sus datos dejan de estar en duda.
     preguntas = (*evolucion.versiones, *evolucion.choques.values(), *_dudas(fichas))
-    return Registro(
+    registro = Registro(
         tuple(fichas),
         tuple(entidades),
         tuple(dimensiones),
         tuple(alias),
         preguntas,
         tuple(evolucion.notas),
+        avisos=tuple(_AHORA_PREGUNTO[tipo] for tipo in previos.recien),
     )
+    enviados = {pieza.archivo_id: pieza.enviado for _, pieza in _numeradas(material)}
+    return con_prudencia(registro, previos.preguntar, enviados)
+
+
+_AHORA_PREGUNTO = {
+    "fecha": "Me corriges seguido las fechas: desde ahora te las pregunto.",
+    "temas": "Me corriges seguido los temas: desde ahora te los pregunto.",
+}
 
 
 def _dudas(fichas: Sequence[Ficha]) -> tuple[Pregunta, ...]:
@@ -410,6 +420,7 @@ def _aviso(hecho: Registro, catalogo: Catalogo) -> str:
     for eje, valores in temas.items():
         lineas.append(f"{esc(eje)}: {esc(', '.join(valores.values()))}")
     lineas += [f"🔄 {esc(nota)}" for nota in hecho.notas]
+    lineas += [f"🙋 {aviso}" for aviso in hecho.avisos]
     return "\n".join(lineas)
 
 

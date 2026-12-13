@@ -38,6 +38,10 @@ class RepositorioDePreguntas(Protocol):
         """Cuántos elementos volvieron a como llegaron."""
         ...
 
+    async def volver_a_aplicar(self, persona: Persona, tipo: str) -> None:
+        """Deja de preguntar ese tipo y empieza a contar de cero (RQF-22)."""
+        ...
+
     async def por_recordar(self, ahora: datetime) -> list[Recordatorio]:
         """Las abiertas hace siete días, de cualquier espacio; quedan marcadas."""
         ...

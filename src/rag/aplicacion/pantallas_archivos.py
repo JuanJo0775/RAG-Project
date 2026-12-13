@@ -21,7 +21,9 @@ from rag.dominio.busqueda import (
     Consulta,
     buscar,
     fecha_corta,
+    formas,
     interpretar,
+    llano,
     recientes,
 )
 from rag.dominio.consulta_de_datos import buscar_dato, es_pregunta
@@ -345,8 +347,27 @@ class PantallasDeArchivos:
             await self._decir(mensaje, texto, (botones,))
             return
         cuantos = f"{len(hallados)} resultado{'' if len(hallados) == 1 else 's'}"
+        notas += await self._dentro_de_zips(persona, hallados[:SUELTOS], consulta.palabras)
         texto = "\n".join([f"🔎 «{pedido}» · {cuantos}", *notas])
         await self._mostrar(persona, mensaje, texto, hallados)
+
+    async def _dentro_de_zips(
+        self, persona: Persona, hallados: Sequence[Guardado], palabras: Sequence[str]
+    ) -> list[str]:
+        """De cada ZIP encontrado, qué archivos de dentro dicen lo pedido (RQF-12)."""
+        buscadas = [forma for palabra in palabras for forma in formas(palabra)]
+        dentro = await self._catalogo.dentro_de(persona, [g.archivo_id for g in hallados])
+        notas = []
+        for guardado in hallados:
+            nombres = [
+                nombre
+                for nombre, suyo in dentro.get(guardado.archivo_id, ())
+                if any(forma in llano(f"{nombre} {suyo}") for forma in buscadas)
+            ]
+            if nombres:
+                cuales = ", ".join(nombres[:5])
+                notas.append(f"📦 Dentro de «{esc(guardado.nombre)}»: {esc(cuales)}")
+        return notas
 
     async def _mostrar(
         self, persona: Persona, mensaje: Mensaje, texto: str, hallados: Sequence[Guardado]

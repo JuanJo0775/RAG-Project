@@ -1,5 +1,6 @@
 """Lo que hay guardado en un espacio, para mostrarlo."""
 
+from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
@@ -31,6 +32,12 @@ class Catalogo(Protocol):
 
     async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
         """Los datos que afirman los documentos, sin los descartados."""
+        ...
+
+    async def dentro_de(
+        self, persona: Persona, archivos: Sequence[UUID]
+    ) -> dict[UUID, list[tuple[str, str]]]:
+        """De los que son un ZIP, el nombre y el texto de cada archivo que traen (RQF-12)."""
         ...
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:

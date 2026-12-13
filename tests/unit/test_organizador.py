@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid7
@@ -372,3 +373,21 @@ def test_el_pedido_pide_los_datos_que_pueden_cambiar() -> None:
     ia = IAFalsa({"elementos": [_propuesta("n1", "Foto")]})
     _organizar(Repositorio(FOTO), ia)
     assert '"datos"' in ia.pedidos[0] and "plazo" in ia.pedidos[0]
+
+
+class ComoLaBase(Repositorio):
+    """La base solo da por dichas las notas de los archivos que de verdad son nuevos."""
+
+    async def registrar(
+        self, contexto: Contexto, aplicar: Callable[[Catalogo, Previos], Registro]
+    ) -> Registro | None:
+        hecho = await super().registrar(contexto, aplicar)
+        assert hecho is not None
+        return replace(hecho, notas=tuple(n for f in hecho.fichas for n in f.notas))
+
+
+def test_rqf22_se_avisa_la_vez_que_algo_pasa_a_preguntarse() -> None:
+    repo = ComoLaBase(Pieza(uuid7(), "documento", "plan.docx", "", "", ENVIADO))
+    repo.previos = Previos(recien=("fecha",))
+    canal = _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Plan")]}))
+    assert "desde ahora te las pregunto" in canal.textos("100")[-1]

@@ -55,6 +55,12 @@ class PreguntasPostgres:
             await _aplicar(c, espacio, pregunta, si)
         return pregunta
 
+    async def volver_a_aplicar(self, persona: Persona, tipo: str) -> None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            await c.execute(
+                "UPDATE politica SET preguntar = false, desde = now() WHERE tipo = %s", (tipo,)
+            )
+
     async def ultima(self, persona: Persona) -> Organizacion | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
@@ -169,6 +175,19 @@ async def _aplicar(
             await _es_version(c, espacio_id, pregunta)
     elif pregunta.tipo == "contradiccion":
         await _vale(c, pregunta, si)
+    elif pregunta.tipo == "fecha":
+        if si:
+            await c.execute(
+                "UPDATE elemento SET fecha = %s::date, precision = %s, fecha_origen = 'usuario'"
+                " WHERE id = %s",
+                (pregunta.dicho, pregunta.asunto, pregunta.elementos[0]),
+            )
+    elif pregunta.tipo == "temas":
+        await c.execute(
+            "UPDATE relacion SET estado = %s, autor = 'usuario'"
+            " WHERE origen_id = %s AND estado = 'propuesta'",
+            ("confirmada" if si else "rechazada", pregunta.elementos[0]),
+        )
     elif si:
         await _es_lo_mismo(c, pregunta)
     else:

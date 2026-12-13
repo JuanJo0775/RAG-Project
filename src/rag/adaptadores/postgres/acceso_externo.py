@@ -123,8 +123,16 @@ class AccesoExternoPostgres:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(_FUENTES, (list(archivos),))
             filas = {f[0]: f for f in await cursor.fetchall()}
+            cursor = await c.execute(
+                "SELECT archivo_id, nombre, texto FROM contenido WHERE archivo_id = ANY(%s)"
+                " ORDER BY archivo_id, posicion",
+                (list(filas),),
+            )
+            dentro: dict[UUID, list[tuple[str, str]]] = {}
+            for archivo_id, nombre, texto in await cursor.fetchall():
+                dentro.setdefault(archivo_id, []).append((nombre, texto))
         return [
-            Fuente(str(i), f[0], f[1], f[2], f[3], f[4])
+            Fuente(str(i), f[0], f[1], f[2], f[3], f[4], tuple(dentro.get(i, ())))
             for i in archivos
             if (f := filas.get(i)) is not None
         ]

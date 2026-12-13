@@ -43,3 +43,5 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-037](ADR-037-tope-de-ia-estimado.md) | El tope de IA se estima por lo alto y frena lo de fondo | Aceptado |
 | [ADR-038](ADR-038-pin-de-usuario.md) | El PIN de usuario protege leer y borrar, no recibir | Aceptado |
 | [ADR-039](ADR-039-parte-de-ia-por-espacio.md) | Cada espacio puede tener una parte del tope de IA | Aceptado |
+| [ADR-040](ADR-040-contenido-de-un-zip.md) | Cada archivo de un ZIP es contenido del ZIP | Aceptado |
+| [ADR-041](ADR-041-preguntar-lo-que-se-corrige.md) | Lo que se corrige seguido se pregunta antes de aplicarlo | Aceptado |

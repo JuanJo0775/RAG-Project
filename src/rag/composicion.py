@@ -34,6 +34,7 @@ from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.gasto import GastoPostgres
 from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
@@ -271,6 +272,19 @@ def _puertas_externas(
     return [*mcp.rutas(), *OAuth(acceso, url_publica).rutas()]
 
 
+def _despertar_pendientes(
+    mantenimiento: Callable[[], None], lectura: _Lectura
+) -> Callable[[], None]:
+    """Lo que piden las pantallas puede ser del mantenimiento o de una cola de IA (informes)."""
+
+    def despertar() -> None:
+        mantenimiento()
+        if lectura.despertar:
+            lectura.despertar()
+
+    return despertar
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -318,6 +332,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     acceso_externo = AccesoExterno(
         accesos_en_base, reloj, hmac.new(datos.token.encode(), b"rag-externo", "sha256").digest()
     )
+
     pantallas = Pantallas(
         directorio,
         CatalogoPostgres(url),
@@ -328,7 +343,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         reloj,
         datos.almacen.copias,
         espacios=EspaciosPostgres(url),
-        despertar=mantenimiento.despertar,
+        despertar=_despertar_pendientes(mantenimiento.despertar, lectura),
         analiza=datos.ia is not None,
         preguntas=PreguntasPostgres(url),
         correcciones=PantallasDeCorreccion(
@@ -344,6 +359,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         documentos=Word(),
         presupuesto=lectura.presupuesto,
         depuraciones=DepuracionesPostgres(url),
+        exportacion=ExportacionPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,

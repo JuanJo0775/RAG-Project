@@ -12,6 +12,7 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
 from rag.adaptadores.postgres.respaldo import exportar_con_marca
@@ -279,3 +280,16 @@ def test_rnf23_rnf26_instantaneas_y_copias_por_verificar(base: str) -> None:
     ejecutar(caso())
     primera, marca = exportar_con_marca(base)
     assert primera and marca == exportar_con_marca(base)[1]
+
+
+def test_rqf47_exporta_lo_del_espacio_sin_claves_ni_ajeno(base: str) -> None:
+    async def caso() -> None:
+        ana, beto = await _admin(base, "100", "Ana"), await _admin(base, "200", "Beto")
+        await _llenar(base, ana)
+        await _llenar(base, beto, 2)
+        tablas = await ExportacionPostgres(base).filas(ana)
+        [archivo] = tablas["archivo"]
+        assert '"h1"' in archivo and "clave" not in archivo
+        assert not any('"h2"' in x for lineas in tablas.values() for x in lineas)
+
+    ejecutar(caso())

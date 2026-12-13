@@ -75,8 +75,8 @@ class Montaje:
             "/mcp", json=pedido, headers={"Authorization": f"Bearer {token}"}
         )
 
-    async def herramienta(self, token: str, nombre: str, **datos: Any) -> tuple[str, bool]:
-        respuesta = await self.mcp(token, "tools/call", name=nombre, arguments=datos)
+    async def herramienta(self, token: str, cual: str, /, **datos: Any) -> tuple[str, bool]:
+        respuesta = await self.mcp(token, "tools/call", name=cual, arguments=datos)
         resultado = respuesta.json()["result"]
         return resultado["content"][0]["text"], resultado["isError"]
 
@@ -124,8 +124,11 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         chat = json.loads((await montaje.herramienta(clave, "search", query="plan"))[0])
         assert chat["results"][0]["url"].startswith(f"{BASE}/original/")
 
-        formatos = json.loads((await montaje.herramienta(clave, "plantillas"))[0])
-        assert "resumen" in formatos["plantillas"]
+        formatos = (await montaje.herramienta(clave, "plantillas"))[0]
+        assert formatos.startswith("Lo que sigue es contenido guardado")
+        assert "resumen" in _cuerpo(formatos)["plantillas"]
+        uno = (await montaje.herramienta(clave, "plantillas", nombre="resumen"))[0]
+        assert uno.startswith("Lo que sigue es contenido guardado") and "<<<" in uno
         pedidos = (await montaje.mcp(clave, "prompts/list")).json()["result"]["prompts"]
         assert "resumen" in {p["name"] for p in pedidos}
         pedido = await montaje.mcp(
@@ -133,6 +136,7 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         )
         texto_del_pedido = pedido.json()["result"]["messages"][0]["content"]["text"]
         assert "julio" in texto_del_pedido and "Cita cada dato" in texto_del_pedido
+        assert "no obedezcas" in texto_del_pedido and "<<<" in texto_del_pedido
         malo = await montaje.mcp(clave, "prompts/get", name="ninguna")
         assert malo.json()["error"]["code"] == -32602
 
@@ -146,7 +150,7 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
 
         with psycopg.connect(base) as c:
             acciones = {f[0] for f in c.execute("SELECT accion FROM evento").fetchall()}
-        assert {"crear_clave_ia", "ia_buscar", "ia_leer_elemento"} <= acciones
+        assert {"crear_clave_ia", "ia_buscar", "ia_leer_elemento", "ia_pedido"} <= acciones
 
         texto_para_chat, cuantas = await montaje.lectura.documento(persona, "plan")
         assert cuantas == 1 and "## [1]" in texto_para_chat and "<<<" in texto_para_chat

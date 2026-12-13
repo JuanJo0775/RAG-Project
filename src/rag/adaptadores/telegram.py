@@ -113,6 +113,7 @@ ORDENES_ADMIN = [
     *ORDENES[:4],
     ("personas", "Compartir o quitar personas"),
     ("depurar", "Liberar espacio borrando originales"),
+    ("exportar", "Llevarte los datos del espacio"),
     ("ajustes", "Propósito, privacidad y copias"),
     *ORDENES[4:],
     ("control", "Control: usuarios y nubes (con tu código)"),

@@ -29,6 +29,7 @@ from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.pantallas_depuracion import PantallasDeDepuracion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
+from rag.aplicacion.pantallas_exportar import PantallasDeExportacion
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
@@ -50,6 +51,7 @@ from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.depuracion import Depuraciones
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
+from rag.puertos.exportacion import Exportacion
 from rag.puertos.informes import Documentos, RepositorioDeInformes
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
@@ -81,7 +83,8 @@ AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para b
 AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda como nota.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
 AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat.\n"
-AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas."
+AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas.\n"
+AYUDA_TEXTO += "🗄 /exportar (administración): los datos del espacio en JSON Lines."
 AYUDA_IA = (
     "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
@@ -122,6 +125,7 @@ class Pantallas:
         informes: RepositorioDeInformes | None = None,
         depuraciones: Depuraciones | None = None,
         presupuesto: Presupuesto | None = None,
+        exportacion: Exportacion | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -145,6 +149,7 @@ class Pantallas:
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
         self._presupuesto = presupuesto
+        self._exportacion = PantallasDeExportacion(exportacion, canal) if exportacion else None
         self._depuracion = (
             PantallasDeDepuracion(depuraciones, catalogo, canal, self._paquete, despertar)
             if depuraciones
@@ -293,8 +298,8 @@ class Pantallas:
             await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
     async def _orden_de_otra_pantalla(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
-        """Las preguntas y la depuración atienden sus propias órdenes."""
-        for pantalla in (self._preguntas, self._depuracion):
+        """Las preguntas, la depuración y la exportación atienden sus propias órdenes."""
+        for pantalla in (self._preguntas, self._depuracion, self._exportacion):
             if pantalla and await pantalla.orden(persona, mensaje, orden):
                 return True
         return False

@@ -235,3 +235,21 @@ def test_una_duda_que_otra_version_ya_resolvio_deja_de_preguntarse(base: str) ->
 
     ejecutar(caso())
     assert [v for _, v in _datos(base)] == ["sustituida", "sustituida", "vigente"]
+
+
+def test_rqf30_los_datos_salen_con_su_fuente_y_sin_los_descartados(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _en_contradiccion(base, persona)
+        catalogo = CatalogoPostgres(base)
+        datos = await catalogo.afirmaciones(persona)
+        assert [(d.valor, d.titulo) for d in datos] == [
+            ("2026-08-15", "plan.docx"),
+            ("2026-08-22", "circular.docx"),
+        ]
+        preguntas = PreguntasPostgres(base)
+        [abierta] = await preguntas.abiertas(persona)
+        await preguntas.responder(persona, abierta.id, False)
+        assert [d.valor for d in await catalogo.afirmaciones(persona)] == ["2026-08-15"]
+
+    ejecutar(caso())

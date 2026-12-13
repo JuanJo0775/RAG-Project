@@ -15,6 +15,7 @@ from rag.dominio.persona import Persona, transicion_valida
 from rag.puertos.administracion import Administracion, ResumenUsuario
 from rag.puertos.canal import Canal
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.pin import Pines
 from rag.puertos.reloj import Reloj
 
 GB = 10**9
@@ -59,11 +60,13 @@ class PantallasDeControl:
         canal: Canal,
         reloj: Reloj,
         cuentas: Sequence[CuentaDeAlmacen],
+        pines: Pines | None = None,
     ) -> None:
         self._administracion = administracion
         self._canal = canal
         self._reloj = reloj
         self._cuentas = cuentas
+        self._pines = pines
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, botones)
@@ -80,6 +83,8 @@ class PantallasDeControl:
             await self._limite(persona, mensaje, accion, dato)
         elif accion == "c":
             await self._copias(persona, mensaje, dato)
+        elif accion == "sinpin":
+            await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
             await self._nubes(mensaje)
         elif accion == "inv":
@@ -117,6 +122,13 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
+    async def _quitar_pin(self, persona: Persona, mensaje: Mensaje, hexa: str) -> None:
+        u = await self._buscar(hexa)
+        if u is None or self._pines is None:
+            return
+        await self._pines.quitar(u.usuario_id)
+        await self._usuario(persona, mensaje, hexa, "🔓 Quité su PIN.\n")
+
     async def _usuario(
         self, persona: Persona, mensaje: Mensaje, hexa: str, aviso: str = ""
     ) -> None:
@@ -153,6 +165,8 @@ class PantallasDeControl:
         filas.append((Boton(f"💾 Copias: {copias}", f"ctl:c:{hexa}:{cambio}"),))
         if u.usuario_id != persona.usuario_id:
             filas.extend(self._botones_de_estado(u, hexa))
+        if self._pines and await self._pines.leer(u.usuario_id):
+            filas.append((Boton("🔓 Quitar su PIN", f"ctl:sinpin:{hexa}"),))
         filas.append((Boton("⬅️ Usuarios", "ctl:usr"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 

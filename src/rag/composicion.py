@@ -40,6 +40,7 @@ from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.pin import PinesPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
@@ -360,6 +361,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         presupuesto=lectura.presupuesto,
         depuraciones=DepuracionesPostgres(url),
         exportacion=ExportacionPostgres(url),
+        pines=PinesPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,
@@ -376,6 +378,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             datos.almacen.clave_maestra,
             administracion,
             cuentas,
+            pines=PinesPostgres(url),
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)

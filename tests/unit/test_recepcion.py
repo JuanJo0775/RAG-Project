@@ -23,6 +23,7 @@ from tests.unit.dobles_canal import (
     CatalogoFalso,
     DirectorioFalso,
     EspaciosFalso,
+    PinesFalso,
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
@@ -50,6 +51,7 @@ class Escena:
         ]
         self.repositorio = RepositorioFalso()
         self.despertares: list[str] = []
+        self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
         pantallas = Pantallas(
             self.directorio,
@@ -61,6 +63,7 @@ class Escena:
             self.reloj,
             espacios=self.espacios,
             analiza=analiza,
+            pines=self.pines,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -70,6 +73,7 @@ class Escena:
                 CLAVE,
                 self.administracion,
                 self.cuentas,
+                pines=self.pines,
             ),
         )
         self.recepcion = Recepcion(

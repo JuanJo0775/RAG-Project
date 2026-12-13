@@ -40,6 +40,7 @@ TABLAS = (
     "invitacion_persona",
     "sesion",
     "segundo_factor",
+    "pin",
     "resultado",
 )
 # No van en el respaldo: el índice se rehace solo desde lo analizado (RQF-48) y las claves de

@@ -23,6 +23,9 @@ def legible(valor: str) -> str:
         return valor
 
 
+APRENDIDAS = ("fecha", "temas")  # preguntas que nacen de tus correcciones (RQF-22)
+
+
 def _partes(pregunta: Pregunta) -> tuple[str, str, str, str]:
     """La pregunta, los dos botones y con qué se confirma el «no»."""
     dicho, antes = esc(legible(pregunta.dicho)), esc(legible(pregunta.antes))
@@ -40,6 +43,16 @@ def _partes(pregunta: Pregunta) -> tuple[str, str, str, str]:
             f"El anterior: {legible(pregunta.antes)}",
             f"✅ Vale «{antes}».",
         )
+    if pregunta.tipo == "fecha":
+        cuando = fecha_legible(date.fromisoformat(pregunta.dicho), pregunta.asunto)
+        return (
+            f"❓ ¿La fecha de «{antes}» es {cuando}?",
+            "Sí",
+            "No",
+            f"✅ «{antes}» queda sin esa fecha.",
+        )
+    if pregunta.tipo == "temas":
+        return (f"❓ ¿«{antes}» va en {dicho}?", "Sí", "No", f"✅ No lo pongo en {dicho}.")
     ya = esc(pregunta.entidad.nombre) if pregunta.entidad else antes
     return (
         f"❓ ¿«{dicho}» es lo mismo que «{ya}»?",
@@ -61,16 +74,21 @@ def al_responder(pregunta: Pregunta, si: bool) -> str:
         return f"✅ Anotado: «{dicho}» es la versión vigente de «{esc(pregunta.antes)}»."
     if pregunta.tipo == "contradiccion":
         return f"✅ Vale «{dicho}»."
+    if pregunta.tipo in APRENDIDAS:
+        return f"✅ Anotado en «{esc(pregunta.antes)}»."
     ya = esc(pregunta.entidad.nombre) if pregunta.entidad else ""
     return f"✅ Anotado: «{dicho}» es lo mismo que «{ya}»."
 
 
 def botones_de(pregunta: Pregunta) -> Filas:
     marca, (_, si, no, _) = pregunta.id.hex, _partes(pregunta)
-    return (
+    filas = [
         (Boton(si, f"preg:s:{marca}"), Boton(no, f"preg:n:{marca}")),
         (Boton("Después", "preg:l:"),),
-    )
+    ]
+    if pregunta.tipo in APRENDIDAS:  # volver atrás solo con su visto bueno (DC-07)
+        filas.insert(1, (Boton("Sí, y aplícalo solo de ahora en adelante", f"preg:a:{marca}"),))
+    return tuple(filas)
 
 
 def _uuid(texto: str) -> UUID | None:
@@ -124,13 +142,15 @@ class PantallasDePreguntas:
         if que == "ver":
             await self._pendientes(persona, mensaje)
             return
-        if que not in ("s", "n") or (pregunta_id := _uuid(marca)) is None:
+        if que not in ("s", "n", "a") or (pregunta_id := _uuid(marca)) is None:
             return
-        hecha = await self._preguntas.responder(persona, pregunta_id, que == "s")
+        hecha = await self._preguntas.responder(persona, pregunta_id, que != "n")
         if hecha is None:
             await self._decir(mensaje, "Esa pregunta ya estaba respondida.")
             return
-        texto = al_responder(hecha, que == "s")
+        texto = al_responder(hecha, que != "n")
+        if que == "a" and hecha.tipo in APRENDIDAS:
+            await self._preguntas.volver_a_aplicar(persona, hecha.tipo)
         mas = await self._preguntas.abiertas(persona)
         botones = ((Boton(f"❓ Siguiente ({len(mas)})", "preg:ver:"),),) if mas else ()
         await self._decir(mensaje, texto, botones)

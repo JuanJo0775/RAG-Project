@@ -28,6 +28,7 @@ TABLAS = (
     "aclaracion",
     "relacion",
     "pregunta",
+    "politica",
     "uso_ia",
     "gasto_ia",
     "contexto",

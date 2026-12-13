@@ -178,7 +178,8 @@ async def _corregir_uno(
         )
     await c.execute(
         "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo, objetivo_id,"
-        " antes, operacion) VALUES (%s, %s, now(), %s, 'correccion', 'elemento', %s, %s, %s)",
+        " antes, despues, operacion)"
+        " VALUES (%s, %s, now(), %s, 'correccion', 'elemento', %s, %s, %s, %s)",
         (
             uuid7(),
             persona.espacio_id,
@@ -189,6 +190,13 @@ async def _corregir_uno(
                     "titulo": antes.titulo,
                     "fecha": antes.fecha.isoformat() if antes.fecha else None,
                     "temas": [t.nombre for t in antes.temas],
+                }
+            ),
+            # Qué se le enmendó: de aquí sale lo que después se pregunta (RQF-22).
+            Jsonb(
+                {
+                    "fecha": correccion.fecha is not None,
+                    "temas": bool(correccion.poner or correccion.quitar),
                 }
             ),
             uuid7(),

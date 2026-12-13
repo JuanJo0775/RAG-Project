@@ -33,6 +33,7 @@ class Preguntas:
         self.organizacion: Organizacion | None = None
         self.deshechas: list[UUID] = []
         self.recordatorios: list[Recordatorio] = []
+        self.sueltas: list[str] = []
 
     async def abiertas(self, persona: Persona) -> list[Pregunta]:
         return self.lista
@@ -52,6 +53,9 @@ class Preguntas:
             return 0
         self.deshechas.append(contexto_id)
         return 2
+
+    async def volver_a_aplicar(self, persona: Persona, tipo: str) -> None:
+        self.sueltas.append(tipo)
 
     async def por_recordar(self, ahora: datetime) -> list[Recordatorio]:
         return self.recordatorios
@@ -144,3 +148,14 @@ def test_rqf19_la_version_se_confirma_o_se_separa() -> None:
     asyncio.run(pantallas.toque(PERSONA, _mensaje("w1"), "preg", f"s:{preguntas[0].id.hex}"))
     asyncio.run(pantallas.toque(PERSONA, _mensaje("w2"), "preg", f"n:{preguntas[1].id.hex}"))
     assert "versión vigente" in canal.vistos[0][1] and "distintos" in canal.vistos[1][1]
+
+
+def test_rqf22_lo_que_ahora_se_pregunta_se_puede_volver_a_aplicar_solo() -> None:
+    pregunta = Pregunta(uuid7(), "2026-07-10", None, (uuid7(),), "fecha", "Taller", "dia")
+    repo = Preguntas(pregunta)
+    pantallas, canal = _pantallas(repo)
+    asyncio.run(pantallas.orden(PERSONA, _mensaje(), "/pendientes"))
+    assert "¿La fecha de «Taller» es 10 jul 2026?" in canal.nuevos[0][1]
+    assert f"preg:a:{pregunta.id.hex}" in canal.botones["100"]
+    asyncio.run(pantallas.toque(PERSONA, _mensaje("t"), "preg", f"a:{pregunta.id.hex}"))
+    assert repo.respuestas == [(pregunta.id, True)] and repo.sueltas == ["fecha"]

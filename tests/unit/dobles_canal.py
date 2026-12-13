@@ -216,6 +216,7 @@ class CatalogoFalso:
         self.datos: list[Afirmacion] = []
         self.llamados: dict[UUID, str] = {}
         self.cadenas: dict[UUID, list[UUID]] = {}
+        self.dentro: dict[UUID, list[tuple[str, str]]] = {}
 
     async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
         return self.cadenas.get(archivo_id, [])
@@ -231,6 +232,11 @@ class CatalogoFalso:
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         return self.contenido.get(archivo_id)
+
+    async def dentro_de(
+        self, persona: Persona, archivos: Sequence[UUID]
+    ) -> dict[UUID, list[tuple[str, str]]]:
+        return {i: self.dentro[i] for i in archivos if i in self.dentro}
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
         return {

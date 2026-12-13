@@ -1,5 +1,6 @@
 """La cola de análisis sobre PostgreSQL: cada espacio dentro de en_espacio (ADR-017)."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID, uuid7
 
@@ -27,11 +28,30 @@ class AnalisisPostgres:
         return bool(fila and fila[0])
 
     async def guardar(
-        self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
+        self,
+        trabajo: Trabajo,
+        resumen: str,
+        texto: str,
+        descartar: bool,
+        motivo: str | None,
+        contenidos: Sequence[tuple[str, str]] = (),
     ) -> None:
         # Postgres no admite el carácter nulo en un texto.
         resumen, texto = resumen.replace("\0", ""), texto.replace("\0", "")
         async with en_espacio(self._url, trabajo.espacio_id) as c:
+            for posicion, (nombre, dentro) in enumerate(contenidos):
+                await c.execute(
+                    "INSERT INTO contenido (espacio_id, archivo_id, posicion, nombre, texto)"
+                    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (archivo_id, posicion)"
+                    " DO UPDATE SET nombre = EXCLUDED.nombre, texto = EXCLUDED.texto",
+                    (
+                        trabajo.espacio_id,
+                        trabajo.archivo_id,
+                        posicion,
+                        nombre.replace("\0", ""),
+                        dentro.replace("\0", ""),
+                    ),
+                )
             await c.execute(
                 "UPDATE analisis SET resumen = %s, texto = %s, llano = %s, motivo = %s,"
                 " descartar = %s, estado = %s,"

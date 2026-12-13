@@ -1,6 +1,6 @@
 """Lo que se entrega a una IA son fragmentos con su lugar, para poder citar (C03 §6, DR-04)."""
 
-from rag.dominio.fragmentos import mejores, partir
+from rag.dominio.fragmentos import mejores, partir, partir_contenidos
 
 
 def _lugares(nombre: str, texto: str, largo: int = 1500) -> list[str]:
@@ -46,3 +46,13 @@ def test_rqf37_primero_los_que_responden_a_lo_pedido() -> None:
     partes = partir("plan.pdf", "[página 1] Portada.\n[página 2] La evaluación escrita.")
     assert [f.lugar for f in mejores(partes, "cuándo es la evaluacion", 1)] == ["página 2"]
     assert [f.lugar for f in mejores(partes, "zoológico", 1)] == ["página 1"]
+
+
+def test_rqf12_de_un_zip_cada_fragmento_dice_de_que_archivo_es() -> None:
+    contenidos = [("acta.pdf", "[página 2] acuerdos"), ("notas.txt", "comprar tiza")]
+    partes = partir_contenidos("curso.zip", "todo junto", contenidos)
+    assert [(p.lugar, p.texto) for p in partes] == [
+        ("acta.pdf · página 2", "acuerdos"),
+        ("notas.txt", "comprar tiza"),
+    ]
+    assert partir_contenidos("a.txt", "solo", ())[0].texto == "solo"  # lo que no es un ZIP

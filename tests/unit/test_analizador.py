@@ -4,7 +4,7 @@ import asyncio
 import io
 import wave
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -45,6 +45,7 @@ class ColaFalsa:
         self.descartados: list[UUID] = []
         self.usos: list[tuple[str, str, int]] = []
         self.falta = False
+        self.de_dentro: dict[UUID, list[tuple[str, str]]] = {}
         self.permitidos = 1000  # cuántos envíos quedan antes de volverse sensible
 
     async def permitido(self, espacio_id: UUID) -> bool:
@@ -55,8 +56,15 @@ class ColaFalsa:
         return self.trabajos.pop(0) if self.trabajos else None
 
     async def guardar(
-        self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
+        self,
+        trabajo: Trabajo,
+        resumen: str,
+        texto: str,
+        descartar: bool,
+        motivo: str | None,
+        contenidos: Sequence[tuple[str, str]] = (),
     ) -> None:
+        self.de_dentro[trabajo.archivo_id] = list(contenidos)
         self.guardados[trabajo.archivo_id] = (resumen, texto, descartar, motivo)
 
     async def cerrar(self, trabajo: Trabajo, estado: str, motivo: str) -> None:
@@ -306,6 +314,9 @@ def test_rqf07_de_un_zip_se_entiende_cada_archivo_y_no_se_borra_nada(tmp_path: P
     for dicho in ("## voz.wav", "reunión del taller", "Un cuadro rojo", "texto de prueba"):
         assert dicho in texto
     assert descartar is False and escena.cuenta.objetos
+    dentro = dict(escena.cola.de_dentro[comprimido])  # RQF-12: cada uno, por su cuenta
+    assert list(dentro) == ["voz.wav", "foto.jpg", "notas.txt", "raro.bin"]
+    assert dentro["notas.txt"] == "texto de prueba" and dentro["raro.bin"] == ""
     assert "Listo" in escena.canal.textos("100")[-1]
 
 

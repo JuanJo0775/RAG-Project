@@ -1,5 +1,6 @@
 """La cola de lo que falta por entender y lo ya entendido (C04, E5 y E6)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -29,7 +30,13 @@ class RepositorioDeAnalisis(Protocol):
         ...
 
     async def guardar(
-        self, trabajo: Trabajo, resumen: str, texto: str, descartar: bool, motivo: str | None
+        self,
+        trabajo: Trabajo,
+        resumen: str,
+        texto: str,
+        descartar: bool,
+        motivo: str | None,
+        contenidos: Sequence[tuple[str, str]] = (),
     ) -> None:
         """Deja lo entendido. Con `descartar`, el trabajo sigue abierto hasta borrar el audio."""
         ...

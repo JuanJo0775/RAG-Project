@@ -8,7 +8,7 @@ from uuid import UUID, uuid7
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.dominio.correccion import Correccion, leer_correccion, leer_directa, leer_si_no
 from rag.dominio.mensaje import Mensaje
-from rag.dominio.organizacion import Catalogo, Entidad, Resolucion
+from rag.dominio.organizacion import Catalogo, Dimension, Entidad, Resolucion
 from rag.dominio.persona import Persona
 from rag.puertos.correccion import Elemento, Referido
 from rag.puertos.ia import ErrorDeIA
@@ -18,7 +18,8 @@ from tests.unit.test_organizador import IAFalsa
 from tests.unit.test_preguntas import Preguntas
 
 PERSONA = Persona(uuid7(), uuid7(), "administrador")
-CASTELLANO = Entidad(uuid7(), "Castellano", None, "valor")
+ASIGNATURA = Dimension(uuid7(), "Asignatura")
+CASTELLANO = Entidad(uuid7(), "Castellano", ASIGNATURA.id, "valor")
 ELEMENTO = Elemento(uuid7(), "Taller", date(2026, 7, 12), "dia", "IMG.jpg", (CASTELLANO,))
 
 
@@ -31,7 +32,7 @@ class Correcciones:
         return self.dado
 
     async def catalogo(self, persona: Persona) -> Catalogo:
-        return Catalogo((), (CASTELLANO,))
+        return Catalogo((ASIGNATURA,), (CASTELLANO,))
 
     async def corregir(
         self,

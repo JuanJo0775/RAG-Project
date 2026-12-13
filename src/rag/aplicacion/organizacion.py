@@ -6,7 +6,7 @@ documento se comprueba contra lo que realmente dicen, y reutilizar o crear lo de
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -21,6 +21,7 @@ from rag.dominio.evolucion import (
     Dato,
     DatoPrevio,
     DocumentoPrevio,
+    asunto_conocido,
     comparar,
     dice_que_reemplaza,
     leer_datos,
@@ -110,8 +111,9 @@ PEDIDO = (
     "similares desde la fecha de envío y, si nada dice cuándo, omítela. "
     "«origen» usuario solo si la persona lo dijo; documento solo si está escrito en el archivo.\n"
     "«datos»: solo lo que puede cambiar después y el archivo afirma: cuándo es una entrega o una "
-    "evaluación, plazos, decisiones, estados y precios. «asunto» corto, igual para el mismo "
-    "asunto; fechas como AAAA-MM-DD. Si no afirma nada así, lista vacía."
+    "evaluación, plazos, decisiones, estados y precios. «asunto» corto pero completo, siempre "
+    "con de qué es («precio torta de chocolate», no «precio»), e igual para el mismo asunto; "
+    "fechas como AAAA-MM-DD. Si no afirma nada así, lista vacía."
 )
 
 
@@ -218,9 +220,15 @@ class _Evolucion:
         datos: tuple[Dato, ...],
         entidades: frozenset[UUID],
         anterior: UUID | None,
+        nombres: Mapping[UUID, Sequence[str]],
     ) -> tuple[DatoNuevo, ...]:
         origen = "usuario" if pieza.tipo in PALABRAS_PROPIAS else "documento"
-        return tuple(self._dato(pieza, d, origen, entidades, anterior) for d in datos)
+        nuevos = []
+        for dato in datos:
+            asunto = asunto_conocido(dato, entidades, self._datos, nombres)
+            mismo = replace(dato, asunto=asunto)
+            nuevos.append(self._dato(pieza, mismo, origen, entidades, anterior))
+        return tuple(nuevos)
 
     def _dato(
         self,
@@ -318,7 +326,8 @@ def _armar(
         temas = frozenset(a.entidad.id for a in hecho.valores)
         dichas = len(evolucion.notas)
         anterior = evolucion.version(pieza, titulo, temas)
-        nuevos = evolucion.datos(pieza, datos.get(clave, ()), temas, anterior)
+        nombres = {e.id: (e.nombre, *e.alias) for e in catalogo.entidades}
+        nuevos = evolucion.datos(pieza, datos.get(clave, ()), temas, anterior, nombres)
         fichas.append(
             Ficha(
                 pieza.archivo_id,

@@ -1,6 +1,7 @@
 """Lo que la persona corrige respondiendo a un mensaje (C05 §7, C07 §6)."""
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -11,6 +12,8 @@ PRECISIONES = ("dia", "mes", "anio")
 MAXIMO_DE_CAMBIOS = 8
 _AFIRMA = {"si", "si es lo mismo", "es lo mismo", "claro", "correcto", "si es la nueva"}
 _NIEGA = {"no", "no es lo mismo", "es otra", "es otro", "son distintos", "son distintas"}
+_PIDE_QUITAR = re.compile(r"\b(no|ni|sin|quit\w*|saca\w*|borra\w*|elimin\w*|en vez|en lugar)\b")
+_SUMA = re.compile(r"\b(tambien|ademas)\b")
 _DIRECTA = re.compile(r"^\s*(t[ií]tulo|fecha)\s*:\s*(.+)$", re.IGNORECASE)
 
 
@@ -40,8 +43,14 @@ def _texto(valor: Any, largo: int) -> str:
 
 
 def _fecha(valor: Any, precision: Any) -> tuple[date | None, str | None]:
+    dicho = str(valor)
+    # Con un mes o un año sueltos el modelo suele omitir el día.
+    if precision == "mes" and re.fullmatch(r"\d{4}-\d{2}", dicho):
+        dicho += "-01"
+    elif precision == "anio" and re.fullmatch(r"\d{4}", dicho):
+        dicho += "-01-01"
     try:
-        fecha = date.fromisoformat(str(valor))
+        fecha = date.fromisoformat(dicho)
     except ValueError:
         return None, None
     if precision not in PRECISIONES or not 1900 <= fecha.year <= 2100:
@@ -77,6 +86,44 @@ def leer_correccion(datos: Any) -> Correccion:
         tuple(q for q in (_texto(v, LARGO_DEL_NOMBRE) for v in quitar) if q)[:MAXIMO_DE_CAMBIOS],
         tuple(valores),
     )
+
+
+def solo_lo_que_cambia(
+    correccion: Correccion,
+    actuales: Sequence[tuple[str, date | None, str | None, Mapping[str, str]]],
+    texto: str,
+) -> Correccion:
+    """Quita lo que ya estaba así y lo que nadie pidió quitar: el modelo se excede en ambas.
+
+    `actuales`: título, fecha, precisión y temas (con su dimensión) de cada archivo.
+    """
+    titulos = {clave(t) for t, _, _, _ in actuales}
+    fechas = {(f, p) for _, f, p, _ in actuales}
+    en_todos = set.intersection(*({clave(n) for n in temas} for *_, temas in actuales))
+    repite_fecha = fechas == {(correccion.fecha, correccion.precision)}
+    return replace(
+        correccion,
+        titulo="" if titulos == {clave(correccion.titulo)} else correccion.titulo,
+        fecha=None if repite_fecha else correccion.fecha,
+        precision=None if repite_fecha else correccion.precision,
+        quitar=_pedidos(correccion, actuales, clave(texto)),
+        poner=tuple(v for v in correccion.poner if clave(v.nombre) not in en_todos),
+    )
+
+
+def _pedidos(
+    correccion: Correccion,
+    actuales: Sequence[tuple[str, date | None, str | None, Mapping[str, str]]],
+    dicho: str,
+) -> tuple[str, ...]:
+    """Si la frase no niega nada, solo se cambia un tema por otro de su misma dimensión."""
+    if _PIDE_QUITAR.search(dicho):
+        return correccion.quitar
+    if _SUMA.search(dicho):
+        return ()
+    nuevas = {clave(v.dimension) for v in correccion.poner if v.dimension}
+    suyas = {clave(n): clave(d) for *_, temas in actuales for n, d in temas.items()}
+    return tuple(q for q in correccion.quitar if suyas.get(clave(q)) in nuevas)
 
 
 def leer_directa(texto: str) -> Correccion:

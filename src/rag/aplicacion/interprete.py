@@ -21,7 +21,8 @@ PEDIDO = (
     '"desde": "AAAA-MM-DD", "hasta": "AAAA-MM-DD", "tiempo": "acontecimiento|registro", '
     '"texto": "lo que no encajó en lo anterior"}. '
     "Las fechas relativas se calculan desde «hoy»; un mes sin año es el más reciente. «tiempo» "
-    "es registro solo si habla de cuándo se envió o se subió."
+    "es acontecimiento salvo que diga que lo envió o lo subió. «tipo_de_archivo» solo si "
+    "nombra uno: «cosas», «todo» o «lo de» no lo son."
 )
 
 

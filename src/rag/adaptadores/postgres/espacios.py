@@ -16,6 +16,7 @@ from rag.puertos.espacios import LimiteExcedido
 PRIMER_NOMBRE = "primer_nombre"
 PREFIJO_NUEVO = "nuevo:"
 PREFIJO_CREAR = "crear:"
+PREFIJO_GUARDAR = "guardar:"
 
 
 class EspaciosPostgres:
@@ -71,6 +72,18 @@ class EspaciosPostgres:
         if valor is None or not valor.startswith(PREFIJO_NUEVO):
             return None
         return int(valor.removeprefix(PREFIJO_NUEVO))
+
+    async def guardar_hasta(self, persona: Persona, hasta: datetime | None) -> None:
+        pendiente = None
+        if hasta is not None:
+            pendiente = f"{PREFIJO_GUARDAR}{persona.espacio_id.hex}:{hasta.isoformat()}"
+        await sistema.anotar_pendiente(self._url, persona.usuario_id, pendiente)
+
+    async def guardando_hasta(self, persona: Persona) -> datetime | None:
+        valor = await sistema.leer_pendiente(self._url, persona.usuario_id) or ""
+        if not valor.startswith(f"{PREFIJO_GUARDAR}{persona.espacio_id.hex}:"):
+            return None
+        return datetime.fromisoformat(valor.split(":", 2)[2])
 
     async def pedir_confirmacion(
         self, persona: Persona, accion: Literal["borrar", "vaciar"] | None

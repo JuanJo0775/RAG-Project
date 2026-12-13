@@ -1,0 +1,157 @@
+{
+  "nota": "Corpus ficticio (PA-04) para medir las metas de C05 §8. Nada de aquí es real.",
+  "sinonimos": {
+    "castellano": ["castellano", "lengua castellana", "español"],
+    "matematicas": ["matematicas", "matematica"],
+    "ciencias": ["ciencias naturales", "ciencias"],
+    "taller de lectura": ["taller de lectura", "actividad de lectura", "taller"],
+    "salida al museo": ["salida al museo", "salida pedagogica al museo", "visita al museo"],
+    "reunion de padres": ["reunion de padres", "reunion con padres", "entrega de informes"],
+    "feria de la ciencia": ["feria de la ciencia", "feria de ciencia"],
+    "9b": ["9b", "9°b", "noveno b", "grado 9b"],
+    "8a": ["8a", "8°a", "octavo a", "grado 8a"],
+    "planeacion": ["planeacion", "plan de clase", "planeador"],
+    "evaluacion": ["evaluacion", "examen", "prueba"],
+    "ana ficticia": ["ana ficticia", "profesora ana", "ana"],
+    "boda ramirez": ["boda ramirez", "boda de los ramirez", "matrimonio ramirez"],
+    "torta de chocolate": ["torta de chocolate", "chocolate"],
+    "torta de vainilla": ["torta de vainilla", "vainilla"],
+    "cotizacion": ["cotizacion"],
+    "proveedor la espiga": ["la espiga", "distribuidora la espiga"],
+    "receta": ["receta"]
+  },
+  "espacios": [
+    {
+      "proposito": "Mi trabajo como docente en 2026",
+      "envios": [
+        {
+          "enviado": "2026-07-14",
+          "dicho": ["12 de julio: actividad de lectura en la clase de castellano de 9B"],
+          "piezas": [
+            {"tipo": "foto", "nombre": "IMG_2041.jpg", "resumen": "Estudiantes leyendo en grupos dentro de un aula", "texto": ""},
+            {"tipo": "documento", "nombre": "taller.pdf", "resumen": "Guía de un taller de comprensión lectora", "texto": "Taller de comprensión lectora. Área: castellano. Grado 9B. Lee el cuento y responde."}
+          ],
+          "esperado": {
+            "IMG_2041.jpg": {"temas": ["castellano", "9b"], "fecha": "2026-07-12"},
+            "taller.pdf": {"temas": ["castellano", "9b"], "fecha": "2026-07-12"}
+          }
+        },
+        {
+          "enviado": "2026-07-28",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "documento", "nombre": "PLAN_U2_v1.docx", "resumen": "Planeación de la unidad 2 de castellano", "texto": "Planeación. Asignatura: Lengua castellana. Grado: 9B. Unidad 2. Fecha de elaboración: 25 de julio de 2026. La evaluación será el 15 de agosto."}
+          ],
+          "esperado": {"PLAN_U2_v1.docx": {"temas": ["castellano", "9b", "planeacion"], "fecha": "2026-07-25"}}
+        },
+        {
+          "enviado": "2026-08-03",
+          "dicho": ["salida al museo con 8A, 2 de agosto"],
+          "piezas": [
+            {"tipo": "foto", "nombre": "IMG_2101.jpg", "resumen": "Grupo de estudiantes frente a una vitrina de museo", "texto": ""},
+            {"tipo": "foto", "nombre": "IMG_2102.jpg", "resumen": "Un guía explica una maqueta", "texto": ""},
+            {"tipo": "documento", "nombre": "permiso.pdf", "resumen": "Formato de autorización para la salida", "texto": "Autorización de salida al museo, grado 8A, 2 de agosto de 2026."}
+          ],
+          "esperado": {
+            "IMG_2101.jpg": {"temas": ["salida al museo", "8a"], "fecha": "2026-08-02"},
+            "IMG_2102.jpg": {"temas": ["salida al museo", "8a"], "fecha": "2026-08-02"},
+            "permiso.pdf": {"temas": ["salida al museo", "8a"], "fecha": "2026-08-02"}
+          }
+        },
+        {
+          "enviado": "2026-08-10",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "voz", "nombre": "voz.ogg", "resumen": "Recordatorio sobre la reunión de padres", "texto": "[00:00] Anotar que la reunión de padres de noveno B quedó para el 20 de agosto a las siete."}
+          ],
+          "esperado": {"voz.ogg": {"temas": ["reunion de padres", "9b"], "fecha": "2026-08-20"}}
+        },
+        {
+          "enviado": "2026-08-21",
+          "dicho": ["reunión de padres de ayer"],
+          "piezas": [
+            {"tipo": "foto", "nombre": "IMG_2150.jpg", "resumen": "Lista de asistencia firmada", "texto": "Asistencia reunión de padres 9°B - 20/08/2026"}
+          ],
+          "esperado": {"IMG_2150.jpg": {"temas": ["reunion de padres", "9b"], "fecha": "2026-08-20"}}
+        },
+        {
+          "enviado": "2026-08-30",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "documento", "nombre": "examen_mat.pdf", "resumen": "Evaluación de matemáticas", "texto": "Matemática - Grado 8A. Evaluación del segundo periodo. 28 de agosto de 2026."},
+            {"tipo": "documento", "nombre": "notas_8a.xlsx", "resumen": "Calificaciones de matemáticas de 8A", "texto": "Matemáticas 8°A. Estudiante ficticio 1: 4.2. Estudiante ficticio 2: 3.8."}
+          ],
+          "esperado": {
+            "examen_mat.pdf": {"temas": ["matematicas", "8a", "evaluacion"], "fecha": "2026-08-28"},
+            "notas_8a.xlsx": {"temas": ["matematicas", "8a"], "fecha": null}
+          }
+        },
+        {
+          "enviado": "2026-09-19",
+          "dicho": ["feria de la ciencia, 18 de septiembre, con la profesora Ana Ficticia"],
+          "piezas": [
+            {"tipo": "foto", "nombre": "IMG_2300.jpg", "resumen": "Estudiantes muestran un volcán de maqueta", "texto": ""},
+            {"tipo": "foto", "nombre": "IMG_2301.jpg", "resumen": "Cartel sobre el ciclo del agua", "texto": "El ciclo del agua - Ciencias naturales - 8A"}
+          ],
+          "esperado": {
+            "IMG_2300.jpg": {"temas": ["feria de la ciencia", "ana ficticia"], "fecha": "2026-09-18"},
+            "IMG_2301.jpg": {"temas": ["feria de la ciencia", "ciencias", "8a", "ana ficticia"], "fecha": "2026-09-18"}
+          }
+        },
+        {
+          "enviado": "2026-10-02",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "nota", "nombre": "Comprar marcadores.txt", "resumen": "Comprar marcadores y cartulina para noveno B antes del taller de lectura.", "texto": "Comprar marcadores y cartulina para noveno B antes del taller de lectura."}
+          ],
+          "esperado": {"Comprar marcadores.txt": {"temas": ["9b", "taller de lectura"], "fecha": null}}
+        }
+      ]
+    },
+    {
+      "proposito": "Mi emprendimiento de tortas",
+      "envios": [
+        {
+          "enviado": "2026-06-05",
+          "dicho": ["boda Ramírez, sábado 20 de junio de 2026"],
+          "piezas": [
+            {"tipo": "documento", "nombre": "cotizacion.pdf", "resumen": "Cotización de una torta de tres pisos", "texto": "Cotización. Cliente: familia Ramírez (ficticia). Torta de chocolate, tres pisos. Valor: 450000."},
+            {"tipo": "foto", "nombre": "diseno.png", "resumen": "Boceto de una torta blanca con flores", "texto": ""}
+          ],
+          "esperado": {
+            "cotizacion.pdf": {"temas": ["boda ramirez", "torta de chocolate", "cotizacion"], "fecha": "2026-06-20"},
+            "diseno.png": {"temas": ["boda ramirez"], "fecha": "2026-06-20"}
+          }
+        },
+        {
+          "enviado": "2026-06-10",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "documento", "nombre": "receta_choco.docx", "resumen": "Receta de torta de chocolate", "texto": "Receta: torta de chocolate. Ingredientes: harina, cacao, huevos."},
+            {"tipo": "documento", "nombre": "receta_vainilla.docx", "resumen": "Receta de torta de vainilla", "texto": "Receta: torta de vainilla. Ingredientes: harina, esencia de vainilla, huevos."}
+          ],
+          "esperado": {
+            "receta_choco.docx": {"temas": ["torta de chocolate", "receta"], "fecha": null},
+            "receta_vainilla.docx": {"temas": ["torta de vainilla", "receta"], "fecha": null}
+          }
+        },
+        {
+          "enviado": "2026-06-12",
+          "dicho": [],
+          "piezas": [
+            {"tipo": "foto", "nombre": "factura.jpg", "resumen": "Factura de compra de harina", "texto": "Distribuidora La Espiga. Factura del 11/06/2026. Harina 25 kg: 90000."}
+          ],
+          "esperado": {"factura.jpg": {"temas": ["proveedor la espiga"], "fecha": "2026-06-11"}}
+        },
+        {
+          "enviado": "2026-06-21",
+          "dicho": ["así quedó la torta del matrimonio de los Ramírez ayer"],
+          "piezas": [
+            {"tipo": "foto", "nombre": "IMG_0090.jpg", "resumen": "Torta de tres pisos con flores en un salón", "texto": ""}
+          ],
+          "esperado": {"IMG_0090.jpg": {"temas": ["boda ramirez"], "fecha": "2026-06-20"}}
+        }
+      ]
+    }
+  ]
+}

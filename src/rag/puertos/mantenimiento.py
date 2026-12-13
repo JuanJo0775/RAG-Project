@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from rag.puertos.depuracion import PorDepurar
+
 
 @dataclass(frozen=True)
 class Vencido:
@@ -36,6 +38,14 @@ class RepositorioDeMantenimiento(Protocol):
     ) -> bool:
         """Falso, sin tocar nada, si aparecieron copias que no están en `objetos` o hay una
         tarea guardando algo en ese espacio: se vuelve a intentar después."""
+        ...
+
+    async def originales_por_depurar(self) -> list[PorDepurar]:
+        """Originales que la administración pidió borrar y aún no se borraron (AC-15)."""
+        ...
+
+    async def cerrar_depuracion(self, pedido: PorDepurar) -> bool:
+        """Falso, sin tocar nada, si el pedido se anuló o aparecieron copias nuevas."""
         ...
 
     async def proxima(self) -> datetime | None:

@@ -16,7 +16,7 @@ from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
-from rag.adaptadores.postgres.respaldo import TABLAS
+from rag.adaptadores.postgres.respaldo import DERIVADAS, TABLAS
 from rag.adaptadores.rclone import CuentaRclone
 from rag.aplicacion.almacen import Almacen
 from rag.dominio.mensaje import Adjunto, Mensaje
@@ -71,7 +71,7 @@ def test_las_tablas_del_respaldo_son_todas_las_del_esquema(base: str) -> None:
             fila[0]
             for fila in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
         }
-    assert del_esquema - {"alembic_version"} == set(TABLAS)
+    assert del_esquema - {"alembic_version"} == set(TABLAS) | set(DERIVADAS)
 
 
 def test_ciclo_completo_sin_nubes_al_restaurar(base: str, otra_base: str, tmp_path: Path) -> None:

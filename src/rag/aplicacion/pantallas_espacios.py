@@ -51,6 +51,8 @@ def _entero(texto: str) -> int | None:
 
 
 class PantallasDeEspacios:
+    conecta = False  # si hay cómo conectar un chat de IA
+
     def __init__(
         self,
         espacios: Espacios,
@@ -98,6 +100,8 @@ class PantallasDeEspacios:
             if r.espacio_id != persona.espacio_id:
                 filas.append((Boton(f"Cambiar a {r.nombre[:30]}", f"esp:act:{r.espacio_id.hex}"),))
         filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
+        if self.conecta:
+            filas.append((Boton("🔌 Conectar una IA", "ia:ver"),))
         if persona.rol == ADMINISTRADOR:
             filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
             filas.append((Boton("🧹 Vaciar este espacio", "esp:vaciar"),))

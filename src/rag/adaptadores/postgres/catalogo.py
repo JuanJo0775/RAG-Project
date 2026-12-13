@@ -4,7 +4,20 @@ from uuid import UUID
 
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
+from rag.dominio.busqueda import formas
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.persona import Persona
+
+_VERSIONES = """
+WITH RECURSIVE cadena (id) AS (
+  SELECT elemento_id FROM version WHERE archivo_id = %s
+  UNION
+  SELECT CASE WHEN r.origen_id = c.id THEN r.destino_id ELSE r.origen_id END
+  FROM cadena c JOIN relacion r ON (r.origen_id = c.id OR r.destino_id = c.id)
+  AND r.tipo = 'es_version_de' AND r.estado = 'confirmada'
+)
+SELECT DISTINCT v.archivo_id FROM cadena c JOIN version v ON v.elemento_id = c.id
+"""
 
 
 class CatalogoPostgres:
@@ -16,9 +29,18 @@ class CatalogoPostgres:
             cursor = await c.execute(
                 # Un original repetido aparece una vez, con su envío más reciente.
                 "SELECT * FROM (SELECT DISTINCT ON (t.archivo_id) t.archivo_id,"
-                " t.adjunto ->> 'nombre', t.adjunto ->> 'tipo', r.fecha, coalesce(u.nombre, '')"
+                " t.adjunto ->> 'nombre', t.adjunto ->> 'tipo', r.fecha, coalesce(u.nombre, ''),"
+                " CASE WHEN el.titulo_origen <> 'nombre' THEN el.titulo ELSE '' END,"
+                " CASE WHEN el.fecha_origen <> 'envio' THEN el.fecha END,"
+                " CASE WHEN el.fecha_origen <> 'envio' THEN el.precision END,"
+                " EXISTS (SELECT 1 FROM relacion rv WHERE rv.destino_id = el.id"
+                " AND rv.tipo = 'es_version_de' AND rv.estado = 'confirmada'),"
+                " a.depurado_en IS NOT NULL, a.tamano"
                 " FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
+                " JOIN archivo a ON a.id = t.archivo_id"
                 " JOIN usuario u ON u.id = r.usuario_id"
+                " LEFT JOIN version v ON v.archivo_id = t.archivo_id"
+                " LEFT JOIN elemento el ON el.id = v.elemento_id"
                 " WHERE t.estado = 'hecha' AND t.archivo_id IS NOT NULL"
                 " ORDER BY t.archivo_id, r.fecha DESC) AS guardados ORDER BY fecha DESC"
             )
@@ -44,10 +66,50 @@ class CatalogoPostgres:
             fila = await cursor.fetchone()
         return Detalle(*fila) if fila else None
 
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT v.archivo_id, array_agg(r.destino_id) FROM version v"
+                " JOIN relacion r ON r.origen_id = v.elemento_id AND r.destino_tipo = 'entidad'"
+                " AND r.estado <> 'rechazada' GROUP BY v.archivo_id"
+            )
+            return {fila[0]: set(fila[1]) for fila in await cursor.fetchall()}
+
+    async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(_VERSIONES, (archivo_id,))
+            return [f[0] for f in await cursor.fetchall() if f[0] != archivo_id]
+
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute("SELECT id, nombre FROM entidad")
+            return {fila[0]: fila[1] for fila in await cursor.fetchall()}
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT a.asunto, a.atributo, a.valor, a.vigencia, v.archivo_id, e.titulo"
+                " FROM afirmacion a JOIN elemento e ON e.id = a.elemento_id"
+                " JOIN version v ON v.elemento_id = e.id AND v.numero = 1"
+                " WHERE a.vigencia <> 'descartada' ORDER BY a.creada, a.id"
+            )
+            return [Afirmacion(*fila) for fila in await cursor.fetchall()]
+
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
+        """Por lo que dice dentro, su título o los temas con que se relaciona."""
         async with en_espacio(self._url, persona.espacio_id) as c:
             # strpos y no LIKE: lo que escribe la persona nunca es un comodín.
             cursor = await c.execute(
-                "SELECT archivo_id FROM analisis WHERE strpos(llano, %s) > 0", (palabra,)
+                "WITH buscadas AS (SELECT unnest(%s::text[]) AS p)"
+                " SELECT a.archivo_id FROM analisis a, buscadas WHERE strpos(a.llano, p) > 0"
+                " UNION SELECT v.archivo_id FROM version v"
+                " JOIN elemento e ON e.id = v.elemento_id, buscadas WHERE strpos(e.llano, p) > 0"
+                " UNION SELECT v.archivo_id FROM version v"
+                " JOIN relacion r ON r.origen_id = v.elemento_id AND r.estado <> 'rechazada'"
+                " JOIN entidad n ON n.id = r.destino_id"
+                " LEFT JOIN dimension d ON d.id = n.dimension_id, buscadas"
+                " WHERE strpos(n.llano || ' | ' || n.llano_alias || ' | '"
+                " || coalesce(d.llano, ''), p) > 0",
+                (list(formas(palabra)),),
             )
             return {fila[0] for fila in await cursor.fetchall()}

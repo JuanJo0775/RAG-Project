@@ -279,3 +279,12 @@ def test_rqf53_el_aviso_de_la_tanda_dice_el_espacio_cuando_hay_mas_de_uno() -> N
     escena.cola.agregar("a.jpg", copias=1)
     escena.procesar()
     assert escena.aviso().startswith("📂 Estudio\n✅ Guardado")
+
+
+def test_rqf02_una_nota_se_guarda_con_su_texto_sin_pedirselo_al_canal() -> None:
+    escena = Escena()
+    texto = "GIF8 no es una imagen: es como empieza esta nota"  # nada de adivinar el tipo
+    tarea = escena.cola.agregar("n.txt", 1, "nota", texto, len(texto.encode()))
+    escena.procesar()
+    assert escena.cola.hechas == [tarea.id] and escena.cola.rechazadas == {}
+    assert "1 nota" in escena.aviso()

@@ -27,6 +27,7 @@ class Mensaje:
     adjuntos: tuple[Adjunto, ...] = ()
     toque: str = ""  # si no está vacío, tocaron un botón nuestro
     dato: str = ""  # lo que lleva ese botón
+    responde_a: str = ""  # el mensaje que se citó al escribir
 
 
 @dataclass(frozen=True)

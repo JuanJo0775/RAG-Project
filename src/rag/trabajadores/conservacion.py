@@ -87,8 +87,12 @@ class Trabajador:
                 await self._avisar(tarea, hecha=False)
             with tempfile.TemporaryDirectory() as temporal:
                 original = Path(temporal) / "original"
-                await self._canal.descargar(tarea.adjunto, original)
-                motivo = await asyncio.to_thread(_motivo_de_rechazo, tarea, original)
+                motivo = None
+                if tarea.adjunto.tipo == "nota":  # su texto ya llegó: no hay qué descargar
+                    original.write_text(tarea.adjunto.referencia, encoding="utf-8", newline="")
+                else:
+                    await self._canal.descargar(tarea.adjunto, original)
+                    motivo = await asyncio.to_thread(_motivo_de_rechazo, tarea, original)
                 if motivo:
                     # Lo que llegó no es lo que decía: no se guarda ni se reintenta (RQF-55).
                     await self._cola.rechazar(tarea, motivo)

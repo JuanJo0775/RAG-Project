@@ -37,6 +37,8 @@ class AjustesIA:
     clave: str = field(repr=False)
     modelo: str  # transcribe, describe y resume
     verificador: str  # la segunda escucha que autoriza a borrar un audio
+    organizar: str = field(default="", repr=False)  # su propia clave; si falta, la otra
+    tope_usd: float = 5.0  # gasto máximo al mes (DO-07)
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class AjustesRecepcion:
     almacen: AjustesAlmacen
     url_publica: str | None
     ia: AjustesIA | None = None  # sin clave no se analiza nada
+    contexto_minutos: int = 5  # sin envíos, se organiza lo recibido (AC-14)
 
 
 @dataclass(frozen=True)
@@ -131,11 +134,28 @@ def _ia(entorno: Mapping[str, str]) -> AjustesIA | None:
     clave = entorno.get("RAG_GEMINI_API_KEY_TRANSCRIBIR") or entorno.get("RAG_GEMINI_API_KEY")
     if not clave or not clave.strip():
         return None
+    organizar = (entorno.get("RAG_GEMINI_API_KEY_ORGANIZAR") or "").strip()
     return AjustesIA(
         clave=clave.strip(),
+        organizar=organizar or clave.strip(),
         modelo=entorno.get("RAG_IA_MODELO") or "gemini-flash-lite-latest",
         verificador=entorno.get("RAG_IA_VERIFICADOR") or "gemini-flash-latest",
+        tope_usd=_tope(entorno),
     )
+
+
+def _tope(entorno: Mapping[str, str]) -> float:
+    texto = (entorno.get("RAG_IA_TOPE_USD") or "5").strip()
+    if not texto.replace(".", "", 1).isdecimal():
+        raise ErrorDeConfiguracion("RAG_IA_TOPE_USD es un número de dólares, por ejemplo 5")
+    return float(texto)
+
+
+def _minutos(entorno: Mapping[str, str]) -> int:
+    texto = (entorno.get("RAG_CONTEXTO_MINUTOS") or "5").strip()
+    if not texto.isdecimal() or not 1 <= int(texto) <= 1440:
+        raise ErrorDeConfiguracion("RAG_CONTEXTO_MINUTOS va de 1 a 1440")
+    return int(texto)
 
 
 def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
@@ -153,6 +173,7 @@ def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
         almacen=cargar_almacen(entorno),
         url_publica=url.rstrip("/") if url else None,
         ia=_ia(entorno),
+        contexto_minutos=_minutos(entorno),
     )
 
 

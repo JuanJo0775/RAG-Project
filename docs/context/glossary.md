@@ -14,6 +14,10 @@ Avoid: mensaje (es el del canal).
 Los bytes de un original, identificados por su huella SHA-256 y guardados una vez.
 Avoid: documento.
 
+## Nota
+Texto escrito en el modo «Guardar» y conservado como archivo. Fuera de ese modo, escribir es buscar.
+Avoid: mensaje.
+
 ## Elemento
 Unidad que el usuario reconoce y pide; identidad estable entre versiones.
 Avoid: ítem, registro.
@@ -46,3 +50,12 @@ Registro inmutable de algo que pasó.
 
 ## Pregunta y aviso
 La pregunta espera respuesta; el aviso informa una decisión ya tomada (AC-09).
+
+## Afirmación
+
+Un dato de un documento que puede cambiar (fecha, plazo, decisión, estado o valor), con su
+vigencia: vigente, sustituida, en contradicción o descartada.
+
+## Contexto de conversación
+Lo que una persona envía seguido a un espacio; se organiza junto.
+Avoid: lote, sesión.

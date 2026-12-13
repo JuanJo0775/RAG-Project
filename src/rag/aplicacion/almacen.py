@@ -60,6 +60,8 @@ class Almacen:
         archivo = await self._repositorio.registrar(
             espacio_id, huella, origen.stat().st_size, self._cifrador.nueva_clave(contexto)
         )
+        if archivo.depurandose:
+            raise SinCopias("se está borrando: se vuelve a intentar después")
         pedidas = copias or self._copias
         hechas = await self._repositorio.copias(espacio_id, archivo.id)
         proveedores = {
@@ -128,18 +130,22 @@ class Almacen:
             vuelta.unlink(missing_ok=True)
         return False
 
-    async def copia_sana(self, copia: Copia) -> bool:
-        """Baja la copia y comprueba su huella: nada se borra sin saber cuál queda buena."""
+    async def estado_de_copia(self, copia: Copia) -> str:
+        """sana, dañada o sin_respuesta: se baja y se compara su huella."""
         cuenta = self._cuentas.get(copia.cuenta)
         if cuenta is None:
-            return False
+            return "sin_respuesta"
         with tempfile.TemporaryDirectory() as temporal:
             destino = Path(temporal) / "cifrado"
             try:
                 await cuenta.bajar(copia.objeto, destino)
             except ErrorDeCuenta:
-                return False
-            return await _huella(destino) == copia.huella_cifrada
+                return "sin_respuesta"
+            return "sana" if await _huella(destino) == copia.huella_cifrada else "dañada"
+
+    async def copia_sana(self, copia: Copia) -> bool:
+        """Nada se borra sin saber cuál queda buena."""
+        return await self.estado_de_copia(copia) == "sana"
 
     async def reponer(self, espacio_id: UUID, archivo_id: UUID) -> None:
         """Crea la segunda copia a partir de una buena, sin descifrar ni usar la clave (RQF-61)."""

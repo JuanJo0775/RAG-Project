@@ -5,11 +5,16 @@ from uuid import UUID, uuid7
 
 import psycopg
 
+from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
+from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio
+from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
+from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from tests.integracion.conftest import ejecutar
@@ -197,3 +202,80 @@ def test_rqf65_depurar_y_vaciar_devuelven_su_espacio_a_las_cuentas(base: str) ->
         assert usos == [("a", 15), ("b", 30)]  # lo de otros espacios se queda
 
     ejecutar(caso())
+
+
+def test_rqf45_rqf46_depurar_borra_las_copias_y_conserva_texto_y_rastro(base: str) -> None:
+    async def caso() -> None:
+        ana = await _admin(base, "100", "Ana")
+        archivo = await _llenar(base, ana)
+        await _sql(base, "UPDATE tarea SET estado = 'hecha', archivo_id = %s", archivo)
+        await _sql(base, "INSERT INTO uso_de_cuenta VALUES ('a', 10), ('b', 10)")
+        repo, depuraciones = MantenimientoPostgres(base), DepuracionesPostgres(base)
+        assert await depuraciones.pedir(ana, [archivo]) == 1
+        assert await depuraciones.pedir(ana, [archivo]) == 0  # no se pide dos veces
+        assert await repo.proxima() is not None
+        [pedido] = await repo.originales_por_depurar()
+        assert sorted(pedido.objetos) == [("a", "obj1"), ("b", "obj1")]
+        assert await repo.cerrar_depuracion(pedido)
+        assert await repo.originales_por_depurar() == []
+        assert await _sql(base, "SELECT 1 FROM copia") == []
+        assert await _sql(base, "SELECT sum(usado)::int FROM uso_de_cuenta") == [(0,)]
+        [guardado] = await CatalogoPostgres(base).listar(ana)
+        assert guardado.depurado and guardado.visible.startswith("🗑") and guardado.tamano == 10
+        eventos = (
+            "SELECT antes ->> 'huella', antes ->> 'nombre' FROM evento WHERE accion = 'depurar'"
+        )
+        assert await _sql(base, eventos) == [("h1", "f1.jpg")]
+        assert await depuraciones.citados(ana) == set()
+
+    ejecutar(caso())
+
+
+def test_rqf45_volver_a_enviarlo_espera_al_borrado_y_lo_guarda_de_nuevo(base: str) -> None:
+    async def caso() -> None:
+        ana = await _admin(base, "100", "Ana")
+        archivo = await _llenar(base, ana)
+        await _sql(base, "UPDATE tarea SET estado = 'hecha', archivo_id = %s", archivo)
+        repo, archivos = MantenimientoPostgres(base), RepositorioPostgres(base)
+        assert await DepuracionesPostgres(base).pedir(ana, [archivo]) == 1
+        [pedido] = await repo.originales_por_depurar()
+        assert (await archivos.registrar(ana.espacio_id, "h1", 10, b"\x00")).depurandose
+        assert await repo.cerrar_depuracion(pedido)
+        assert not (await archivos.registrar(ana.espacio_id, "h1", 10, b"\x00")).depurandose
+        [guardado] = await CatalogoPostgres(base).listar(ana)
+        assert not guardado.depurado
+
+    ejecutar(caso())
+
+
+def test_rqf45_lo_que_se_esta_procesando_no_se_puede_depurar(base: str) -> None:
+    async def caso() -> None:
+        ana = await _admin(base, "100", "Ana")
+        archivo = await _llenar(base, ana)
+        await _sql(base, "UPDATE tarea SET archivo_id = %s", archivo)
+        assert await DepuracionesPostgres(base).pedir(ana, [archivo]) == 0
+
+    ejecutar(caso())
+
+
+def test_rnf23_rnf26_instantaneas_y_copias_por_verificar(base: str) -> None:
+    async def caso() -> None:
+        ana = await _admin(base, "100", "Ana")
+        archivo = await _llenar(base, ana)
+        hechas, copias = InstantaneasPostgres(base), VerificacionesPostgres(base)
+        assert await hechas.marca_de_la_ultima() == ""
+        await hechas.anotar("instantanea-20261213-1200.cifrado", "a", "m1")
+        assert await hechas.marca_de_la_ultima() == "m1"
+        assert await hechas.todas() == [("instantanea-20261213-1200.cifrado", "a")]
+        await hechas.olvidar("instantanea-20261213-1200.cifrado", "a")
+        assert await hechas.todas() == []
+        manana = datetime(2100, 1, 1, tzinfo=UTC)
+        [una] = await copias.por_verificar(manana)  # solo una fracción por vez
+        assert una.archivo_id == archivo
+        await copias.marcar_verificada(archivo, una.copia.cuenta, manana)
+        [otra] = await copias.por_verificar(manana)
+        assert otra.copia.cuenta != una.copia.cuenta
+
+    ejecutar(caso())
+    primera, marca = exportar_con_marca(base)
+    assert primera and marca == exportar_con_marca(base)[1]

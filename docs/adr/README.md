@@ -33,3 +33,11 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-027](ADR-027-experiencia-del-chat.md) | Experiencia del chat: formato, teclado numérico, limpieza y reparto | Aceptado |
 | [ADR-028](ADR-028-minimo-de-500-mb-por-espacio.md) | Un espacio tiene como mínimo 500 MB | Aceptado |
 | [ADR-029](ADR-029-texto-entendido-y-cola-de-analisis.md) | Lo entendido se guarda como texto en la base, con su propia cola | Aceptado |
+| [ADR-030](ADR-030-organizar-por-envios.md) | Se organiza por envíos, y reutilizar o crear lo decide el núcleo | Aceptado |
+| [ADR-031](ADR-031-versiones-y-contradicciones.md) | Versiones y contradicciones las decide el núcleo | Aceptado |
+| [ADR-032](ADR-032-intencion-y-correcciones.md) | La intención sale de la forma del mensaje; corregir es responder | Aceptado |
+| [ADR-033](ADR-033-indice-de-significado.md) | El índice de significado es derivado y pgvector es opcional | Aceptado |
+| [ADR-034](ADR-034-pdf-con-fpdf2.md) | El PDF se genera con fpdf2 | Aceptado |
+| [ADR-035](ADR-035-puertas-para-chats-externos.md) | Cualquier chat de IA entra por MCP, con clave o con OAuth, y solo lee | Aceptado |
+| [ADR-036](ADR-036-depurar-conservando-lo-entendido.md) | Depurar borra las copias y conserva la ficha, el texto y la organización | Aceptado |
+| [ADR-037](ADR-037-tope-de-ia-estimado.md) | El tope de IA se estima por lo alto y frena lo de fondo | Aceptado |

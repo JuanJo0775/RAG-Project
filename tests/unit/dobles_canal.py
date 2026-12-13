@@ -9,6 +9,7 @@ from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import llano
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
@@ -96,9 +97,14 @@ class CanalFalso:
         self.vistos.append((conversacion, texto))
         self.botones[conversacion] = [b.dato for fila in botones for b in fila]
 
-    async def enviar_archivo(self, conversacion: str, ruta: Path, nombre: str, pie: str) -> None:
+    async def enviar_archivo(
+        self, conversacion: str, ruta: Path, nombre: str, pie: str, botones: Filas = ()
+    ) -> str:
         self._comprobar()
+        if botones:
+            self.botones[conversacion] = [b.dato for fila in botones for b in fila]
         self.entregados.append((conversacion, nombre, ruta.read_bytes()))
+        return f"doc{len(self.entregados)}"
 
     async def borrar(self, conversacion: str, mensaje_id: str) -> None:
         self._comprobar()
@@ -205,6 +211,22 @@ class CatalogoFalso:
         self.guardados: dict[UUID, list[Guardado]] = {}
         self.en_espera = 0
         self.contenido: dict[UUID, Detalle] = {}
+        self.temas_: dict[UUID, set[UUID]] = {}
+        self.datos: list[Afirmacion] = []
+        self.llamados: dict[UUID, str] = {}
+        self.cadenas: dict[UUID, list[UUID]] = {}
+
+    async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
+        return self.cadenas.get(archivo_id, [])
+
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        return self.llamados
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        return self.datos
+
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        return self.temas_
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         return self.contenido.get(archivo_id)
@@ -261,6 +283,7 @@ class EspaciosFalso:
         self.visto_bueno: dict[UUID, tuple[str, int]] = {}
         self.sin_ver: set[UUID] = set()  # quien todavía no vio la introducción
         self.primer_nombre: set[UUID] = set()
+        self.en_guardado: dict[UUID, tuple[UUID, datetime]] = {}
 
     def _de(self, persona: Persona) -> list[Resumen]:
         """Todo usuario nace con su espacio privado, con toda la asignación."""
@@ -354,6 +377,16 @@ class EspaciosFalso:
             if otra.usuario_id == persona.usuario_id:
                 self.directorio.personas[remitente] = nueva
         return nueva
+
+    async def guardar_hasta(self, persona: Persona, hasta: datetime | None) -> None:
+        if hasta is None:
+            self.en_guardado.pop(persona.usuario_id, None)
+        else:
+            self.en_guardado[persona.usuario_id] = (persona.espacio_id, hasta)
+
+    async def guardando_hasta(self, persona: Persona) -> datetime | None:
+        espacio, hasta = self.en_guardado.get(persona.usuario_id, (None, None))
+        return hasta if espacio == persona.espacio_id else None
 
     async def pedir_nombre(self, persona: Persona, tamano_bytes: int | None) -> None:
         self.visto_bueno.pop(persona.usuario_id, None)  # la base guarda un solo pendiente

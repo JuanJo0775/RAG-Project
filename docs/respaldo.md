@@ -69,6 +69,17 @@ Borra la carpeta del proyecto. Si ya no se quiere la base recuperada:
 - Lo que se borre después del respaldo sigue en el disco.
 - Prueba la recuperación al menos una vez: un respaldo sin probar no es seguro.
 
+## Las instantáneas automáticas de la base
+
+Además de lo anterior, el bot sube solo una copia cifrada de la base a dos nubes, cada hora si algo
+cambió (`instantanea-AAAAMMDD-HHMM.cifrado`; se conservan las del último día, una por día durante 30
+días y una por mes durante un año). Para recuperarla: descarga la más reciente desde la web de la
+nube, ponla en la carpeta `base\` de un directorio vacío y usa el paso 3 de «Recuperar» con ese
+directorio en `-Disco`. Trae la base completa; los originales se quedan en las nubes.
+
+Las copias de los originales también se comprueban solas, todas en unos dos meses; si una está dañada
+y hay otra sana, se repone, y en todo caso avisa a la administración.
+
 ## El segundo factor de Control
 
 La base guarda el secreto de la app autenticadora **sellado con la clave maestra** y las huellas

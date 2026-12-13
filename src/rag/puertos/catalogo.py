@@ -4,6 +4,7 @@ from typing import Protocol
 from uuid import UUID
 
 from rag.dominio.archivo import Detalle, Guardado
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.persona import Persona
 
 
@@ -14,8 +15,24 @@ class Catalogo(Protocol):
 
     async def pendientes(self, persona: Persona) -> int: ...
 
+    async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
+        """Por cada original, las entidades con que está relacionado."""
+        ...
+
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
 
+    async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
+        """Las otras versiones confirmadas de ese original."""
+        ...
+
+    async def nombres_de_temas(self, persona: Persona) -> dict[UUID, str]:
+        """Cómo se llama cada entidad del espacio."""
+        ...
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        """Los datos que afirman los documentos, sin los descartados."""
+        ...
+
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
-        """Los originales cuyo contenido tiene esa palabra (ya sin tildes ni mayúsculas)."""
+        """Los originales que dicen esa palabra, por dentro, en su título o en sus temas."""
         ...

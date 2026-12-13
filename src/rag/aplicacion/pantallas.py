@@ -2,13 +2,16 @@
 
 import logging
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
+from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen, NoRecuperable
 from rag.aplicacion.control import Control
+from rag.aplicacion.interprete import Interprete
+from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.menus import (
     AJUSTES,
     ARCHIVOS,
@@ -16,24 +19,39 @@ from rag.aplicacion.menus import (
     CONTROL,
     ESPACIOS,
     ESTADO,
+    GUARDAR,
     PERSONAS,
+    TERMINAR,
     menu_de,
 )
-from rag.aplicacion.pantallas_archivos import PantallasDeArchivos
+from rag.aplicacion.pantallas_archivos import PantallasDeArchivos, PorSignificado
+from rag.aplicacion.pantallas_conexion import PantallasDeConexion
+from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
+from rag.aplicacion.pantallas_depuracion import PantallasDeDepuracion
 from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
+from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
+from rag.aplicacion.pantallas_informes import PantallasDeInformes
+from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
+from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
 from rag.dominio.cuota import gb
 from rag.dominio.formato import barra, esc, negrita
-from rag.dominio.mensaje import Boton, Filas, Mensaje, Menu
+from rag.dominio.mensaje import Adjunto, Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
+from rag.puertos.acceso_externo import LecturaExterna
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.depuracion import Depuraciones
 from rag.puertos.directorio import Directorio
 from rag.puertos.espacios import Espacios, LimiteExcedido
+from rag.puertos.informes import Documentos, RepositorioDeInformes
+from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -47,6 +65,8 @@ DEL_MENU = {
     AYUDA: "/ayuda",
     ESPACIOS: "/espacio",
     CONTROL: "/control",
+    GUARDAR: "/guardar",
+    TERMINAR: "/terminar",
 }
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
@@ -58,12 +78,22 @@ SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 VIGENCIA_INVITACION = timedelta(hours=24)
 AYUDA_TEXTO = "Envíame fotos, documentos o audios y los guardo cifrados. "
 AYUDA_TEXTO += "Usa los botones de abajo, o escribe un nombre o una fecha para buscar.\n"
+AYUDA_TEXTO += "📥 Guardar: eliges el espacio y ahí lo que escribas queda como nota.\n"
 AYUDA_TEXTO += "💡 Envía las fotos importantes como archivo para no perder calidad.\n"
-AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat."
+AYUDA_TEXTO += "🧹 /limpiar borra los mensajes recientes de este chat.\n"
+AYUDA_TEXTO += "🗑 /depurar (administración): libera espacio borrando originales que elijas."
 AYUDA_IA = (
     "\n🔎 Leo lo que envías con IA de Google para que lo encuentres por lo que dice; lo de un "
     "espacio sensible no sale de aquí. De los audios guardo la transcripción y borro el audio "
-    "cuando compruebo que está completa."
+    "cuando compruebo que está completa.\n"
+    "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
+    "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje.\n"
+    "📝 Pídeme «hazme el informe de julio» (añade «con evidencias» para el paquete) o "
+    "«hazme la tabla de julio».\n"
+    "🔌 Para usar Claude, ChatGPT u otra IA: en Espacios, «Conectar una IA», o pídeme «el "
+    "informe de julio para mi IA».\n"
+    "📐 Añade «con la plantilla resumen» (o actividades, cronología). Para la tuya, guarda un "
+    "archivo o nota llamado «plantilla colegio» y pide «con el formato colegio»."
 )
 TEXTO_EN_UN_MENSAJE = 3500
 LOTE_DE_BORRADO, LOTES_DE_BORRADO = 100, 5  # hasta 500 mensajes recientes
@@ -84,6 +114,18 @@ class Pantallas:
         despertar: Callable[[], None] | None = None,
         control: Control | None = None,
         analiza: bool = False,
+        al_cerrar_envio: Callable[[UUID, str], Awaitable[None]] | None = None,
+        preguntas: RepositorioDePreguntas | None = None,
+        correcciones: PantallasDeCorreccion | None = None,
+        interprete: Interprete | None = None,
+        significado: PorSignificado | None = None,
+        informes: RepositorioDeInformes | None = None,
+        depuraciones: Depuraciones | None = None,
+        presupuesto: Presupuesto | None = None,
+        documentos: Documentos | None = None,
+        accesos: AccesoExterno | None = None,
+        lectura_externa: LecturaExterna | None = None,
+        url_publica: str | None = None,
     ) -> None:
         self._directorio = directorio
         self._catalogo = catalogo
@@ -96,13 +138,73 @@ class Pantallas:
         self._control = control
         self._ayuda = AYUDA_TEXTO + (AYUDA_IA if analiza else "")
         self._despertar = despertar
-        self._archivos = PantallasDeArchivos(catalogo, canal, reloj)
+        self._correcciones = correcciones
+        self._preguntas = PantallasDePreguntas(preguntas, canal) if preguntas else None
+        self._paquete = PantallasDePaquete(catalogo, almacen, canal)
+        self._archivos = PantallasDeArchivos(
+            catalogo, canal, reloj, interprete, self._paquete, significado
+        )
+        self._presupuesto = presupuesto
+        self._depuracion = (
+            PantallasDeDepuracion(depuraciones, catalogo, canal, self._paquete, despertar)
+            if depuraciones
+            else None
+        )
+        plantillas = Plantillas(catalogo, lectura_externa.fuentes) if lectura_externa else None
+        self._informes = (
+            PantallasDeInformes(
+                informes,
+                self._archivos.hallar,
+                self._paquete,
+                canal,
+                catalogo,
+                documentos,
+                despertar,
+                plantillas,
+                presupuesto,
+            )
+            if informes and documentos
+            else None
+        )
+        self.lectura = (
+            Lectura(
+                lectura_externa,
+                catalogo,
+                self._archivos.hallar,
+                accesos,
+                almacen,
+                url_publica or "",
+                plantillas,
+            )
+            if accesos and lectura_externa and plantillas
+            else None
+        )
+        self._conexion = (
+            PantallasDeConexion(accesos, self.lectura, canal, url_publica)
+            if accesos and self.lectura
+            else None
+        )
         self._espacios = (
             PantallasDeEspacios(espacios, canal, reloj, despertar) if espacios else None
+        )
+        if self._espacios:
+            self._espacios.conecta = self._conexion is not None
+        self._guardado = (
+            PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )
 
     async def esperando_codigo(self, persona: Persona) -> bool:
         return await self._control.esperando(persona) if self._control else False
+
+    async def nota(self, persona: Persona, mensaje: Mensaje) -> Adjunto | None:
+        """Lo escrito, convertido en nota si la persona está guardando."""
+        if self._guardado is None:
+            return None
+        escrito = mensaje.texto.strip()
+        if DEL_MENU.get(escrito, escrito) == "/terminar":
+            return None  # lo atiende su orden
+        es_orden = escrito.startswith("/") or escrito in DEL_MENU
+        return await self._guardado.recibir(persona, mensaje, es_orden)
 
     async def etiqueta(self, persona: Persona) -> str:
         """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
@@ -160,6 +262,8 @@ class Pantallas:
             await self._texto_libre(persona, mensaje, escrito)
 
     async def _orden(self, persona: Persona, mensaje: Mensaje, orden: str, resto: str) -> None:
+        if await self._orden_de_otra_pantalla(persona, mensaje, orden):
+            return
         if orden == "/archivos":
             await self._archivos.resumen(persona, mensaje)
         elif orden == "/estado":
@@ -167,6 +271,10 @@ class Pantallas:
         elif orden == "/control":
             if self._control:
                 await self._control.abrir(persona, mensaje)
+        elif orden == "/guardar" and self._guardado:
+            await self._guardado.ofrecer(persona, mensaje)
+        elif orden == "/terminar" and self._guardado:
+            await self._guardado.terminar(persona, mensaje)
         elif orden == "/espacio" and self._espacios:
             await self._espacios.lista(persona, mensaje)
         elif orden in ("/personas", "/usuarios"):
@@ -184,7 +292,17 @@ class Pantallas:
         else:
             await self._decir(mensaje, self._ayuda, menu=menu_de(persona))
 
+    async def _orden_de_otra_pantalla(self, persona: Persona, mensaje: Mensaje, orden: str) -> bool:
+        """Las preguntas y la depuración atienden sus propias órdenes."""
+        for pantalla in (self._preguntas, self._depuracion):
+            if pantalla and await pantalla.orden(persona, mensaje, orden):
+                return True
+        return False
+
     async def _texto_libre(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        # Responder a algo guardado es corregirlo o contestar, no buscar (RQF-05).
+        if self._correcciones and await self._correcciones.atender(persona, mensaje):
+            return
         if self._espacios and await self._espacios.nombre(persona, mensaje, escrito):
             return
         if persona.rol == ADMINISTRADOR:
@@ -195,10 +313,34 @@ class Pantallas:
                 pregunta = f"¿Guardo «{escrito}» como propósito del espacio?"
                 await self._decir(mensaje, pregunta, (botones,))
                 return
+        if self._conexion and await self._conexion.pedir(persona, mensaje, escrito):
+            return
+        if self._informes and await self._informes.pedir(persona, mensaje, escrito):
+            return
         await self._archivos.buscar(persona, mensaje, escrito)
+
+    async def _toque_de_un_modo(
+        self, persona: Persona, mensaje: Mensaje, accion: str, resto: str
+    ) -> bool:
+        """Guardar cierra su modo si toca; las preguntas atienden sus botones."""
+        if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
+            return True
+        if await self._paquete.toque(persona, mensaje, accion, resto):
+            return True
+        if self._depuracion and await self._depuracion.toque(persona, mensaje, accion, resto):
+            return True
+        if self._informes and await self._informes.toque(persona, mensaje, accion, resto):
+            return True
+        if self._conexion and await self._conexion.toque(persona, mensaje, accion, resto):
+            return True
+        return bool(
+            self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)
+        )
 
     async def toque(self, persona: Persona, mensaje: Mensaje) -> None:
         accion, _, resto = mensaje.dato.partition(":")
+        if await self._toque_de_un_modo(persona, mensaje, accion, resto):
+            return
         if accion in BOTONES_ADMIN and persona.rol != ADMINISTRADOR:
             await self._decir(mensaje, SOLO_ADMINISTRACION)
         elif accion in ("arc", "arch", "pag"):
@@ -269,8 +411,12 @@ class Pantallas:
         if guardado is None:
             return
         detalle = await self._catalogo.detalle(persona, guardado.archivo_id)
-        if detalle and detalle.descartado:
-            await self._entregar_texto(mensaje, guardado, detalle.texto)
+        if guardado.depurado:
+            await self._depurado(persona, mensaje, guardado, detalle.texto if detalle else "")
+            return
+        es_nota = guardado.tipo == "nota"
+        if detalle and (detalle.descartado or (es_nota and detalle.texto)):
+            await self._entregar_texto(persona, mensaje, guardado, detalle.texto)
             return
         with tempfile.TemporaryDirectory() as temporal:
             destino = Path(temporal) / "original"
@@ -280,17 +426,50 @@ class Pantallas:
                 registro.warning("no_recuperable", exc_info=True)
                 await self._decir(mensaje, "⚠️ No pude recuperarlo ahora. Intenta más tarde.")
                 return
+            if es_nota:  # sin análisis (espacio sensible o aún pendiente)
+                texto = destino.read_text(encoding="utf-8")
+                await self._entregar_texto(persona, mensaje, guardado, texto)
+                return
             pie = f"📅 {fecha_corta(guardado.fecha)} · enviado por {guardado.quien}"
+            if guardado.titulo:
+                pie = f"{guardado.titulo}\n{pie}"
+            if guardado.anterior:
+                pie = f"⏳ Versión anterior: hay una más nueva.\n{pie}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
-            await self._canal.enviar_archivo(mensaje.conversacion, destino, guardado.nombre, pie)
+            botones: Filas = ()
+            if self._archivos:
+                botones = await self._archivos.relacionado.botones(persona, guardado.archivo_id)
+            enviado = await self._canal.enviar_archivo(
+                mensaje.conversacion, destino, guardado.nombre, pie, botones
+            )
+            await self._ligar(persona, mensaje, guardado, enviado)
 
-    async def _entregar_texto(self, mensaje: Mensaje, guardado: Guardado, texto: str) -> None:
-        """De un audio ya borrado se entrega la transcripción (AC-12)."""
-        encabezado = f"📝 {guardado.nombre} · {fecha_corta(guardado.fecha)}"
+    async def _depurado(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, texto: str
+    ) -> None:
+        aviso = "🗑 El original se depuró para liberar espacio; se conserva su organización."
+        await self._decir(mensaje, f"{aviso}\n📄 {esc(guardado.visible)}")
+        if texto:
+            await self._entregar_texto(persona, mensaje, guardado, texto)
+
+    async def _ligar(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, enviado: str
+    ) -> None:
+        if self._correcciones:
+            await self._correcciones.ligar(
+                persona, mensaje.conversacion, enviado, guardado.archivo_id
+            )
+
+    async def _entregar_texto(
+        self, persona: Persona, mensaje: Mensaje, guardado: Guardado, texto: str
+    ) -> None:
+        """Una nota, o la transcripción de un audio ya borrado (AC-12)."""
+        encabezado = f"📝 {guardado.visible} · {fecha_corta(guardado.fecha)}"
         if len(texto) <= TEXTO_EN_UN_MENSAJE:
             entero = f"{esc(encabezado)}\n\n{esc(texto)}"
-            await self._canal.enviar(mensaje.conversacion, entero)
+            enviado = await self._canal.enviar(mensaje.conversacion, entero)
+            await self._ligar(persona, mensaje, guardado, enviado)
             return
         nombre = f"{guardado.nombre.rsplit('.', 1)[0]}.txt"
         with tempfile.TemporaryDirectory() as temporal:
@@ -311,6 +490,8 @@ class Pantallas:
                 lineas.append(
                     f"Con doble copia caben unos {gb(actual.tamano_bytes // 2)} de archivos."
                 )
+        if persona.sistema and self._presupuesto:
+            lineas.append(f"🤖 IA este mes: {await self._presupuesto.resumen()}")
         if persona.sistema:  # las nubes son de todo el sistema, no del espacio de quien pregunta
             usado = await self._repositorio.usado()
             lineas.append("")

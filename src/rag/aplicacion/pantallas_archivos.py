@@ -5,35 +5,63 @@ El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
 
 from collections import Counter
 from collections.abc import Sequence
+from datetime import date
+from typing import Protocol
+from uuid import UUID
 
+from rag.aplicacion.interprete import Interprete
+from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.pantallas_preguntas import legible
+from rag.aplicacion.pantallas_relacionado import PantallasDeRelacionado
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.busqueda import (
     HORA_LOCAL,
     MESES,
+    Consulta,
     buscar,
     fecha_corta,
     interpretar,
     recientes,
 )
+from rag.dominio.consulta_de_datos import buscar_dato, es_pregunta
 from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.organizacion import fecha_legible
 from rag.dominio.persona import Persona
+from rag.dominio.relacionado import pide_relacion
+from rag.dominio.solicitud import Solicitud, filtrar
 from rag.puertos.canal import Canal
 from rag.puertos.catalogo import Catalogo
 from rag.puertos.reloj import Reloj
 
 SUELTOS = 5  # cuántos se muestran de una vez (RQF-28)
 MESES_POR_PAGINA = 6
-ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧"}
+TEMAS_POR_PAGINA = 8
+MUCHOS = 30  # con más, se pregunta antes de enviar (DR-07)
+ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧", "nota": "🗒"}
 PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
 VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
 
 
 def _fila(guardado: Guardado) -> tuple[Boton, ...]:
     icono = ICONOS[categoria(guardado.tipo, guardado.nombre)]
-    etiqueta = f"{icono} {guardado.nombre[:32]} · {fecha_corta(guardado.fecha)}"
+    cuando = fecha_corta(guardado.fecha)
+    if guardado.acontecio:
+        cuando = fecha_legible(guardado.acontecio, guardado.precision)
+    etiqueta = f"{icono} {guardado.visible[:32]} · {cuando}"
     return (Boton(etiqueta, f"ver:{guardado.archivo_id.hex}"),)
+
+
+def _criterios(solicitud: Solicitud) -> str:
+    fechas = [fecha_legible(f, "dia") for f in (solicitud.desde, solicitud.hasta) if f]
+    partes = [
+        f"{solicitud.categoria}s" if solicitud.categoria else "",
+        *solicitud.nombres,
+        " – ".join(dict.fromkeys(fechas)),
+        " ".join(solicitud.palabras),
+    ]
+    return " · ".join(p for p in partes if p)
 
 
 def _clave_de_mes(guardado: Guardado) -> str:
@@ -62,11 +90,27 @@ def _flechas(prefijo: str, pagina: int, total: int) -> list[tuple[Boton, ...]]:
     ]
 
 
+class PorSignificado(Protocol):
+    async def parecidos(self, persona: Persona, texto: str) -> list[UUID]: ...
+
+
 class PantallasDeArchivos:
-    def __init__(self, catalogo: Catalogo, canal: Canal, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        catalogo: Catalogo,
+        canal: Canal,
+        reloj: Reloj,
+        interprete: Interprete | None = None,
+        paquete: PantallasDePaquete | None = None,
+        significado: PorSignificado | None = None,
+    ) -> None:
         self._catalogo = catalogo
         self._canal = canal
         self._reloj = reloj
+        self._interprete = interprete
+        self._paquete = paquete
+        self._significado = significado
+        self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -85,7 +129,7 @@ class PantallasDeArchivos:
         ]
         texto = f"📁 Mis archivos · {len(guardados)}\n{' · '.join(partes)}\n\n{PISTA}"
         botones = (Boton("🕐 Recientes", "arc:rec"), Boton("📅 Por mes", "arc:meses:0"))
-        await self._decir(mensaje, texto, (botones,))
+        await self._decir(mensaje, texto, (botones, (Boton("🏷 Por tema", "arc:temas:0"),)))
 
     async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> None:
         if accion == "arch":  # «📁 Ver» del aviso de guardado: ese aviso no se pisa
@@ -95,6 +139,9 @@ class PantallasDeArchivos:
             await self.resumen(persona, mensaje)
             return
         que, *datos = resto.split(":")
+        if que in ("his", "rel"):
+            await self._de_un_archivo(persona, mensaje, que, ":".join(datos))
+            return
         pagina = int(datos[-1]) if datos and datos[-1].isdecimal() else None
         if que == "res":
             await self.resumen(persona, mensaje)
@@ -104,6 +151,20 @@ class PantallasDeArchivos:
             await self._meses(persona, mensaje, pagina)
         elif que == "mes" and pagina is not None and len(datos) == 2:
             await self._mes(persona, mensaje, datos[0], pagina)
+        elif que == "temas" and pagina is not None:
+            await self._temas(persona, mensaje, pagina)
+        elif que == "tema" and pagina is not None and len(datos) == 2:
+            await self._tema(persona, mensaje, datos[0], pagina)
+
+    async def _de_un_archivo(self, persona: Persona, mensaje: Mensaje, que: str, hexa: str) -> None:
+        guardados = await self._catalogo.listar(persona)
+        guardado = next((g for g in guardados if g.archivo_id.hex == hexa), None)
+        if guardado is None:  # ajeno o ya no está
+            await self.resumen(persona, mensaje)
+        elif que == "his":
+            await self.relacionado.historial(persona, mensaje, guardado)
+        else:
+            await self.relacionado.relacionado(persona, mensaje, guardado)
 
     async def _lo_reciente(self, persona: Persona, mensaje: Mensaje, nuevo: bool = False) -> None:
         guardados = await self._catalogo.listar(persona)
@@ -141,28 +202,166 @@ class PantallasDeArchivos:
         titulo = negrita(f"📅 {_nombre_de_mes(clave).capitalize()}") + f" · {len(lista)}"
         await self._decir(mensaje, titulo, tuple(filas))
 
+    async def _responder_dato(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
+        """Con el valor vigente y de dónde sale (RQF-30); si no se sabe, se busca."""
+        hallado = buscar_dato(escrito, await self._catalogo.afirmaciones(persona))
+        if hallado is None:
+            return False
+        vigentes = hallado.vigentes
+        lineas = [f"💬 {negrita(vigentes[0].asunto.capitalize())}"]
+        if len({a.valor for a in vigentes}) > 1:
+            lineas.append("⚠️ Las fuentes no coinciden:")
+        lineas += [f"• {esc(legible(a.valor))} — según «{esc(a.titulo)}»" for a in vigentes]
+        lineas += [
+            f"Antes: {esc(legible(a.valor))} («{esc(a.titulo)}»)" for a in hallado.anteriores[-2:]
+        ]
+        fuentes = {a.archivo_id: a.titulo for a in vigentes}
+        filas = tuple(
+            (Boton(f"📄 {titulo[:40]}", f"ver:{archivo.hex}"),)
+            for archivo, titulo in list(fuentes.items())[:SUELTOS]
+        )
+        await self._decir(mensaje, "\n".join(lineas), filas)
+        return True
+
+    async def _contenido(self, persona: Persona, palabras: Sequence[str]) -> dict[str, set[UUID]]:
+        return {p: await self._catalogo.con_palabra(persona, p) for p in palabras}
+
+    async def _parecidos(self, persona: Persona, escrito: str) -> list[Guardado]:
+        """Lo que quiere decir lo mismo con otras palabras, de lo más a lo menos (RQF-25)."""
+        if self._significado is None:
+            return []
+        orden = await self._significado.parecidos(persona, escrito)
+        por_id = {g.archivo_id: g for g in await self._catalogo.listar(persona)}
+        return [por_id[i] for i in orden if i in por_id]
+
+    async def _por_consulta(
+        self, persona: Persona, escrito: str, hoy: date, consulta: Consulta
+    ) -> tuple[list[Guardado], list[str]]:
+        """Con la frase entendida (DR-01); solo si quedan palabras que no son ya un filtro."""
+        if self._interprete is None or not consulta.palabras:
+            return [], []
+        solicitud = await self._interprete.entender(persona, escrito, hoy)
+        if solicitud is None:
+            return [], []
+        hallados, aflojado = filtrar(
+            await self._catalogo.listar(persona),
+            solicitud,
+            await self._catalogo.temas(persona),
+            await self._contenido(persona, solicitud.palabras),
+            await self._significado.parecidos(persona, " ".join(solicitud.palabras))
+            if self._significado and solicitud.palabras
+            else (),
+        )
+        notas = [f"Busqué: {esc(_criterios(solicitud))}"]
+        if aflojado:
+            notas.append(f"No había nada con todo: aflojé {' y '.join(aflojado)}.")
+        return hallados, notas
+
+    async def _por_tema(self, persona: Persona) -> dict[UUID, list[Guardado]]:
+        """Por cada entidad con algo guardado, lo suyo."""
+        temas = await self._catalogo.temas(persona)
+        grupos: dict[UUID, list[Guardado]] = {}
+        for guardado in await self._catalogo.listar(persona):
+            for tema in temas.get(guardado.archivo_id, ()):
+                grupos.setdefault(tema, []).append(guardado)
+        return grupos
+
+    async def _temas(self, persona: Persona, mensaje: Mensaje, pagina: int) -> None:
+        grupos = await self._por_tema(persona)
+        if not grupos:
+            await self.resumen(persona, mensaje)
+            return
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        orden = sorted(grupos, key=lambda t: (-len(grupos[t]), nombres.get(t, "")))
+        pagina, total = _paginas(len(orden), TEMAS_POR_PAGINA, pagina)
+        filas: list[tuple[Boton, ...]] = [
+            (Boton(f"{nombres.get(t, '')[:40]} · {len(grupos[t])}", f"arc:tema:{t.hex}:0"),)
+            for t in orden[pagina * TEMAS_POR_PAGINA : (pagina + 1) * TEMAS_POR_PAGINA]
+        ]
+        filas += [*_flechas("arc:temas", pagina, total), VOLVER]
+        await self._decir(mensaje, "🏷 ¿De qué tema?", tuple(filas))
+
+    async def _tema(self, persona: Persona, mensaje: Mensaje, clave: str, pagina: int) -> None:
+        grupos = await self._por_tema(persona)
+        tema = next((t for t in grupos if t.hex == clave), None)
+        if tema is None:  # ya no tiene nada, o un dato que no es nuestro
+            await self.resumen(persona, mensaje)
+            return
+        lista = recientes(grupos[tema])
+        pagina, total = _paginas(len(lista), SUELTOS, pagina)
+        filas = [_fila(g) for g in lista[pagina * SUELTOS : (pagina + 1) * SUELTOS]]
+        filas += _flechas(f"arc:tema:{clave}", pagina, total)
+        filas.append((Boton("⬅️ Temas", "arc:temas:0"),))
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        titulo = negrita(f"🏷 {nombres.get(tema, '')}") + f" · {len(lista)}"
+        await self._decir(mensaje, titulo, tuple(filas))
+
+    async def hallar(self, persona: Persona, escrito: str) -> list[Guardado]:
+        """Lo que se encontraría al buscar eso, sin mostrarlo."""
+        hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
+        consulta = interpretar(escrito, hoy)
+        if consulta.vacia:
+            return []
+        return (await self._hallar(persona, escrito, hoy, consulta))[0]
+
+    async def _hallar(
+        self, persona: Persona, escrito: str, hoy: date, consulta: Consulta
+    ) -> tuple[list[Guardado], list[str]]:
+        """Primero la frase entendida; si no sale nada, palabras; y al final, significado."""
+        hallados, notas = await self._por_consulta(persona, escrito, hoy, consulta)
+        if not hallados:
+            contenido = await self._contenido(persona, consulta.palabras)
+            hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
+            notas = []
+        if not hallados and consulta.palabras:
+            hallados = await self._parecidos(persona, escrito)
+            notas = ["Nada lo dice así; esto es lo más parecido."] if hallados else []
+        return hallados, notas
+
     async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if pedido_de := pide_relacion(escrito):
+            es_historial, de_que = pedido_de
+            if hallados := await self.hallar(persona, de_que):
+                mostrar = (
+                    self.relacionado.historial if es_historial else self.relacionado.relacionado
+                )
+                await mostrar(persona, mensaje, hallados[0])
+                return
+        elif es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
+            return
         hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
         consulta = interpretar(escrito, hoy)
         if consulta.vacia:
             await self.resumen(persona, mensaje)
             return
-        contenido = {
-            palabra: await self._catalogo.con_palabra(persona, palabra)
-            for palabra in consulta.palabras
-        }
-        hallados = buscar(await self._catalogo.listar(persona), consulta, contenido)
+        hallados, notas = await self._hallar(persona, escrito, hoy, consulta)
         pedido = esc(escrito[:40])
         botones = (Boton("🕐 Recientes", "arc:rec"), *VOLVER)
         if not hallados:
             texto = (
                 f"🔎 No encontré nada con «{pedido}».\n"
-                "Prueba con parte del nombre, una fecha o un tipo."
+                "Prueba con un tema, parte del título, una fecha o un tipo."
             )
             await self._decir(mensaje, texto, (botones,))
             return
         cuantos = f"{len(hallados)} resultado{'' if len(hallados) == 1 else 's'}"
-        texto = f"🔎 «{pedido}» · {cuantos}"
+        texto = "\n".join([f"🔎 «{pedido}» · {cuantos}", *notas])
+        await self._mostrar(persona, mensaje, texto, hallados)
+
+    async def _mostrar(
+        self, persona: Persona, mensaje: Mensaje, texto: str, hallados: Sequence[Guardado]
+    ) -> None:
+        """Pocos se eligen; varios se ofrecen juntos; muchos se resumen (RQF-28)."""
+        if len(hallados) > MUCHOS:
+            por_mes = Counter(_clave_de_mes(g) for g in hallados)
+            resumen = [f"{_nombre_de_mes(c)}: {n}" for c, n in sorted(por_mes.items())]
+            texto = "\n".join([texto, "", *resumen, "", "Son muchos: añade una fecha o un tema."])
+            await self._decir(mensaje, texto, ((Boton("🕐 Recientes", "arc:rec"), *VOLVER),))
+            return
         if len(hallados) > SUELTOS:
-            texto += f"\nVes los {SUELTOS} más recientes; añade una fecha o más del nombre."
-        await self._decir(mensaje, texto, tuple(_fila(g) for g in hallados[:SUELTOS]))
+            texto += f"\nVes los primeros {SUELTOS}."
+        filas = [_fila(g) for g in hallados[:SUELTOS]]
+        if self._paquete and len(hallados) > 1:
+            ids = [g.archivo_id for g in hallados]
+            filas.append((self._paquete.ofrecer(persona, ids),))
+        await self._decir(mensaje, texto, tuple(filas))

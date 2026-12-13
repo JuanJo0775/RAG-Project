@@ -27,9 +27,11 @@ from rag.puertos.espacios import LimiteExcedido
 BLOQUEO_DE_TAREA = timedelta(minutes=15)  # si el proceso cae, otro la retoma después
 
 
-async def _todas(url: str, consulta: LiteralString) -> list[tuple[Any, ...]]:
+async def _todas(
+    url: str, consulta: LiteralString, datos: tuple[object, ...] | None = None
+) -> list[tuple[Any, ...]]:
     async with await psycopg.AsyncConnection.connect(url) as c:
-        return await (await c.execute(consulta)).fetchall()
+        return await (await c.execute(consulta, datos)).fetchall()
 
 
 # Entra a un espacio quien es miembro, si el espacio no está en la papelera y su dueño no fue
@@ -39,7 +41,7 @@ ACCESO = " AND e.estado = 'activo' AND coalesce(d.estado, 'activo') <> 'revocado
 
 
 async def _una(
-    url: str, consulta: LiteralString, datos: tuple[object, ...]
+    url: str, consulta: LiteralString, datos: tuple[object, ...] | dict[str, object]
 ) -> tuple[Any, ...] | None:
     async with await psycopg.AsyncConnection.connect(url) as c:
         cursor = await c.execute(consulta, datos)
@@ -154,6 +156,162 @@ async def proximo_analisis(url: str) -> datetime | None:
     return fila[0] if fila else None
 
 
+# Un contexto se puede organizar cuando está cerrado y ya no falta guardar ni entender nada suyo.
+_CONTEXTO_LISTO = (
+    " JOIN espacio e ON e.id = c.espacio_id AND e.estado = 'activo'"
+    " WHERE c.estado IN ('pendiente', 'en_curso', 'reintentar') AND NOT EXISTS ("
+    "SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
+    " LEFT JOIN analisis a ON a.archivo_id = t.archivo_id WHERE r.contexto_id = c.id"
+    " AND (t.estado NOT IN ('hecha', 'rechazada')"
+    " OR a.estado IN ('pendiente', 'en_curso', 'reintentar')))"
+)
+_CUANDO_TOCA = (
+    "CASE WHEN c.estado = 'en_curso' THEN c.bloqueada_hasta"
+    " ELSE greatest(c.no_antes_de, coalesce(c.cerrado, c.ultimo + %(ventana)s)) END"
+)
+
+
+async def tomar_contexto(url: str, ahora: datetime, ventana: timedelta) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        # Solo se unen textos fijos de este módulo; los valores van aparte.
+        "WITH elegido AS (SELECT c.id FROM contexto c"  # noqa: S608
+        + _CONTEXTO_LISTO
+        + " AND "
+        + _CUANDO_TOCA
+        + " <= %(ahora)s ORDER BY c.no_antes_de, c.abierto FOR UPDATE OF c SKIP LOCKED LIMIT 1)"
+        " UPDATE contexto c SET estado = 'en_curso', intentos = c.intentos + 1,"
+        " cerrado = coalesce(c.cerrado, c.ultimo), bloqueada_hasta = %(hasta)s"
+        " FROM elegido, espacio e WHERE c.id = elegido.id AND e.id = c.espacio_id"
+        # También si algo de este envío se dejó sin analizar por ser sensible (DS-10).
+        " RETURNING c.id, c.espacio_id, c.conversacion, c.intentos, e.sensible OR EXISTS"
+        " (SELECT 1 FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
+        " JOIN analisis a ON a.archivo_id = t.archivo_id"
+        " WHERE r.contexto_id = c.id AND a.motivo = 'sensible')",
+        {"ahora": ahora, "ventana": ventana, "hasta": ahora + BLOQUEO_DE_TAREA},
+    )
+
+
+async def proximo_contexto(url: str, ventana: timedelta) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(" + _CUANDO_TOCA + ") FROM contexto c" + _CONTEXTO_LISTO,  # noqa: S608
+        {"ventana": ventana},
+    )
+    return fila[0] if fila else None
+
+
+# A quien ya no está en el espacio, o no puede entrar, no se le recuerda nada de él (RNF-31).
+_RECORDABLES = (
+    " FROM pregunta p JOIN contexto c ON c.id = p.contexto_id"
+    " JOIN usuario u ON u.id = c.usuario_id AND u.estado = 'activo'"
+    " JOIN espacio e ON e.id = p.espacio_id"
+    " JOIN membresia m ON m.espacio_id = p.espacio_id AND m.usuario_id = c.usuario_id"
+    " AND m.baja IS NULL" + DUENO + " WHERE p.estado = 'abierta' AND NOT p.recordada" + ACCESO
+)
+
+
+async def tomar_encargo(url: str, ahora: datetime) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        "UPDATE resultado SET intentos = intentos + 1 WHERE id = (SELECT id FROM resultado"
+        " WHERE estado = 'pendiente' AND no_antes_de <= %s ORDER BY no_antes_de, id"
+        " FOR UPDATE SKIP LOCKED LIMIT 1)"
+        " RETURNING id, espacio_id, conversacion, pedido, archivos, intentos",
+        (ahora,),
+    )
+
+
+async def proximo_encargo(url: str) -> datetime | None:
+    fila = await _una(url, "SELECT min(no_antes_de) FROM resultado WHERE estado = 'pendiente'", ())
+    return fila[0] if fila else None
+
+
+async def puede_recibir_informe(url: str, resultado_id: UUID) -> bool:
+    """Si quien lo pidió sigue dentro: solo entonces se le envía (RNF-31)."""
+    fila = await _una(
+        url,
+        "SELECT 1 FROM resultado r JOIN usuario u ON u.id = r.usuario_id AND u.estado = 'activo'"  # noqa: S608 - textos fijos
+        " JOIN espacio e ON e.id = r.espacio_id"
+        " JOIN membresia m ON m.espacio_id = r.espacio_id AND m.usuario_id = r.usuario_id"
+        " AND m.baja IS NULL" + DUENO + " WHERE r.id = %s" + ACCESO,
+        (resultado_id,),
+    )
+    return fila is not None
+
+
+async def acceso_externo(url: str, huella: str, clases: list[str]) -> tuple[Any, ...] | None:
+    # Quien salió del espacio, o volvió después, no conserva lo que tenía (RNF-48).
+    return await _una(
+        url,
+        "SELECT a.usuario_id, a.espacio_id, m.rol, a.clase, a.creado, a.datos FROM acceso_ia a"
+        " JOIN membresia m ON m.espacio_id = a.espacio_id AND m.usuario_id = a.usuario_id"
+        " AND m.baja IS NULL AND a.creado >= m.alta"
+        " JOIN usuario u ON u.id = a.usuario_id AND u.estado = 'activo'"
+        " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
+        " WHERE a.huella = %s AND a.clase = ANY(%s) AND (a.vence IS NULL OR a.vence > now())",
+        (huella, clases),
+    )
+
+
+async def hay_vectores(url: str) -> bool:
+    fila = await _una(
+        url,
+        "SELECT 1 FROM information_schema.columns"
+        " WHERE table_name = 'significado' AND column_name = 'vector'",
+        (),
+    )
+    return fila is not None
+
+
+async def proximo_por_indexar(url: str) -> tuple[Any, ...] | None:
+    # Solo lo ya organizado y nunca sensible: ni el espacio ahora, ni el elemento entonces (DS-10).
+    return await _una(
+        url,
+        "SELECT a.espacio_id, a.archivo_id, a.nombre, a.resumen, a.texto FROM analisis a"
+        " JOIN espacio e ON e.id = a.espacio_id AND e.estado = 'activo' AND NOT e.sensible"
+        " JOIN version v ON v.archivo_id = a.archivo_id"
+        " JOIN elemento el ON el.id = v.elemento_id AND NOT el.sensible"
+        " WHERE a.estado = 'hecha'"
+        " AND NOT EXISTS (SELECT 1 FROM significado s WHERE s.archivo_id = a.archivo_id)"
+        " LIMIT 1",
+        (),
+    )
+
+
+async def puede_recibir(url: str, contexto_id: UUID) -> bool:
+    """Si quien envió aquello sigue dentro: solo entonces se le habla del espacio (RNF-31)."""
+    fila = await _una(
+        url,
+        "SELECT 1 FROM contexto c JOIN usuario u ON u.id = c.usuario_id AND u.estado = 'activo'"  # noqa: S608 - textos fijos
+        " JOIN espacio e ON e.id = c.espacio_id"
+        " JOIN membresia m ON m.espacio_id = c.espacio_id AND m.usuario_id = c.usuario_id"
+        " AND m.baja IS NULL" + DUENO + " WHERE c.id = %s" + ACCESO,
+        (contexto_id,),
+    )
+    return fila is not None
+
+
+async def preguntas_por_recordar(url: str, ahora: datetime) -> list[tuple[UUID, list[UUID]]]:
+    filas = await _todas(
+        url,
+        "SELECT p.espacio_id, array_agg(p.id)"
+        + _RECORDABLES  # noqa: S608 - textos fijos
+        + " AND p.creada <= %s - interval '7 days' GROUP BY p.espacio_id",
+        (ahora,),
+    )
+    return [(f[0], f[1]) for f in filas]
+
+
+async def proximo_recordatorio(url: str) -> datetime | None:
+    fila = await _una(
+        url,
+        "SELECT min(p.creada) + interval '7 days'" + _RECORDABLES,  # noqa: S608 - textos fijos
+        (),
+    )
+    return fila[0] if fila else None
+
+
 async def leer_credencial(url: str, nombre: str) -> tuple[Any, ...] | None:
     return await _una(url, "SELECT contenido, semilla FROM credencial WHERE nombre = %s", (nombre,))
 
@@ -183,7 +341,7 @@ async def originales_conservados(url: str) -> list[tuple[Any, ...]]:
         url,
         "SELECT a.espacio_id, a.id, (SELECT t.adjunto ->> 'nombre' FROM tarea t"
         " WHERE t.archivo_id = a.id LIMIT 1) FROM archivo a WHERE a.conservado"
-        " AND a.descartado_en IS NULL ORDER BY a.id",  # de un audio así queda solo el texto
+        " AND a.descartado_en IS NULL AND a.depurado_en IS NULL ORDER BY a.id",  # solo lo que hay
     )
 
 
@@ -591,8 +749,27 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
 
 
 BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
-CONTENIDO = ("ajuste_copia", "tarea", "tanda", "recepcion", "copia", "archivo")
-RESTO = ("evento", "invitacion", "membresia")
+CONTENIDO = (
+    "resultado",
+    "significado",
+    "ajuste_copia",
+    "tarea",
+    "tanda",
+    "recepcion",
+    "contexto",
+    "pregunta",
+    "relacion",
+    "afirmacion",
+    "mensaje_ligado",
+    "aclaracion",
+    "version",
+    "elemento",
+    "entidad",
+    "dimension",
+    "copia",
+    "archivo",
+)
+RESTO = ("evento", "invitacion", "acceso_ia", "membresia")
 
 
 async def borrar_filas_del_espacio(
@@ -645,13 +822,91 @@ async def borrar_filas_del_espacio(
     return True
 
 
+async def originales_por_depurar(url: str) -> list[tuple[Any, ...]]:
+    """Cada original pedido con sus copias, de todo espacio (AC-15)."""
+    return await _todas(
+        url,
+        "SELECT a.espacio_id, a.id, coalesce(array_agg(ARRAY[c.cuenta, c.objeto])"
+        " FILTER (WHERE c.cuenta IS NOT NULL), '{}') FROM archivo a"
+        " LEFT JOIN copia c ON c.archivo_id = a.id WHERE a.depurar_pedido IS NOT NULL"
+        " GROUP BY a.id ORDER BY a.depurar_pedido",
+    )
+
+
+async def cerrar_depuracion(
+    url: str, espacio_id: UUID, archivo_id: UUID, objetos: set[tuple[str, str]]
+) -> bool:
+    """Quita las copias ya borradas y deja rastro; falso si algo cambió desde que se listaron."""
+    async with await psycopg.AsyncConnection.connect(url) as c, c.transaction():
+        fila = await (
+            await c.execute(
+                "SELECT depurar_pedido_por, huella, tamano FROM archivo WHERE id = %s"
+                " AND espacio_id = %s AND depurar_pedido IS NOT NULL FOR UPDATE",
+                (archivo_id, espacio_id),
+            )
+        ).fetchone()
+        cursor = await c.execute(
+            "SELECT cuenta, objeto FROM copia WHERE archivo_id = %s", (archivo_id,)
+        )
+        actuales = {(str(f[0]), str(f[1])) for f in await cursor.fetchall()}
+        if fila is None or not actuales <= objetos:
+            return False
+        await c.execute(
+            "UPDATE uso_de_cuenta u SET usado = greatest(u.usado - d.total, 0) FROM"
+            " (SELECT cuenta, sum(tamano) AS total FROM copia WHERE archivo_id = %s"
+            " GROUP BY cuenta) d WHERE u.cuenta = d.cuenta",
+            (archivo_id,),
+        )
+        for tabla in ("copia", "ajuste_copia"):
+            await c.execute(
+                sql.SQL("DELETE FROM {} WHERE archivo_id = %s").format(sql.Identifier(tabla)),
+                (archivo_id,),
+            )
+        await c.execute(
+            "UPDATE archivo SET depurado_en = now(), depurar_pedido = NULL WHERE id = %s",
+            (archivo_id,),
+        )
+        await c.execute(
+            "INSERT INTO evento (id, espacio_id, fecha, actor, accion, objetivo_tipo,"
+            " objetivo_id, antes, operacion)"
+            " SELECT %s, %s, now(), %s, 'depurar', 'archivo', %s, jsonb_build_object("
+            "'huella', %s::text, 'bytes', %s::bigint, 'nombre', (SELECT adjunto ->> 'nombre'"
+            " FROM tarea WHERE archivo_id = %s LIMIT 1)), %s",
+            (
+                uuid7(), espacio_id, f"usuario:{fila[0]}", archivo_id, fila[1], fila[2],
+                archivo_id, f"depurar:{uuid7()}",
+            ),
+        )  # fmt: skip
+    return True
+
+
+async def copias_por_verificar(url: str, antes: datetime) -> list[tuple[Any, ...]]:
+    """Las que más llevan sin mirarse; por vez, la sexagésima parte (todas en dos meses)."""
+    return await _todas(
+        url,
+        "SELECT espacio_id, archivo_id, cuenta, objeto, huella_cifrada, tamano FROM copia"
+        " WHERE verificada_en < %s ORDER BY verificada_en"
+        " LIMIT greatest((SELECT count(*) / 60 + 1 FROM copia), 1)",
+        (antes,),
+    )
+
+
+async def marcar_verificada(url: str, archivo_id: UUID, cuenta: str, cuando: datetime) -> None:
+    await _una(
+        url,
+        "UPDATE copia SET verificada_en = %s WHERE archivo_id = %s AND cuenta = %s",
+        (cuando, archivo_id, cuenta),
+    )
+
+
 async def proxima_depuracion(url: str) -> datetime | None:
     fila = await _una(
         url,
         "SELECT min(cuando) FROM (SELECT borrar_en AS cuando FROM espacio"
         " WHERE estado = 'en_papelera' UNION ALL SELECT 'epoch'::timestamptz FROM espacio"
         " WHERE estado = 'activo' AND vaciar_pendiente"
-        " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente') x",
+        " UNION ALL SELECT no_antes_de FROM ajuste_copia WHERE estado = 'pendiente'"
+        " UNION ALL SELECT depurar_pedido FROM archivo WHERE depurar_pedido IS NOT NULL) x",
         (),
     )
     return fila[0] if fila else None

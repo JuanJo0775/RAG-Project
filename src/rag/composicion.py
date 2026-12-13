@@ -1,49 +1,78 @@
 """Arma la aplicación: el único sitio que conoce todos los adaptadores."""
 
 import asyncio
+import hmac
 import logging
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 from starlette.applications import Starlette
+from starlette.routing import Route
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
-from rag.adaptadores.extraccion import extraer_texto
+from rag.adaptadores.documentos import Word
+from rag.adaptadores.extraccion import abrir_zip, extraer_texto
 from rag.adaptadores.gemini import IAGemini
+from rag.adaptadores.mcp import ServidorMCP
+from rag.adaptadores.oauth import OAuth
+from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
 from rag.adaptadores.postgres.archivos import RepositorioPostgres
 from rag.adaptadores.postgres.bandeja import BandejaPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import base_disponible
+from rag.adaptadores.postgres.correccion import CorreccionesPostgres
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
+from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.gasto import GastoPostgres
+from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
+from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.preguntas import PreguntasPostgres
+from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
+from rag.adaptadores.postgres.significado import SignificadoPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
 from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
 from rag.adaptadores.web import crear_app
+from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.aplicacion.control import Control
+from rag.aplicacion.informador import Informador
+from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.mantenimiento import Mantenimiento
+from rag.aplicacion.operacion import Instantaneas, Integridad
+from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
+from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
+from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
+from rag.aplicacion.significado import Significado
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
+from rag.puertos.ia import IA
 from rag.puertos.reloj import Reloj
-from rag.trabajadores.analisis import TrabajadorDeAnalisis
+from rag.respaldo import USO
+from rag.trabajadores.cola import TrabajadorDeCola
 from rag.trabajadores.conservacion import Trabajador
 from rag.trabajadores.mantenimiento import TrabajadorDeMantenimiento
+from rag.trabajadores.operacion import TrabajadorDeOperacion
 
 registro = logging.getLogger(__name__)
 
@@ -97,6 +126,10 @@ class _Lectura:
     despertar: Callable[[], None] | None = None
     tareas: tuple[Callable[[], Coroutine[Any, Any, None]], ...] = ()
     cierres: tuple[Callable[[], Awaitable[None]], ...] = ()
+    organizar: IA | None = None  # también entiende las correcciones
+    significado: Significado | None = None
+    informes: InformesPostgres | None = None
+    presupuesto: Presupuesto | None = None
 
 
 def _analisis(
@@ -108,25 +141,134 @@ def _analisis(
     cuentas: Sequence[CuentaDeAlmacen],
     canal: Canal,
     reloj: Reloj,
+    organizacion: OrganizacionPostgres,
 ) -> _Lectura:
     """Sin clave no se analiza nada: lo recibido queda en cola hasta que la haya."""
     if datos.ia is None:
         return _Lectura()
+    presupuesto = _presupuesto(datos, url, canal, reloj)
     ia = IAGemini(datos.ia.clave, cliente)
     analizador = Analizador(
         AnalisisPostgres(url),
         almacen,
         repositorio,
         cuentas,
-        ia,
+        IAContada(ia, presupuesto, detiene=True),
         canal,
         reloj,
         extraer_texto,
+        abrir_zip,
         datos.ia.modelo,
         datos.ia.verificador,
     )
-    trabajador = TrabajadorDeAnalisis(analizador, reloj)
-    return _Lectura(trabajador.despertar, (trabajador.ejecutar,), (ia.cerrar,))
+    propia = IAGemini(datos.ia.organizar, cliente)
+    de_fondo = IAContada(propia, presupuesto, detiene=True)
+    consultas = IAContada(propia, presupuesto, detiene=False)
+    organizador = Organizador(
+        organizacion,
+        de_fondo,
+        canal,
+        reloj,
+        datos.ia.modelo,
+        PreguntasPostgres(url),
+        CorreccionesPostgres(url),
+    )
+    significado = Significado(SignificadoPostgres(url), de_fondo, reloj, consultas)
+    tope = presupuesto.agotado
+    indexa = TrabajadorDeCola(significado, reloj, "significado", frenada=tope)
+    # Solo se indexa lo ya organizado: al acabar de organizar, se indexa.
+    organiza = TrabajadorDeCola(organizador, reloj, "organizacion", indexa.despertar, tope)
+    # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
+    entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar, tope)
+
+    informes = InformesPostgres(url)
+    plantillas = Plantillas(CatalogoPostgres(url), AccesoExternoPostgres(url).fuentes)
+    informa = TrabajadorDeCola(
+        Informador(informes, de_fondo, Word(), almacen, canal, reloj, datos.ia.modelo, plantillas),
+        reloj,
+        "informes",
+        frenada=tope,
+    )
+
+    def despertar() -> None:
+        informa.despertar()
+        entiende.despertar()
+        organiza.despertar()
+        indexa.despertar()
+
+    return _Lectura(
+        despertar,
+        (entiende.ejecutar, organiza.ejecutar, indexa.ejecutar, informa.ejecutar),
+        (ia.cerrar, propia.cerrar),
+        consultas,
+        significado,
+        informes,
+        presupuesto,
+    )
+
+
+def _presupuesto(datos: AjustesRecepcion, url: str, canal: Canal, reloj: Reloj) -> Presupuesto:
+    """El tope de IA es de todo el sistema y avisa a su administración."""
+    assert datos.ia is not None  # noqa: S101 - quien llama ya lo comprobó
+
+    avisar = _aviso_a_la_administracion(canal, datos.admin)
+    return Presupuesto(GastoPostgres(url), reloj, datos.ia.tope_usd, avisar)
+
+
+def _aviso_a_la_administracion(canal: Canal, admin: str) -> Callable[[str], Awaitable[None]]:
+    async def avisar(texto: str) -> None:
+        await canal.enviar(admin, texto)
+
+    return avisar
+
+
+def _operacion(
+    url: str,
+    clave_maestra: bytes,
+    cuentas: Sequence[CuentaDeAlmacen],
+    almacen: Almacen,
+    repositorio: RepositorioPostgres,
+    reloj: Reloj,
+    avisar: Callable[[str], Awaitable[None]],
+) -> TrabajadorDeOperacion:
+    """La instantánea se sella como el respaldo en disco: se restaura con el mismo comando."""
+    instantaneas = Instantaneas(
+        InstantaneasPostgres(url),
+        cuentas,
+        lambda: exportar_con_marca(url),
+        Boveda(clave_maestra, USO).sellar,
+        reloj,
+    )
+    integridad = Integridad(
+        VerificacionesPostgres(url), almacen, repositorio, cuentas, reloj, avisar
+    )
+    return TrabajadorDeOperacion(instantaneas, integridad, reloj)
+
+
+def _cierre_de_envio(
+    organizacion: OrganizacionPostgres, lectura: _Lectura
+) -> Callable[[UUID, str], Awaitable[None]]:
+    """Al terminar de guardar no se espera a la inactividad para organizar."""
+
+    async def cerrar(espacio_id: UUID, conversacion: str) -> None:
+        await organizacion.terminar_envio(espacio_id, conversacion)
+        if lectura.despertar:
+            lectura.despertar()
+
+    return cerrar
+
+
+def _puertas_externas(
+    url_publica: str | None,
+    pantallas: Pantallas,
+    acceso: AccesoExterno,
+    accesos: AccesoExternoPostgres,
+) -> list[Route]:
+    """MCP y OAuth para los chats; sin dirección pública no hay a dónde conectarse."""
+    if url_publica is None or pantallas.lectura is None:
+        return []
+    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica)
+    return [*mcp.rutas(), *OAuth(acceso, url_publica).rutas()]
 
 
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
@@ -149,7 +291,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
-    bandeja = BandejaPostgres(url, datos.almacen.copias)
+    ventana = timedelta(minutes=datos.contexto_minutos)
+    bandeja = BandejaPostgres(url, datos.almacen.copias, ventana)
+    organizacion = OrganizacionPostgres(url, ventana)
     repositorio = RepositorioPostgres(url)
     almacen = Almacen(
         cuentas,
@@ -161,6 +305,18 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     administracion = AdministracionPostgres(url)
     mantenimiento = TrabajadorDeMantenimiento(
         Mantenimiento(MantenimientoPostgres(url), cuentas, reloj, almacen, repositorio), reloj
+    )
+    lectura = _analisis(
+        datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
+    )
+    avisar = _aviso_a_la_administracion(canal, datos.admin)
+    operacion = _operacion(
+        url, datos.almacen.clave_maestra, cuentas, almacen, repositorio, reloj, avisar
+    )
+
+    accesos_en_base = AccesoExternoPostgres(url)
+    acceso_externo = AccesoExterno(
+        accesos_en_base, reloj, hmac.new(datos.token.encode(), b"rag-externo", "sha256").digest()
     )
     pantallas = Pantallas(
         directorio,
@@ -174,6 +330,28 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         espacios=EspaciosPostgres(url),
         despertar=mantenimiento.despertar,
         analiza=datos.ia is not None,
+        preguntas=PreguntasPostgres(url),
+        correcciones=PantallasDeCorreccion(
+            CorreccionesPostgres(url),
+            PreguntasPostgres(url),
+            canal,
+            lectura.organizar,
+            datos.ia.modelo if datos.ia else "",
+        ),
+        al_cerrar_envio=_cierre_de_envio(organizacion, lectura),
+        significado=lectura.significado,
+        informes=lectura.informes,
+        documentos=Word(),
+        presupuesto=lectura.presupuesto,
+        depuraciones=DepuracionesPostgres(url),
+        accesos=acceso_externo,
+        lectura_externa=accesos_en_base,
+        url_publica=datos.url_publica,
+        interprete=(
+            Interprete(organizacion, lectura.organizar, datos.ia.modelo)
+            if datos.ia and lectura.organizar
+            else None
+        ),
         control=Control(
             SegundoPasoPostgres(url, datos.almacen.clave_maestra),
             SesionesPostgres(url),
@@ -185,7 +363,6 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
-    lectura = _analisis(datos, url, cliente, almacen, repositorio, cuentas, canal, reloj)
     trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()
@@ -214,7 +391,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         except Exception:
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None
-        propias = (trabajador.ejecutar, mantenimiento.ejecutar, *lectura.tareas)
+        propias = (trabajador.ejecutar, mantenimiento.ejecutar, operacion.ejecutar, *lectura.tareas)
         tareas = [asyncio.create_task(ejecutar()) for ejecutar in propias]
         if datos.url_publica:
             try:
@@ -233,4 +410,10 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
                 await cerrar()
             carpeta.cleanup()
 
-    return crear_app(comprobar_base, telegram=(secreto, atender), ciclo_de_vida=ciclo_de_vida)
+    externas = _puertas_externas(datos.url_publica, pantallas, acceso_externo, accesos_en_base)
+    return crear_app(
+        comprobar_base,
+        telegram=(secreto, atender),
+        ciclo_de_vida=ciclo_de_vida,
+        externas=externas,
+    )

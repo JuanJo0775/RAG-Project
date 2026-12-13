@@ -81,6 +81,14 @@ class Espacios(Protocol):
         """Falso para el dueño o si ya no es miembro; lo que subió se queda."""
         ...
 
+    async def guardar_hasta(self, persona: Persona, hasta: datetime | None) -> None:
+        """Abre el modo «Guardar» en su espacio actual, o con None lo cierra."""
+        ...
+
+    async def guardando_hasta(self, persona: Persona) -> datetime | None:
+        """Hasta cuándo está abierto en el espacio actual; None si no lo está."""
+        ...
+
     async def pedir_confirmacion(
         self, persona: Persona, accion: Literal["borrar", "vaciar"] | None
     ) -> None:

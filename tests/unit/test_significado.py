@@ -18,11 +18,14 @@ from tests.unit.dobles_canal import CanalFalso, CatalogoFalso, RelojFalso
 PERSONA = Persona(uuid7(), uuid7(), "administrador")
 
 
-def test_los_trozos_llevan_el_nombre_y_tienen_tope() -> None:
-    texto = "\n\n".join(f"párrafo {n} " * 60 for n in range(60))
-    trozos = fragmentos("acta.pdf", "resumen", texto)
-    assert len(trozos) == 8 and all(t.startswith("acta.pdf\n") and len(t) <= 1600 for t in trozos)
+def test_rqf25_se_indexa_el_documento_entero_con_su_lugar() -> None:
+    texto = "\n".join(f"[página {n}]\n" + f"párrafo {n} " * 90 for n in range(1, 41))
+    trozos = fragmentos("acta.pdf", "De qué va", texto)
+    assert trozos[0] == "acta.pdf\nDe qué va"
+    assert trozos[-1].startswith("acta.pdf · página 40\n") and "párrafo 40" in trozos[-1]
+    assert len(trozos) == 41 and all(len(t) <= 1600 for t in trozos)
     assert fragmentos("a.jpg", "", "") == ["a.jpg"]
+    assert len(fragmentos("x.txt", "", "palabra " * 60_000)) == 200  # tope
 
 
 def test_solo_vale_lo_cercano_y_parecido_al_mejor() -> None:
@@ -66,6 +69,9 @@ class Vectores:
     def __init__(self, *fallos: ErrorDeIA) -> None:
         self.fallos = list(fallos)
         self.pedidos: list[tuple[str, str]] = []
+
+    async def vectorizar_varios(self, textos: Sequence[str], tarea: str) -> list[list[float]]:
+        return [await self.vectorizar(t, tarea) for t in textos]
 
     async def vectorizar(self, texto: str, tarea: str) -> list[float]:
         self.pedidos.append((texto, tarea))

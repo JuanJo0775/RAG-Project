@@ -22,6 +22,10 @@ class Vectorizador(Protocol):
         """`tarea`: documento o consulta."""
         ...
 
+    async def vectorizar_varios(self, textos: Sequence[str], tarea: str) -> list[list[float]]:
+        """Uno por texto y en su orden, con las menos llamadas posibles."""
+        ...
+
 
 class IndiceDeSignificado(Protocol):
     async def disponible(self) -> bool:

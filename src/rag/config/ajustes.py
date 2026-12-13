@@ -38,6 +38,7 @@ class AjustesIA:
     modelo: str  # transcribe, describe y resume
     verificador: str  # la segunda escucha que autoriza a borrar un audio
     organizar: str = field(default="", repr=False)  # su propia clave; si falta, la otra
+    tope_usd: float = 5.0  # gasto máximo al mes (DO-07)
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,15 @@ def _ia(entorno: Mapping[str, str]) -> AjustesIA | None:
         organizar=organizar or clave.strip(),
         modelo=entorno.get("RAG_IA_MODELO") or "gemini-flash-lite-latest",
         verificador=entorno.get("RAG_IA_VERIFICADOR") or "gemini-flash-latest",
+        tope_usd=_tope(entorno),
     )
+
+
+def _tope(entorno: Mapping[str, str]) -> float:
+    texto = (entorno.get("RAG_IA_TOPE_USD") or "5").strip()
+    if not texto.replace(".", "", 1).isdecimal():
+        raise ErrorDeConfiguracion("RAG_IA_TOPE_USD es un número de dólares, por ejemplo 5")
+    return float(texto)
 
 
 def _minutos(entorno: Mapping[str, str]) -> int:

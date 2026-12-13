@@ -8,6 +8,7 @@ from uuid import UUID
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import legible
 from rag.aplicacion.plantillas import Plantillas, es_plantilla
+from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.formato import esc
@@ -39,6 +40,7 @@ class PantallasDeInformes:
         documentos: Documentos,
         despertar: Callable[[], None] | None = None,
         plantillas: Plantillas | None = None,
+        presupuesto: Presupuesto | None = None,
     ) -> None:
         self._repo = repositorio
         self._hallar = hallar
@@ -48,6 +50,7 @@ class PantallasDeInformes:
         self._documentos = documentos
         self._despertar = despertar
         self._plantillas = plantillas
+        self._presupuesto = presupuesto
 
     async def pedir(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
         """Falso si no es un encargo: entonces es una consulta."""
@@ -81,6 +84,11 @@ class PantallasDeInformes:
             await self._repo.encargar(persona, mensaje.conversacion, escrito[:200], ids)
             cuantos = f"{len(ids)} archivo{'' if len(ids) == 1 else 's'}"
             texto = f"📝 Preparo el informe con {cuantos}. Te lo envío en un momento."
+            if self._presupuesto and await self._presupuesto.agotado():
+                texto = (
+                    f"📝 Encargado con {cuantos}, pero el tope de IA de este mes está agotado: "
+                    "lo haré el mes que viene. Si lo quieres ya, pide «… para mi IA»."
+                )
             await responder(self._canal, mensaje, texto)
             if self._despertar:
                 self._despertar()

@@ -34,6 +34,7 @@ from rag.aplicacion.pantallas_informes import PantallasDeInformes
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_preguntas import PantallasDePreguntas
 from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
@@ -120,6 +121,7 @@ class Pantallas:
         significado: PorSignificado | None = None,
         informes: RepositorioDeInformes | None = None,
         depuraciones: Depuraciones | None = None,
+        presupuesto: Presupuesto | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -142,6 +144,7 @@ class Pantallas:
         self._archivos = PantallasDeArchivos(
             catalogo, canal, reloj, interprete, self._paquete, significado
         )
+        self._presupuesto = presupuesto
         self._depuracion = (
             PantallasDeDepuracion(depuraciones, catalogo, canal, self._paquete, despertar)
             if depuraciones
@@ -158,6 +161,7 @@ class Pantallas:
                 documentos,
                 despertar,
                 plantillas,
+                presupuesto,
             )
             if informes and documentos
             else None
@@ -486,6 +490,8 @@ class Pantallas:
                 lineas.append(
                     f"Con doble copia caben unos {gb(actual.tamano_bytes // 2)} de archivos."
                 )
+        if persona.sistema and self._presupuesto:
+            lineas.append(f"🤖 IA este mes: {await self._presupuesto.resumen()}")
         if persona.sistema:  # las nubes son de todo el sistema, no del espacio de quien pregunta
             usado = await self._repositorio.usado()
             lineas.append("")

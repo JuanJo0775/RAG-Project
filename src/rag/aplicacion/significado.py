@@ -19,9 +19,16 @@ ESPERA = timedelta(minutes=15)
 
 
 class Significado:
-    def __init__(self, indice: IndiceDeSignificado, ia: Vectorizador, reloj: Reloj) -> None:
+    def __init__(
+        self,
+        indice: IndiceDeSignificado,
+        ia: Vectorizador,
+        reloj: Reloj,
+        consultas: Vectorizador | None = None,
+    ) -> None:
         self._indice = indice
         self._ia = ia
+        self._consultas = consultas or ia  # las preguntas de la persona no esperan al tope
         self._reloj = reloj
         self._hasta: datetime | None = None  # sin cupo: cuándo volver
 
@@ -52,7 +59,7 @@ class Significado:
         if not await self._indice.permitido(persona.espacio_id):  # DS-10
             return []
         try:
-            vector = await self._ia.vectorizar(texto[:300], "consulta")
+            vector = await self._consultas.vectorizar(texto[:300], "consulta")
         except ErrorDeIA:
             return []
         return cercanos(await self._indice.parecidos(persona, vector))

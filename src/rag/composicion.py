@@ -34,6 +34,7 @@ from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.depuracion import DepuracionesPostgres
 from rag.adaptadores.postgres.directorio import DirectorioPostgres
 from rag.adaptadores.postgres.espacios import EspaciosPostgres
+from rag.adaptadores.postgres.gasto import GastoPostgres
 from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
@@ -56,6 +57,7 @@ from rag.aplicacion.organizacion import Organizador
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
 from rag.aplicacion.significado import Significado
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
@@ -122,6 +124,7 @@ class _Lectura:
     organizar: IA | None = None  # también entiende las correcciones
     significado: Significado | None = None
     informes: InformesPostgres | None = None
+    presupuesto: Presupuesto | None = None
 
 
 def _analisis(
@@ -138,13 +141,14 @@ def _analisis(
     """Sin clave no se analiza nada: lo recibido queda en cola hasta que la haya."""
     if datos.ia is None:
         return _Lectura()
+    presupuesto = _presupuesto(datos, url, canal, reloj)
     ia = IAGemini(datos.ia.clave, cliente)
     analizador = Analizador(
         AnalisisPostgres(url),
         almacen,
         repositorio,
         cuentas,
-        ia,
+        IAContada(ia, presupuesto, detiene=True),
         canal,
         reloj,
         extraer_texto,
@@ -153,28 +157,32 @@ def _analisis(
         datos.ia.verificador,
     )
     propia = IAGemini(datos.ia.organizar, cliente)
+    de_fondo = IAContada(propia, presupuesto, detiene=True)
+    consultas = IAContada(propia, presupuesto, detiene=False)
     organizador = Organizador(
         organizacion,
-        propia,
+        de_fondo,
         canal,
         reloj,
         datos.ia.modelo,
         PreguntasPostgres(url),
         CorreccionesPostgres(url),
     )
-    significado = Significado(SignificadoPostgres(url), propia, reloj)
-    indexa = TrabajadorDeCola(significado, reloj, "significado")
+    significado = Significado(SignificadoPostgres(url), de_fondo, reloj, consultas)
+    tope = presupuesto.agotado
+    indexa = TrabajadorDeCola(significado, reloj, "significado", frenada=tope)
     # Solo se indexa lo ya organizado: al acabar de organizar, se indexa.
-    organiza = TrabajadorDeCola(organizador, reloj, "organizacion", indexa.despertar)
+    organiza = TrabajadorDeCola(organizador, reloj, "organizacion", indexa.despertar, tope)
     # Lo que se entiende puede completar un contexto: al acabar, se mira si ya se organiza.
-    entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar)
+    entiende = TrabajadorDeCola(analizador, reloj, "analisis", organiza.despertar, tope)
 
     informes = InformesPostgres(url)
     plantillas = Plantillas(CatalogoPostgres(url), AccesoExternoPostgres(url).fuentes)
     informa = TrabajadorDeCola(
-        Informador(informes, propia, Word(), almacen, canal, reloj, datos.ia.modelo, plantillas),
+        Informador(informes, de_fondo, Word(), almacen, canal, reloj, datos.ia.modelo, plantillas),
         reloj,
         "informes",
+        frenada=tope,
     )
 
     def despertar() -> None:
@@ -187,10 +195,21 @@ def _analisis(
         despertar,
         (entiende.ejecutar, organiza.ejecutar, indexa.ejecutar, informa.ejecutar),
         (ia.cerrar, propia.cerrar),
-        propia,
+        consultas,
         significado,
         informes,
+        presupuesto,
     )
+
+
+def _presupuesto(datos: AjustesRecepcion, url: str, canal: Canal, reloj: Reloj) -> Presupuesto:
+    """El tope de IA es de todo el sistema y avisa a su administración."""
+    assert datos.ia is not None  # noqa: S101 - quien llama ya lo comprobó
+
+    async def avisar(texto: str) -> None:
+        await canal.enviar(datos.admin, texto)
+
+    return Presupuesto(GastoPostgres(url), reloj, datos.ia.tope_usd, avisar)
 
 
 def _cierre_de_envio(
@@ -286,6 +305,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         significado=lectura.significado,
         informes=lectura.informes,
         documentos=Word(),
+        presupuesto=lectura.presupuesto,
         depuraciones=DepuracionesPostgres(url),
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,

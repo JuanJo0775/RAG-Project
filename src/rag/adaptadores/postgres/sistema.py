@@ -880,6 +880,25 @@ async def cerrar_depuracion(
     return True
 
 
+async def copias_por_verificar(url: str, antes: datetime) -> list[tuple[Any, ...]]:
+    """Las que más llevan sin mirarse; por vez, la sexagésima parte (todas en dos meses)."""
+    return await _todas(
+        url,
+        "SELECT espacio_id, archivo_id, cuenta, objeto, huella_cifrada, tamano FROM copia"
+        " WHERE verificada_en < %s ORDER BY verificada_en"
+        " LIMIT greatest((SELECT count(*) / 60 + 1 FROM copia), 1)",
+        (antes,),
+    )
+
+
+async def marcar_verificada(url: str, archivo_id: UUID, cuenta: str, cuando: datetime) -> None:
+    await _una(
+        url,
+        "UPDATE copia SET verificada_en = %s WHERE archivo_id = %s AND cuenta = %s",
+        (cuando, archivo_id, cuenta),
+    )
+
+
 async def proxima_depuracion(url: str) -> datetime | None:
     fila = await _una(
         url,

@@ -44,9 +44,10 @@ async def empaquetar(
             es_foto = categoria("documento", fuente.nombre) == "foto"
             carpeta = "evidencias" if es_foto else "fuentes"
             fecha = f"{fuente.fecha.isoformat()}_" if fuente.fecha else ""
-            dentro = f"{carpeta}/{fecha}{seguro(fuente.nombre)}"
+            suyo = seguro(fuente.nombre).replace(";", ",")  # va también en el índice
+            dentro = f"{carpeta}/{fecha}{suyo}"
             if dentro in usados:
-                dentro = f"{carpeta}/{numero}_{fecha}{seguro(fuente.nombre)}"
+                dentro = f"{carpeta}/{numero}_{fecha}{suyo}"
             usados.add(dentro)
             comprimido.write(original, dentro)
             with original.open("rb") as abierto:
@@ -57,7 +58,7 @@ async def empaquetar(
                     fuente.archivo_id,
                     huella,
                     fuente.fecha or "",
-                    _celda(fuente.titulo),
+                    celda(fuente.titulo),
                     f"[{numero}]",
                 ]
             )
@@ -66,6 +67,7 @@ async def empaquetar(
     return None if destino.stat().st_size > TOPE_POR_ENVIO else faltan
 
 
-def _celda(texto: str) -> str:
-    """Que una hoja de cálculo no lo tome por fórmula."""
-    return f"'{texto}" if texto.startswith(("=", "+", "-", "@")) else texto
+def celda(texto: str) -> str:
+    """Que una hoja de cálculo no lo tome por fórmula, tampoco al separar por «;»."""
+    limpio = " ".join(texto.split()).replace(";", ",")
+    return f"'{limpio}" if limpio.startswith(("=", "+", "-", "@")) else limpio

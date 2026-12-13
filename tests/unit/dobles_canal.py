@@ -9,6 +9,7 @@ from uuid import UUID, uuid7
 
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import llano
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
@@ -207,6 +208,10 @@ class CatalogoFalso:
         self.en_espera = 0
         self.contenido: dict[UUID, Detalle] = {}
         self.temas_: dict[UUID, set[UUID]] = {}
+        self.datos: list[Afirmacion] = []
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        return self.datos
 
     async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
         return self.temas_

@@ -5,6 +5,7 @@ from uuid import UUID
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import formas
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.persona import Persona
 
 
@@ -60,6 +61,16 @@ class CatalogoPostgres:
                 " AND r.estado <> 'rechazada' GROUP BY v.archivo_id"
             )
             return {fila[0]: set(fila[1]) for fila in await cursor.fetchall()}
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT a.asunto, a.atributo, a.valor, a.vigencia, v.archivo_id, e.titulo"
+                " FROM afirmacion a JOIN elemento e ON e.id = a.elemento_id"
+                " JOIN version v ON v.elemento_id = e.id AND v.numero = 1"
+                " WHERE a.vigencia <> 'descartada' ORDER BY a.creada, a.id"
+            )
+            return [Afirmacion(*fila) for fila in await cursor.fetchall()]
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
         """Por lo que dice dentro, su título o los temas con que se relaciona."""

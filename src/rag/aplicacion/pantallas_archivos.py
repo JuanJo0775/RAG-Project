@@ -10,6 +10,7 @@ from uuid import UUID
 
 from rag.aplicacion.interprete import Interprete
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
+from rag.aplicacion.pantallas_preguntas import legible
 from rag.aplicacion.respuesta import responder
 from rag.dominio.archivo import Guardado, categoria
 from rag.dominio.busqueda import (
@@ -21,6 +22,7 @@ from rag.dominio.busqueda import (
     interpretar,
     recientes,
 )
+from rag.dominio.consulta_de_datos import buscar_dato, es_pregunta
 from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.organizacion import fecha_legible
@@ -172,6 +174,27 @@ class PantallasDeArchivos:
         titulo = negrita(f"📅 {_nombre_de_mes(clave).capitalize()}") + f" · {len(lista)}"
         await self._decir(mensaje, titulo, tuple(filas))
 
+    async def _responder_dato(self, persona: Persona, mensaje: Mensaje, escrito: str) -> bool:
+        """Con el valor vigente y de dónde sale (RQF-30); si no se sabe, se busca."""
+        hallado = buscar_dato(escrito, await self._catalogo.afirmaciones(persona))
+        if hallado is None:
+            return False
+        vigentes = hallado.vigentes
+        lineas = [f"💬 {negrita(vigentes[0].asunto.capitalize())}"]
+        if len({a.valor for a in vigentes}) > 1:
+            lineas.append("⚠️ Las fuentes no coinciden:")
+        lineas += [f"• {esc(legible(a.valor))} — según «{esc(a.titulo)}»" for a in vigentes]
+        lineas += [
+            f"Antes: {esc(legible(a.valor))} («{esc(a.titulo)}»)" for a in hallado.anteriores[-2:]
+        ]
+        fuentes = {a.archivo_id: a.titulo for a in vigentes}
+        filas = tuple(
+            (Boton(f"📄 {titulo[:40]}", f"ver:{archivo.hex}"),)
+            for archivo, titulo in list(fuentes.items())[:SUELTOS]
+        )
+        await self._decir(mensaje, "\n".join(lineas), filas)
+        return True
+
     async def _contenido(self, persona: Persona, palabras: Sequence[str]) -> dict[str, set[UUID]]:
         return {p: await self._catalogo.con_palabra(persona, p) for p in palabras}
 
@@ -196,6 +219,8 @@ class PantallasDeArchivos:
         return hallados, notas
 
     async def buscar(self, persona: Persona, mensaje: Mensaje, escrito: str) -> None:
+        if es_pregunta(escrito) and await self._responder_dato(persona, mensaje, escrito):
+            return
         hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
         consulta = interpretar(escrito, hoy)
         if consulta.vacia:

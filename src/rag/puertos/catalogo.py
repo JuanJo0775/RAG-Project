@@ -4,6 +4,7 @@ from typing import Protocol
 from uuid import UUID
 
 from rag.dominio.archivo import Detalle, Guardado
+from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.persona import Persona
 
 
@@ -19,6 +20,10 @@ class Catalogo(Protocol):
         ...
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...
+
+    async def afirmaciones(self, persona: Persona) -> list[Afirmacion]:
+        """Los datos que afirman los documentos, sin los descartados."""
+        ...
 
     async def con_palabra(self, persona: Persona, palabra: str) -> set[UUID]:
         """Los originales que dicen esa palabra, por dentro, en su título o en sus temas."""

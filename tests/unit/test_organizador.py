@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid7
 
+import pytest
+
 from rag.aplicacion.organizacion import INTENTOS_MAXIMOS, Organizador, _descripciones
 from rag.dominio.evolucion import DatoPrevio, DocumentoPrevio
 from rag.dominio.organizacion import Catalogo, Dimension, Entidad
@@ -407,3 +409,14 @@ def test_rqf84_una_nota_solo_describe_archivos_que_llegaron_antes() -> None:
     assert _descripciones(respuesta, material) == {"n2": ("n1",)}
     ajena = {"elementos": [{"id": "n1", "describe": ["n2"]}, "x", {"id": "n2", "describe": "n1"}]}
     assert _descripciones(ajena, material) == {} and _descripciones([], material) == {}
+
+
+def test_rqf14_un_aviso_que_no_se_entrega_queda_anotado(caplog: pytest.LogCaptureFixture) -> None:
+    repo, canal = Repositorio(FOTO), CanalFalso()
+    canal.sin_entrega = {"100"}
+    ia = IAFalsa({"elementos": [_propuesta("n1", "Taller de lectura")]})
+    organizador = Organizador(repo, ia, canal, RelojFalso(), "modelo-x")
+    asyncio.run(organizador.procesar_pendientes())
+    [anotado] = [r for r in caplog.records if r.message == "aviso_no_entregado"]
+    assert anotado.__dict__["motivo"] == "sin entrega"
+    assert repo.registro is not None and repo.reintentos == []  # lo organizado queda

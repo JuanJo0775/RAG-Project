@@ -22,5 +22,6 @@ entero desde el bot.
 ## Consecuencias
 
 - Hay que copiar una dirección de la barra del navegador: un paso raro, pero sin registrar nada.
+- El código de Box dura unos 30 segundos: la página lo avisa antes de abrir el enlace.
 - Un proceso de rclone queda escuchando dentro del servidor como mucho 10 minutos, uno a la vez.
 - Si rclone cambia su aplicación de Box o la retira, queda la vía de la aplicación propia.

@@ -1,7 +1,7 @@
 """Arma el documento que pide un chat conectado, con las fotos pegadas (ADR-048).
 
 El chat no puede descargar los originales: lo hace el sistema, que solo usa lo que ese chat ya puede
-leer. El documento llega al bot de la persona y queda media hora en un enlace.
+leer. El documento se entrega en el chat, con un enlace de media hora; al bot, solo si ella lo pide.
 """
 
 import asyncio
@@ -67,7 +67,9 @@ class Redactor:
             destino = carpeta / nombre
             await asyncio.to_thread(self._documentos.libre, documento, fuentes, imagenes, destino)
             contenido = await asyncio.to_thread(destino.read_bytes)
-            chat = await self._conversacion(persona.usuario_id)
+            chat = None
+            if documento.al_bot:
+                chat = await self._conversacion(persona.usuario_id)
             if chat:
                 pie = f"🤖 «{documento.titulo[:200]}», armado desde tu chat de IA."
                 await self._enviar(chat, destino, nombre, pie)
@@ -76,9 +78,12 @@ class Redactor:
         self._hechos[ficha] = (contenido, nombre, secreto.datos["clave"], vence)
         while len(self._hechos) > EN_MEMORIA:
             self._hechos.popitem(last=False)
-        dicho = [f"Listo: «{nombre}». Descárgalo (30 minutos): {self._base}/documento/{ficha}"]
-        if chat:
-            dicho.append("También le llegó a la persona en su bot.")
+        dicho = [
+            f"Listo: «{nombre}». Dale a la persona este enlace para descargarlo (vale 30 minutos): "
+            f"{self._base}/documento/{ficha}"
+        ]
+        if documento.al_bot:
+            dicho.append("También le llegó a su bot." if chat else "No pude enviarlo a su bot.")
         if faltan:
             dicho.append(f"No pude poner estas imágenes: {', '.join(faltan)}. Díselo.")
         return "\n".join(dicho)

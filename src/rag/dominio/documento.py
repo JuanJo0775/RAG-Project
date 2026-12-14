@@ -52,6 +52,7 @@ class Documento:
     bloques: tuple[Bloque, ...]
     fuentes: tuple[str, ...] = ()
     estilo: Estilo = POR_DEFECTO
+    al_bot: bool = False  # el informe se entrega en el chat; al bot solo si ella lo pide
 
 
 def _texto(valor: object, largo: int = LARGO_DE_TEXTO) -> str:
@@ -134,4 +135,6 @@ def leer_documento(datos: Mapping[str, Any]) -> Documento:
         raise ValueError("demasiadas imágenes")
     formato = "word" if datos.get("formato") in ("word", "docx") else "pdf"
     fuentes = tuple(_texto(f, 64) for f in _lista(datos.get("fuentes"))[:100])
-    return Documento(titulo, formato, leidos, fuentes, _estilo(datos.get("estilo")))
+    estilo = _estilo(datos.get("estilo"))
+    al_bot = datos.get("enviar_al_bot") is True
+    return Documento(titulo, formato, leidos, fuentes, estilo, al_bot)

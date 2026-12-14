@@ -111,10 +111,11 @@ PROPONER = {
 CREAR = {
     "name": "crear_documento",
     "description": "El sistema arma el Word o PDF con las fotos guardadas PEGADAS (tú no puedes "
-    "descargarlas), lo envía al bot de la persona y da un enlace. Úsalo cuando el documento "
-    "lleve fotos o imágenes de lo guardado, o ella quiera el estilo por defecto. Primero lee "
-    "las fuentes; en los textos cita con [n] según el orden de 'fuentes'. 'estilo' solo si ella "
-    "pide otro. Una imagen dentro de un ZIP o Word se elige con 'dentro' (nombre o número).",
+    "descargarlas) y devuelve un enlace de descarga: dáselo a la persona. Úsalo cuando el "
+    "documento lleve fotos o imágenes de lo guardado, o ella quiera el estilo por defecto. "
+    "Primero lee las fuentes; en los textos cita con [n] según el orden de 'fuentes'. 'estilo' "
+    "solo si ella pide otro y 'enviar_al_bot' solo si lo quiere también en su bot. Una imagen "
+    "dentro de un ZIP o Word se elige con 'dentro' (nombre o número).",
     "inputSchema": {
         "type": "object",
         "properties": {
@@ -142,6 +143,7 @@ CREAR = {
                 },
             },
             "fuentes": {"type": "array", "items": _ID},
+            "enviar_al_bot": {"type": "boolean"},
             "estilo": {
                 "type": "object",
                 "properties": {

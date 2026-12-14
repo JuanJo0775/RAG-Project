@@ -26,6 +26,7 @@ registro = logging.getLogger(__name__)
 IMAGENES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff")
 LADO_MAXIMO = 1600  # puntos: se ve bien impreso y no infla el archivo
 PESO_MAXIMO = 25 * 1024 * 1024
+PIXELES_MAXIMOS = 64_000_000  # lo que se abre en memoria no lo dice el peso del archivo
 ANCHO_A4, ALTO_A4 = 210.0, 297.0
 
 
@@ -36,6 +37,9 @@ def preparar_imagen(origen: Path, dentro: str, destino: Path) -> bool:
         if datos is None:
             return False
         with Image.open(BytesIO(datos)) as abierta:
+            if abierta.width * abierta.height > PIXELES_MAXIMOS:
+                return False
+            abierta.draft("RGB", (LADO_MAXIMO, LADO_MAXIMO))  # un JPEG se lee ya reducido
             foto = ImageOps.exif_transpose(abierta).convert("RGB")
             foto.thumbnail((LADO_MAXIMO, LADO_MAXIMO))
             foto.save(destino, "JPEG", quality=85)

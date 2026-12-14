@@ -89,8 +89,9 @@ tus archivos se guarda en la base de datos, separado de los originales cifrados.
 <h2>Chats de inteligencia artificial que conectes</h2>
 <p>Si conectas tu propio chat (Claude, ChatGPT u otro), o subes a uno el archivo de fuentes, ese
 chat lee lo guardado en ese espacio y <strong>lo que lee pasa a la empresa que lo ofrece</strong>,
-con sus propias condiciones. Solo puede leer, nunca cambiar ni borrar; no recibe nada marcado como
-sensible; y el acceso se quita cuando quieras desde el bot.</p>
+con sus propias condiciones. No puede cambiar ni borrar nada por sí solo: como mucho propone un
+cambio, que se hace únicamente si tú lo confirmas en el bot. No recibe nada marcado como sensible, y
+el acceso se quita cuando quieras desde el bot.</p>
 
 <h2>Conservación y derechos</h2>
 <p>La información se conserva hasta que se pida borrarla. Cada persona puede pedir conocer, corregir

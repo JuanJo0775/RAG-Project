@@ -23,8 +23,9 @@ NOMBRE = "cuentas"
 RETIRO = "retiro"  # cuáles están saliendo y cuáles se quitaron (ADR-051)
 MARCA = "rag_conectada = 1"  # distingue lo conectado desde el bot de lo que trae la semilla
 # Lo que rclone necesita de cada proveedor, además del usuario y la clave.
-SECCIONES = {"koofr": ("type = koofr", "provider = koofr")}
-CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9}
+SECCIONES = {"koofr": ("type = koofr", "provider = koofr"), "mega": ("type = mega",)}
+CAMPO_DE_CLAVE = {"koofr": "password", "mega": "pass"}
+CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9, "mega": 20 * 10**9}
 LIMITE_S = 90
 
 Correr = Callable[[list[str], str], Awaitable[str]]
@@ -52,7 +53,7 @@ def _seccion(datos: dict[str, Any]) -> str:
         MARCA,
         *SECCIONES[datos["proveedor"]],
         f"user = {datos['usuario']}",
-        f"password = {datos['clave']}",
+        f"{CAMPO_DE_CLAVE[datos['proveedor']]} = {datos['clave']}",
     )
     return "\n".join(lineas) + "\n"
 

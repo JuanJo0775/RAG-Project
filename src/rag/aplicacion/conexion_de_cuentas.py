@@ -15,7 +15,7 @@ from rag.puertos.cuenta import Conector, CuentaDeAlmacen, ErrorDeCuenta
 from rag.puertos.reloj import Reloj
 
 # Una sola cuenta por proveedor: no se suman cupos con varias (soul, ADR-006).
-PROVEEDORES = {"koofr": "Koofr", "telegram": "Telegram"}
+PROVEEDORES = {"koofr": "Koofr", "mega": "MEGA", "telegram": "Telegram"}
 VIGENCIA = timedelta(minutes=10)
 INTENTOS = 5
 LARGO = 200

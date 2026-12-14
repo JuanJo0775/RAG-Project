@@ -12,7 +12,7 @@ from uuid import UUID
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import NoRecuperable
 from rag.aplicacion.pantallas_paquete import Originales, seguro
-from rag.aplicacion.plantillas import Plantillas, enmarcar
+from rag.aplicacion.plantillas import ESTILO, PASOS, Plantillas, enmarcar
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import llano, recientes
 from rag.dominio.fragmentos import mejores, partir_contenidos
@@ -209,11 +209,13 @@ class Lectura:
     async def formatos(self, persona: Persona, nombre: str = "") -> dict[str, Any]:
         """Sin nombre, las que hay; con nombre, lo que pide esa plantilla."""
         if not nombre:
-            return {"plantillas": await self.plantillas.nombres(persona)}
+            nombres = await self.plantillas.nombres(persona)
+            return {"plantillas": nombres, "como_hacerlo": PASOS, "estilo": ESTILO}
         plantilla = await self.plantillas.hallar(persona, nombre)
         if plantilla is None:
             raise NoEncontrado
-        return asdict(plantilla) | {"instrucciones": enmarcar(plantilla)}
+        dicho = {"instrucciones": enmarcar(plantilla), "como_hacerlo": PASOS, "estilo": ESTILO}
+        return asdict(plantilla) | dicho
 
     async def documento(
         self, persona: Persona, consulta: str, formato: str = ""
@@ -221,7 +223,8 @@ class Lectura:
         """Un texto para subir a cualquier chat, con sus fuentes y cómo citarlas."""
         fuentes, anteriores, ocultos = await self._encontrados(persona, consulta)
         fuentes = [f for f in fuentes if not formato or "plantilla" not in llano(f.titulo)]
-        lineas = ["# Fuentes", "", f"Pedido: {consulta or 'lo más reciente'}", "", REGLAS, ""]
+        pedido = f"Pedido: {consulta or 'lo más reciente'}"
+        lineas = ["# Fuentes", "", pedido, "", REGLAS, "", ESTILO, ""]
         if formato and (plantilla := await self.plantillas.hallar(persona, formato)):
             lineas += [f"## Formato: {plantilla.nombre}", "", enmarcar(plantilla), ""]
         if avisos := await self._avisos(persona, fuentes):

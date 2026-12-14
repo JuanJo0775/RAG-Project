@@ -98,6 +98,7 @@ def test_rqf83_box_se_conecta_desde_el_celular() -> None:
             assert 'value="empezar"' in inicio.text and "rclone authorize" not in inicio.text
             paso = await web.post(f"/cuenta/{ficha}", data={"paso": "empezar"})
             assert "https://app.box.com/" in paso.text and 'name="direccion"' in paso.text
+            assert "30 segundos" in paso.text  # lo que dura el código de Box
             sin = await web.post(f"/cuenta/{ficha}", data={"direccion": "s3cr3t"})
             assert "No encontré" in sin.text and "s3cr3t" not in sin.text
             fin = await web.post(

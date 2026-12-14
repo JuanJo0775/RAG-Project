@@ -3,10 +3,10 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from rag.adaptadores.postgres.comunes import anotar_evento
+from rag.adaptadores.postgres.comunes import DICHO_DE, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
-from rag.dominio.busqueda import formas
+from rag.dominio.busqueda import formas, llano
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.mensaje import Adjunto
 from rag.dominio.persona import Persona
@@ -69,7 +69,8 @@ class CatalogoPostgres:
     async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "SELECT t.adjunto, r.texto FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
+                "SELECT t.adjunto, CASE WHEN r.reservado THEN '' ELSE r.texto END"
+                " FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
                 " JOIN archivo a ON a.id = t.archivo_id WHERE t.archivo_id = %s"
                 " AND t.estado = 'hecha' AND a.descartado_en IS NULL AND a.depurado_en IS NULL"
                 " ORDER BY r.fecha DESC LIMIT 1",
@@ -96,9 +97,10 @@ class CatalogoPostgres:
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "SELECT coalesce(n.resumen, ''), coalesce(n.texto, ''),"
+                "SELECT coalesce(n.resumen, ''), coalesce(n.texto, ''),"  # noqa: S608 - textos fijos
                 " a.descartado_en IS NOT NULL, coalesce((SELECT e.sensible FROM version v"
-                " JOIN elemento e ON e.id = v.elemento_id WHERE v.archivo_id = a.id), false)"
+                " JOIN elemento e ON e.id = v.elemento_id WHERE v.archivo_id = a.id), false),"
+                f" coalesce({DICHO_DE.format(columna='id')}, '')"
                 " FROM archivo a"
                 " LEFT JOIN analisis n ON n.archivo_id = a.id WHERE a.id = %s",
                 (archivo_id,),
@@ -166,4 +168,16 @@ class CatalogoPostgres:
                 " || coalesce(d.llano, ''), p) > 0",
                 (list(formas(palabra)),),
             )
-            return {fila[0] for fila in await cursor.fetchall()}
+            halladas = {fila[0] for fila in await cursor.fetchall()}
+            # Lo dicho no tiene forma llana guardada: se compara aquí.
+            cursor = await c.execute(
+                "SELECT t.archivo_id, r.texto FROM tarea t"
+                " JOIN recepcion r ON r.id = t.recepcion_id"
+                " WHERE t.archivo_id IS NOT NULL AND r.texto <> ''"
+            )
+            buscadas = formas(palabra)
+            return halladas | {
+                archivo
+                for archivo, dicho in await cursor.fetchall()
+                if any(forma in llano(dicho) for forma in buscadas)
+            }

@@ -30,21 +30,28 @@ APLICACIONES = {
     "un <b>ID de cliente de OAuth</b> de tipo <b>Aplicación web</b> y pega abajo, en «URI de "
     "redireccionamiento autorizados», la dirección de vuelta; 4) copia aquí su ID y su secreto. "
     "Si Google avisa que la aplicación no está verificada, es la tuya: entra en Configuración "
-    "avanzada y continúa.",
+    "avanzada y continúa. Si ya tienes una credencial de tipo <b>Aplicación de escritorio</b>, "
+    "sirve sin registrar ninguna dirección: usa el segundo botón.",
     "box": "En app.box.com/developers/console, en orden: 1) crea una aplicación propia "
     "(<i>Custom App</i>) con <b>autenticación de usuario (OAuth 2.0)</b>; 2) en la pestaña "
     "<i>Configuration</i> pega la dirección de vuelta y marca el permiso de leer <b>y "
     "escribir</b> archivos; 3) toca <b>Save Changes</b>; 4) copia aquí el Client ID y el Client "
     "Secret (Box puede pedir verificación en dos pasos para mostrarlo).",
 }
-SIN_APLICACION = (
-    "<h2>Sin crear una aplicación</h2>"
-    "<p>En un computador con <a href='https://rclone.org/downloads/'>rclone</a>, ejecuta "
-    '<code>rclone authorize "box"</code>, entra con la cuenta y pega aquí todo lo que '
-    "imprime.</p>{aviso}"
+PEGAR = (
+    "<p><b>1.</b> Abre <a href='{destino}' target='_blank' rel='noreferrer'>este enlace</a> "
+    "y concede el acceso.</p>"
+    "<p><b>2.</b> Al final verás una página que <b>no carga</b> (su dirección empieza por "
+    "127.0.0.1). Es lo esperado: copia la dirección completa de la barra del navegador.</p>"
+    "<p><b>3.</b> Vuelve aquí y pégala.</p>{aviso}"
     '<form method=post action="/cuenta/{ficha}">'
-    '<label>Permiso<textarea name="permiso" rows="6" required autocomplete="off"></textarea>'
-    "</label><button>Conectar</button></form>"
+    '<label>Dirección<textarea name="direccion" rows="4" required autocomplete="off">'
+    "</textarea></label><button>Conectar</button></form>"
+)
+EMPEZAR = (
+    "<h2>Desde aquí, sin crear nada</h2>{aviso}"
+    '<form method=post action="/cuenta/{ficha}">'
+    '<button name="paso" value="empezar">Empezar</button></form>'
     "<h2>Con tu propia aplicación</h2>"
 )
 VENCIDO = (
@@ -84,42 +91,69 @@ class PaginaDeCuentas:
         )
 
     async def _con_permiso(self, pedido: Request, ficha: str, proveedor: str) -> Response:
-        aviso = sobre_el_permiso = ""
+        aviso = ""
         if pedido.method == "POST":
             datos = await formulario(pedido)
-            if "permiso" in datos:
-                hecho = await self._conexion.pegar(ficha, datos["permiso"])
-                if hecho == "lista":
-                    return pagina(LISTA.format(PROVEEDORES[proveedor]))
-                if hecho == "vencido":
-                    return pagina(VENCIDO, 404)
-                sobre_el_permiso = '<p class="aviso">No pude entrar con ese permiso.</p>'
-                return self._formulario_con_permiso(ficha, proveedor, "", sobre_el_permiso)
+            if "direccion" in datos:
+                return await self._pegada(ficha, proveedor, datos["direccion"])
+            if datos.get("paso") == "empezar":
+                destino = await self._conexion.pedir_sin_aplicacion(ficha)
+                if destino:
+                    return self._para_pegar(ficha, proveedor, destino)
+                return self._formulario_con_permiso(
+                    ficha, proveedor, '<p class="aviso">No pude empezar. Intenta otra vez.</p>'
+                )
+            pegando = datos.get("modo") == "escritorio"
             direccion = self._conexion.autorizar(
-                ficha, datos.get("cliente", ""), datos.get("secreto", "")
+                ficha, datos.get("cliente", ""), datos.get("secreto", ""), pegando
             )
             if direccion:
+                if pegando:
+                    return self._para_pegar(ficha, proveedor, direccion)
                 return RedirectResponse(direccion, 303, headers=SIN_CACHE)
             aviso = '<p class="aviso">Faltan el ID o el secreto.</p>'
-        return self._formulario_con_permiso(ficha, proveedor, aviso, sobre_el_permiso)
+        return self._formulario_con_permiso(ficha, proveedor, aviso)
 
-    def _formulario_con_permiso(
-        self, ficha: str, proveedor: str, aviso: str, sobre_el_permiso: str
-    ) -> Response:
-        # Google no: la aplicación compartida de rclone se queda sin cuota.
-        pegar = ""
-        if proveedor == "box":
-            pegar = SIN_APLICACION.format(aviso=sobre_el_permiso, ficha=escape(ficha))
+    def _para_pegar(self, ficha: str, proveedor: str, destino: str, aviso: str = "") -> Response:
+        return pagina(
+            f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b>.</p>"
+            + PEGAR.format(destino=escape(destino), ficha=escape(ficha), aviso=aviso)
+        )
+
+    async def _pegada(self, ficha: str, proveedor: str, direccion: str) -> Response:
+        hecho = await self._conexion.pegar_direccion(ficha, direccion)
+        if hecho == "lista":
+            return pagina(LISTA.format(PROVEEDORES[proveedor]))
+        if hecho == "vencido":
+            return pagina(VENCIDO, 404)
+        aviso = (
+            "No pude conectar con esa dirección. Vuelve a empezar."
+            if hecho == "otra"
+            else "No encontré el permiso en lo que pegaste: copia la dirección completa. "
+            "Si no la tienes, vuelve a empezar."
+        )
+        return self._formulario_con_permiso(ficha, proveedor, f'<p class="aviso">{aviso}</p>')
+
+    def _formulario_con_permiso(self, ficha: str, proveedor: str, aviso: str) -> Response:
+        empezar, escritorio = "", ""
+        if self._conexion.admite_sin_aplicacion(ficha):
+            empezar = EMPEZAR.format(ficha=escape(ficha), aviso=aviso)
+            aviso = ""
+        if proveedor == "google":
+            escritorio = (
+                '<button name="modo" value="escritorio">Autorizar con credencial de '
+                "escritorio</button>"
+            )
         return pagina(
             f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b> para guardar ahí.</p>"
-            f"{pegar}<p>{APLICACIONES[proveedor]}</p>"
+            f"{empezar}<p>{APLICACIONES[proveedor]}</p>"
             f"<p>Dirección de vuelta (URI de redirección) que debes registrar:<br>"
             f"<code>{escape(self._conexion.vuelta)}</code></p>{aviso}"
             f'<form method=post action="/cuenta/{escape(ficha)}">'
             '<label>ID de cliente<input name="cliente" required autocomplete="off"></label>'
             '<label>Secreto del cliente<input name="secreto" type="password" required '
             'autocomplete="off"></label>'
-            "<button>Autorizar</button></form>"
+            f"<button>Autorizar</button>{escritorio}</form>"
         )
 
     async def _cuenta(self, pedido: Request) -> Response:

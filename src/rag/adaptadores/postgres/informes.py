@@ -8,15 +8,20 @@ from psycopg.types.json import Jsonb
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
+from rag.adaptadores.postgres.comunes import DICHO_PARA_IA
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.informe import Fuente
 from rag.dominio.persona import Persona
 from rag.puertos.informes import Encargo, Material
 
 # Lo que puede ir a la IA: entendido y nunca sensible, ni ahora ni cuando se guardó (DS-10).
+_DICHO = DICHO_PARA_IA.format(columna="archivo_id")
+# Solo se unen textos fijos; los valores van aparte.
 _FUENTES = (
-    "SELECT a.archivo_id, coalesce(el.titulo, a.nombre), el.fecha, a.nombre,"
-    " a.resumen || chr(10) || a.texto, coalesce(el.sensible, false)"
+    "SELECT a.archivo_id, coalesce(el.titulo, a.nombre), el.fecha, a.nombre,"  # noqa: S608
+    " a.resumen || chr(10) || a.texto || coalesce(chr(10) || "
+    + _DICHO
+    + ", ''), coalesce(el.sensible, false)"
     " FROM analisis a LEFT JOIN version v ON v.archivo_id = a.archivo_id"
     " LEFT JOIN elemento el ON el.id = v.elemento_id"
     " WHERE a.archivo_id = ANY(%s) AND a.estado = 'hecha' ORDER BY el.fecha, a.nombre"

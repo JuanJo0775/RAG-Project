@@ -103,9 +103,8 @@ después de la depuración; las filas del espacio ya no existen en la base.
 **Telegram** se enlaza igual, con un canal privado y un código; solo guarda segundas copias (ADR-050).
 **Google Drive, Box y MEGA** también (ADR-052): en una instalación nueva se puede omitir
 `RAG_RCLONE_CONFIG` y conectar todas desde el bot.
-Si Box no deja crear la aplicación, su página también acepta el permiso que imprime
-`rclone authorize "box"` en un computador (en el repositorio:
-`.herramientas\rclone.exe authorize box`, tras `scripts/instalar-rclone.ps1`).
+**Box** se conecta sin crear nada: en su página, «Empezar», conceder el acceso y pegar la dirección en
+la que queda el navegador (ADR-054). **Google** admite lo mismo con una credencial de escritorio.
 
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si una cuenta deja
 de dejar entrar (contraseña o permiso vencidos), se arregla en el bot con «🔑 Volver a entrar»: se

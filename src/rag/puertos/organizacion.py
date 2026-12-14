@@ -94,6 +94,12 @@ class Pregunta:
 
 
 @dataclass(frozen=True)
+class Ligada:
+    archivo_id: UUID
+    texto: str
+
+
+@dataclass(frozen=True)
 class Registro:
     fichas: tuple[Ficha, ...]
     entidades: tuple[Entidad, ...] = ()
@@ -102,6 +108,7 @@ class Registro:
     preguntas: tuple[Pregunta, ...] = ()  # al volver de registrar, solo las que se abrieron
     notas: tuple[str, ...] = ()  # lo que cambió sin preguntar, para el aviso
     avisos: tuple[str, ...] = ()  # lo que cambió en cómo trabaja, no en un archivo concreto
+    ligadas: tuple[Ligada, ...] = ()  # textos que hablan de un archivo del mismo envío
 
 
 class RepositorioDeOrganizacion(Protocol):

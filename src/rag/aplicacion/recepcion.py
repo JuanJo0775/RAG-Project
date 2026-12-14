@@ -92,6 +92,8 @@ class Recepcion:
         guardable, adjuntos = mensaje, mensaje.adjuntos
         if mensaje.texto and await self._pantallas.esperando_codigo(persona):
             guardable = replace(mensaje, texto="")  # un código nunca se guarda (RNF-49)
+        elif await self._pantallas.sobre_un_archivo(persona, mensaje):
+            guardable = replace(mensaje, texto="")  # queda junto al archivo
         elif (nota := await self._pantallas.nota(persona, mensaje)) is not None:
             guardable, adjuntos = replace(mensaje, texto=""), (nota,)  # su texto va cifrado
         if adjuntos:

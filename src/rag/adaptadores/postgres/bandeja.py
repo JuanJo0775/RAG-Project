@@ -116,7 +116,9 @@ class BandejaPostgres:
             limites = await self._limites(c, persona.espacio_id) if adjuntos else None
             nueva = await c.execute(
                 "INSERT INTO recepcion (id, espacio_id, usuario_id, canal, conversacion,"
-                " mensaje, texto, fecha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+                " mensaje, texto, fecha, reservado) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
+                # Escrito con el espacio sensible: no irá a ninguna IA (DS-10).
+                " (SELECT sensible FROM espacio WHERE id = %s))"
                 " ON CONFLICT (canal, conversacion, mensaje, fecha) DO NOTHING",
                 (
                     recepcion_id,
@@ -127,6 +129,7 @@ class BandejaPostgres:
                     mensaje.id,
                     mensaje.texto,
                     mensaje.fecha,
+                    persona.espacio_id,
                 ),
             )
             if not nueva.rowcount:

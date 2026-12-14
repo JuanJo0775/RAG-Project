@@ -56,6 +56,7 @@ from rag.puertos.organizacion import (
     Contexto,
     DatoNuevo,
     Ficha,
+    Ligada,
     Material,
     Pieza,
     Pregunta,
@@ -90,6 +91,9 @@ PEDIDO = (
     '"confianza": 0.9, "evidencia": "dónde lo dice"}], '
     '"datos": [{"asunto": "evaluación unidad 2", '
     f'"atributo": "{"|".join(ATRIBUTOS)}", "valor": "2026-08-22"}}]}}]}}.\n'
+    "Si un archivo de tipo nota habla de lo mismo que otros que van antes (cuenta la actividad "
+    'que muestra una foto, explica un documento), pon en su elemento "describe": [sus id]; si '
+    "habla de otra cosa o hay duda, no lo pongas.\n"
     "Un elemento por cada id recibido. En «valores» de cada archivo revisa, uno por uno:\n"
     "1. ACONTECIMIENTO (clase «acontecimiento»): el hecho concreto del que trata, con su nombre "
     "completo, por ejemplo «Salida al museo», «Reunión de padres», «Feria de la ciencia», "
@@ -394,6 +398,37 @@ def _datos_de(respuesta: Any, leidos: set[str]) -> dict[str, tuple[Dato, ...]]:
     }
 
 
+def _descripciones(respuesta: Any, material: Material) -> dict[str, tuple[str, ...]]:
+    """De cada nota, los archivos anteriores de los que la IA dice que habla (ADR-015)."""
+    elementos = respuesta.get("elementos") if isinstance(respuesta, dict) else None
+    numeradas = _numeradas(material)
+    orden = {clave: n for n, (clave, _) in enumerate(numeradas)}
+    notas = {clave for clave, pieza in numeradas if pieza.tipo == "nota"}
+    hechas: dict[str, tuple[str, ...]] = {}
+    for elemento in elementos if isinstance(elementos, list) else []:
+        if not isinstance(elemento, dict) or (nota := str(elemento.get("id"))) not in notas:
+            continue
+        dichos = elemento.get("describe")
+        suyos = tuple(
+            d
+            for d in (dichos if isinstance(dichos, list) else [])
+            if isinstance(d, str) and d not in notas and orden.get(d, orden[nota]) < orden[nota]
+        )
+        if suyos:
+            hechas[nota] = suyos
+    return hechas
+
+
+def _ligadas(material: Material, descripciones: dict[str, tuple[str, ...]]) -> tuple[Ligada, ...]:
+    piezas = dict(_numeradas(material))
+    return tuple(
+        Ligada(piezas[archivo].archivo_id, piezas[nota].texto)
+        for nota, suyos in descripciones.items()
+        for archivo in suyos
+        if piezas[nota].texto.strip()
+    )
+
+
 def _numeradas(material: Material) -> list[tuple[str, Pieza]]:
     return [(f"n{n}", pieza) for n, pieza in enumerate(material.piezas, 1)]
 
@@ -419,6 +454,10 @@ def _aviso(hecho: Registro, catalogo: Catalogo) -> str:
         lineas.append(f"… y {cuantos - ELEMENTOS_EN_EL_AVISO} más")
     for eje, valores in temas.items():
         lineas.append(f"{esc(eje)}: {esc(', '.join(valores.values()))}")
+    titulos = {f.archivo_id: f.titulo for f in hecho.fichas}
+    for archivo in dict.fromkeys(x.archivo_id for x in hecho.ligadas):
+        if archivo in titulos:
+            lineas.append(f"📝 Ligué tu texto a «{esc(titulos[archivo])}»")
     lineas += [f"🔄 {esc(nota)}" for nota in hecho.notas]
     lineas += [f"🙋 {aviso}" for aviso in hecho.avisos]
     return "\n".join(lineas)
@@ -481,6 +520,7 @@ class Organizador:
         propuestas: dict[str, Propuesta] = {}
         preguntado = False
         datos: dict[str, tuple[Dato, ...]] = {}
+        descripciones: dict[str, tuple[str, ...]] = {}
         if material.piezas and not contexto.sensible:  # DS-10
             catalogo = await self._repo.catalogo(contexto.espacio_id)
             numeradas = _numeradas(material)
@@ -501,11 +541,13 @@ class Organizador:
                 preguntado = True
                 propuestas |= {p.id: p for p in leidas}
                 datos |= _datos_de(respuesta.datos, {p.id for p in leidas})
+                descripciones |= _descripciones(respuesta.datos, material)
         visto: list[Catalogo] = []
 
         def aplicar(catalogo: Catalogo, previos: Previos) -> Registro:
             visto.append(catalogo)
-            return _armar(catalogo, previos, material, propuestas, datos)
+            armado = _armar(catalogo, previos, material, propuestas, datos)
+            return replace(armado, ligadas=_ligadas(material, descripciones))
 
         hecho = await self._repo.registrar(contexto, aplicar)
         if hecho and hecho.fichas and preguntado:

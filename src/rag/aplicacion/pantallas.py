@@ -3,6 +3,7 @@
 import logging
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -104,6 +105,7 @@ AYUDA_IA = (
     "cuando compruebo que está completa.\n"
     "🗂 Ordeno solo lo que guardas por tema y fecha. /pendientes: mis dudas. "
     "/deshacer: lo último que organicé. Para corregir algo, responde a su mensaje.\n"
+    "Si respondes a un archivo contando qué es, queda guardado con él.\n"
     "📝 Pídeme «hazme el informe de julio» (añade «con evidencias» para el paquete) o "
     "«hazme la tabla de julio».\n"
     "🔌 Para usar Claude, ChatGPT u otra IA: en Espacios, «Conectar una IA», o pídeme «el "
@@ -271,6 +273,19 @@ class Pantallas:
             return None  # lo atiende su orden
         es_orden = escrito.startswith("/") or escrito in DEL_MENU
         return await self._guardado.recibir(persona, mensaje, es_orden)
+
+    async def sobre_un_archivo(self, persona: Persona, mensaje: Mensaje) -> bool:
+        """Lo escrito respondiendo a un archivo va con él, no suelto (RQF-84)."""
+        escrito = mensaje.texto.strip()
+        if self._correcciones is None or mensaje.adjuntos or not escrito:
+            return False
+        if escrito.startswith("/") or escrito in DEL_MENU:
+            return False
+        if not await self._correcciones.habla_de_archivos(persona, mensaje):
+            return False
+        if self._guardado:  # sigue guardando: se renueva el plazo sin crear nota
+            await self._guardado.recibir(persona, replace(mensaje, texto=""), False)
+        return True
 
     async def etiqueta(self, persona: Persona) -> str:
         """El nombre del espacio para los avisos, solo si la persona tiene más de uno."""
@@ -558,6 +573,8 @@ class Pantallas:
                 pie = f"{guardado.titulo}\n{pie}"
             if guardado.anterior:
                 pie = f"⏳ Versión anterior: hay una más nueva.\n{pie}"
+            if detalle and detalle.dicho:
+                pie += f"\n\n🗣 {detalle.dicho[:300]}"
             if detalle and detalle.resumen:
                 pie += f"\n\n{detalle.resumen[:600]}"
             botones: Filas = ()

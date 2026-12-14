@@ -3,7 +3,6 @@
 import asyncio
 import hmac
 import logging
-import os
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, suppress

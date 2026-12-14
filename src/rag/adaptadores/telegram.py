@@ -15,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from rag.adaptadores.telegram_grande import TelegramGrande
+from rag.dominio.cuota import LIMITE_DEL_CANAL, LIMITE_GRANDE
 from rag.dominio.mensaje import Adjunto, Filas, Mensaje, Menu
 from rag.puertos.canal import ErrorDeCanal
 
@@ -24,6 +26,8 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 API = "https://api.telegram.org"
 MAXIMO_TEXTO = 4096
+MAXIMO_DE_ENVIO = 50 * 1024 * 1024  # lo que el servicio de bots deja subir
+GRANDE = "mtproto:"  # referencia de lo que getFile no entrega: chat y mensaje (ADR-053)
 
 # campo de Telegram -> (tipo propio, nombre si no trae uno)
 ARCHIVOS = {
@@ -54,7 +58,10 @@ def _adjuntos(mensaje: dict[str, Any]) -> list[Adjunto]:
             nombre = dato.get("file_name") or por_defecto.format(numero)
             duracion = int(dato.get("duration") or 0)
             tamano = dato.get("file_size", 0)
-            return [Adjunto(tipo, dato["file_id"], nombre, tamano, duracion=duracion)]
+            referencia = dato["file_id"]
+            if tamano > LIMITE_DEL_CANAL:
+                referencia = f"{GRANDE}{int(mensaje['chat']['id'])}:{numero}"
+            return [Adjunto(tipo, referencia, nombre, tamano, duracion=duracion)]
     return []
 
 
@@ -143,13 +150,22 @@ class ErrorDeFormato(ErrorDeCanal):
 
 
 class CanalTelegram:
-    def __init__(self, token: str, cliente: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        token: str,
+        cliente: httpx.AsyncClient | None = None,
+        grandes: TelegramGrande | None = None,
+    ) -> None:
+        self._grandes = grandes
+        self.maximo_de_entrada = LIMITE_GRANDE if grandes else LIMITE_DEL_CANAL
         self._token = token
         self._cliente = cliente or httpx.AsyncClient(timeout=60)
         self._usuario_del_bot = ""
 
     async def cerrar(self) -> None:
         await self._cliente.aclose()
+        if self._grandes:
+            await self._grandes.cerrar()
 
     async def _llamar(
         self,
@@ -209,6 +225,10 @@ class CanalTelegram:
     async def enviar_archivo(
         self, conversacion: str, ruta: Path, nombre: str, pie: str, botones: Filas = ()
     ) -> str:
+        if ruta.stat().st_size > MAXIMO_DE_ENVIO:
+            if not self._grandes:
+                raise ErrorDeCanal("demasiado grande para enviarlo")
+            return await self._grandes.enviar(int(conversacion), ruta, nombre, pie, botones)
         contenido = await asyncio.to_thread(ruta.read_bytes)
         datos: dict[str, object] = {"chat_id": conversacion, "caption": pie}
         if botones:  # en un envío con archivo los botones viajan como texto JSON
@@ -248,6 +268,12 @@ class CanalTelegram:
             await self._llamar("setMyCommands", {"commands": lista, "scope": alcance})
 
     async def descargar(self, adjunto: Adjunto, destino: Path) -> None:
+        if adjunto.referencia.startswith(GRANDE):
+            if not self._grandes:
+                raise ErrorDeCanal("descarga: falta la API de Telegram para archivos grandes")
+            chat, mensaje = adjunto.referencia.removeprefix(GRANDE).split(":")
+            await self._grandes.descargar(int(chat), int(mensaje), destino)
+            return
         resultado = await self._llamar("getFile", {"file_id": adjunto.referencia})
         try:
             url = f"{API}/file/bot{self._token}/{resultado['file_path']}"

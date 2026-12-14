@@ -11,7 +11,7 @@ from pathlib import Path
 
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.aviso import aviso_de
-from rag.dominio.cuota import LIMITE_DEL_CANAL, gb, umbral
+from rag.dominio.cuota import gb, umbral
 from rag.dominio.tarea import Tarea
 from rag.dominio.tipos import compatible, reconocer
 from rag.dominio.tipos import declarada as declarada_de
@@ -37,7 +37,7 @@ def _motivo_de_rechazo(tarea: Tarea, ruta: Path) -> str | None:
     declarada = declarada_de(tarea.adjunto.tipo, tarea.adjunto.nombre)
     if real == "video" or (declarada is not None and not compatible(declarada, real)):
         return "tipo"
-    if ruta.stat().st_size > min(tarea.maximo, LIMITE_DEL_CANAL):
+    if ruta.stat().st_size > tarea.maximo:
         return "tamano"
     return None
 

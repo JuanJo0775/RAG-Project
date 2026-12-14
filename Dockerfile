@@ -6,7 +6,9 @@ COPY --from=rclone/rclone:1.76.0 /usr/local/bin/rclone /usr/local/bin/rclone
 WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-build --no-install-project
+# Nada se compila, salvo pyaes (de Telethon), que no publica paquete armado; va con su huella.
+RUN uv sync --locked --no-dev --no-build --no-install-project --no-install-package pyaes \
+    && uv sync --locked --no-dev --no-install-project --inexact
 COPY src ./src
 
 # El grupo 1000 es el que puede leer los archivos secretos de Render.

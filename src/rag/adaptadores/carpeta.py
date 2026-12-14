@@ -15,6 +15,7 @@ class CuentaCarpeta:
     proveedor: str = "disco"
     capacidad: int = 0
     maximo_objeto: int = 0
+    solo_respaldo: bool = False
 
     async def subir(self, origen: Path, objeto: str) -> None:
         await self._copiar(origen, self.raiz / objeto)

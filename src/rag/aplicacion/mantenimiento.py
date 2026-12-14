@@ -95,7 +95,10 @@ class Mantenimiento:
 
     async def _retirar(self, ajuste: Ajuste) -> bool:
         """Conserva la primera copia que se verifica sana y borra las demás; falso si se canceló."""
-        copias = await self._archivos.copias(ajuste.espacio_id, ajuste.archivo_id)
+        copias = sorted(  # la de una nube se conserva antes que la de solo respaldo
+            await self._archivos.copias(ajuste.espacio_id, ajuste.archivo_id),
+            key=self._almacen.es_respaldo,
+        )
         sana = None
         for copia in copias:
             if await self._almacen.copia_sana(copia):

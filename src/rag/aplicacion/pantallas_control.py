@@ -332,13 +332,14 @@ class PantallasDeControl:
         )
 
     async def _nubes(self, mensaje: Mensaje) -> None:
-        capacidad = sum(c.capacidad for c in self._cuentas)
+        capacidad = sum(c.capacidad for c in self._cuentas if not c.solo_respaldo)
         nube = await self._administracion.nube(capacidad)
         usado = await self._usado() if self._usado else {}
         lineas = [
             "☁️ Nubes",
             *(
-                f"• {esc(c.nombre)}: {gb(usado.get(c.nombre, 0))} de {gb(c.capacidad)}"
+                f"• {esc(c.nombre)}: {gb(usado.get(c.nombre, 0))} "
+                + ("en segundas copias" if c.solo_respaldo else f"de {gb(c.capacidad)}")
                 for c in self._cuentas
             ),
             f"Asignado a usuarios: {gb(nube.asignado)}",
@@ -356,7 +357,25 @@ class PantallasDeControl:
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
+    async def _conectar_canal(self, mensaje: Mensaje) -> None:
+        codigo = self._conexion.codigo() if self._conexion else None
+        volver = ((Boton("⬅️ Nubes", "ctl:nub"),),)
+        if codigo is None:
+            await self._decir(mensaje, "Telegram ya está conectado o no está disponible.", volver)
+            return
+        texto = (
+            "1. Crea un canal privado, solo para esto.\n"
+            "2. Añade este bot como administrador.\n"
+            f"3. Publica en el canal este código: {codigo}\n\n"
+            "Sirve 10 minutos y una vez. Ahí quedarán segundas copias cifradas: no borres sus "
+            "mensajes."
+        )
+        await self._decir(mensaje, texto, volver)
+
     async def _conectar_cuenta(self, mensaje: Mensaje, proveedor: str) -> None:
+        if proveedor == "telegram":
+            await self._conectar_canal(mensaje)
+            return
         enlace = self._conexion.enlace(proveedor) if self._conexion else None
         volver = ((Boton("⬅️ Nubes", "ctl:nub"),),)
         if enlace is None:

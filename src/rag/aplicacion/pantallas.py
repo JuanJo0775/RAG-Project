@@ -618,7 +618,8 @@ class Pantallas:
             for cuenta in self._cuentas:
                 nombre = cuenta.nombre.removeprefix("rag-").capitalize()
                 ocupado = usado.get(cuenta.nombre, 0)
-                lineas.append(f"☁️ {nombre}: {gb(ocupado)} de {gb(cuenta.capacidad)}")
+                tope = "en copias" if cuenta.solo_respaldo else f"de {gb(cuenta.capacidad)}"
+                lineas.append(f"☁️ {nombre}: {gb(ocupado)} {tope}")
         await self._decir(mensaje, "\n".join(lineas))
 
     async def _personas(self, persona: Persona, mensaje: Mensaje) -> None:
@@ -758,7 +759,8 @@ class Pantallas:
         actual = (await self._directorio.espacio(persona)).copias or self._copias
         suyo = await self._espacios.actual(persona) if self._espacios else None
         # Lo que cabe es el tamaño de SU espacio, no la suma de las nubes de todo el sistema.
-        total = suyo.tamano_bytes if suyo else sum(c.capacidad for c in self._cuentas)
+        nubes = sum(c.capacidad for c in self._cuentas if not c.solo_respaldo)
+        total = suyo.tamano_bytes if suyo else nubes
         doble = total // 2
         simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")
         texto = (

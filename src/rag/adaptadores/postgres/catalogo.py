@@ -69,7 +69,8 @@ class CatalogoPostgres:
     async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "SELECT t.adjunto, r.texto FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
+                "SELECT t.adjunto, CASE WHEN r.reservado THEN '' ELSE r.texto END"
+                " FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
                 " JOIN archivo a ON a.id = t.archivo_id WHERE t.archivo_id = %s"
                 " AND t.estado = 'hecha' AND a.descartado_en IS NULL AND a.depurado_en IS NULL"
                 " ORDER BY r.fecha DESC LIMIT 1",

@@ -94,7 +94,7 @@ class OrganizacionPostgres:
             proposito = await cursor.fetchone()
             cursor = await c.execute(
                 "SELECT texto FROM recepcion WHERE contexto_id = %s AND texto <> ''"
-                " ORDER BY fecha, id",
+                " AND NOT reservado ORDER BY fecha, id",
                 (contexto.id,),
             )
             dicho = tuple(f[0] for f in await cursor.fetchall())

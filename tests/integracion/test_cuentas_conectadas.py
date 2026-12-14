@@ -294,3 +294,15 @@ def test_rqf81_una_quitada_de_otro_nombre_no_tapa_a_la_conectada(base: str, tmp_
         assert [c.nombre for c in final] == ["rag-mega"]
 
     ejecutar(caso())
+
+
+def test_rqf83_box_sin_aplicacion_no_escribe_id_ni_secreto(base: str, tmp_path: Path) -> None:
+    async def caso() -> None:
+        configuracion, conectadas, _ = _montar(base, tmp_path, b"", RclonePermiso())
+        await configuracion.preparar()
+        await conectadas.conectar("box", "", json.dumps({"token": '{"refresh_token":"r"}'}))
+        texto = configuracion.ruta.read_text()
+        assert "type = box" in texto and 'token = {"refresh_token":"r"}' in texto
+        assert "client_id" not in texto and "client_secret" not in texto
+
+    ejecutar(caso())

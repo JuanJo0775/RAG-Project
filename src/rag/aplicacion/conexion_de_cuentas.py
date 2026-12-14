@@ -5,6 +5,7 @@ nunca en el chat (ADR-049). Un canal de Telegram se enlaza publicando en él un 
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import secrets
@@ -27,6 +28,7 @@ CON_PERMISO = frozenset({"google", "box"})  # autorizan en su propia página (AD
 VIGENCIA = timedelta(minutes=10)
 INTENTOS = 5
 LARGO = 200
+LARGO_DE_PERMISO = 8_000  # lo que imprime «rclone authorize»
 
 
 @dataclass
@@ -48,6 +50,26 @@ def _huella(ficha: str) -> str:
 def _sirve(valor: str) -> bool:
     """Nada vacío ni con saltos de línea: va a un archivo de configuración."""
     return 0 < len(valor) <= LARGO and valor.isprintable()
+
+
+def _permiso(pegado: str) -> str | None:
+    """El permiso que imprime «rclone authorize», en una línea; None si no se puede renovar.
+
+    Según su versión lo da tal cual o dentro de un sobre en base64, y entre marcas «--->».
+    """
+    if len(pegado) > LARGO_DE_PERMISO:
+        return None
+    texto = pegado.split("--->", 1)[-1].split("<---", 1)[0].strip()
+    try:
+        if not texto.startswith("{"):
+            sobre = "".join(texto.split())
+            texto = json.loads(base64.urlsafe_b64decode(sobre + "=" * (-len(sobre) % 4)))["token"]
+        datos = json.loads(texto)
+    except ValueError, KeyError, TypeError:
+        return None
+    if not isinstance(datos, dict) or not datos.get("refresh_token"):
+        return None
+    return json.dumps(datos, separators=(",", ":"))
 
 
 class ConexionDeCuentas:
@@ -164,6 +186,24 @@ class ConexionDeCuentas:
         estado = secrets.token_urlsafe(32)
         enlace.estado, enlace.cliente, enlace.secreto = _huella(estado), cliente, secreto
         return self._autorizador.direccion(enlace.proveedor, cliente, self.vuelta, estado)
+
+    async def pegar(self, ficha: str, pegado: str) -> str:
+        """Box sin aplicación propia: el permiso se saca con rclone y se pega (ADR-052)."""
+        async with self._turno:
+            enlace = self._vivo(ficha)
+            if enlace is None:
+                return "vencido"
+            token = _permiso(pegado)
+            if enlace.proveedor != "box" or token is None:
+                return "no"
+            enlace.intentos -= 1
+            try:
+                cuenta = await self._unir(enlace, "", json.dumps({"token": token}))
+            except ErrorDeCuenta:
+                return "no"
+            self._enlace = None
+        await self._anunciar(enlace, cuenta)
+        return "lista"
 
     def esperado(self, estado: str) -> str | None:
         """El proveedor que se está autorizando con ese estado."""

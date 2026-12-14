@@ -79,7 +79,7 @@ DEL_MENU = {
 
 # Lo que exige administrar (DS-02): órdenes y primera parte del dato de cada botón.
 SOLO_ADMIN = {"/personas", "/usuarios", "/invitar", "/revocar", "/ajustes", "/sensible"}
-BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "aj", "sens", "copias", "copias_si", "prop"}
+BOTONES_ADMIN = {"per", "inv", "quitar", "quitar_si", "sens", "copias", "copias_si", "prop"}
 BOTONES_ADMIN |= {"prop_si", "prop_otro", "prop_luego", "prop_buscar"}
 SOLO_ADMINISTRACION = "Eso lo hace la administración del espacio."
 
@@ -376,6 +376,13 @@ class Pantallas:
             return True  # pide el PIN y lo tocado se descarta
         if self._guardado and await self._guardado.toque(persona, mensaje, accion, resto):
             return True
+        if accion in ("aj", "sel"):
+            await (
+                self._marca(persona, mensaje, resto)
+                if accion == "sel"
+                else self._ajustes(persona, mensaje)
+            )
+            return True
         if await self._paquete.toque(persona, mensaje, accion, resto):
             return True
         if self._depuracion and await self._depuracion.toque(persona, mensaje, accion, resto):
@@ -440,8 +447,6 @@ class Pantallas:
             await self._decir(mensaje, "¿Seguro que quieres quitar a esta persona?", (botones,))
         elif accion == "quitar_si":
             await self._quitar(persona, mensaje, resto)
-        elif accion == "aj":
-            await self._ajustes(persona, mensaje)
         elif accion == "sens":
             await self._sensible(persona, mensaje, resto == "1")
         elif accion in ("copias", "copias_si"):
@@ -599,23 +604,42 @@ class Pantallas:
             await self._decir(mensaje, "No encontré a esa persona. Mira la lista en 👥 Personas.")
 
     async def _ajustes(self, persona: Persona, mensaje: Mensaje) -> None:
+        """Una sola pantalla para el espacio activo; lo que se ve depende de quién sea."""
         espacio = await self._directorio.espacio(persona)
         copias = "Doble" if (espacio.copias or self._copias) == 2 else "Simple"
-        texto = (
-            f"{negrita('⚙️ Ajustes')}\nPropósito: {esc(espacio.proposito or 'sin escribir')}\n"
-            f"Espacio sensible: {'sí' if espacio.sensible else 'no'}\nCopias: {copias}"
-        )
-        marca = (
-            Boton("🔓 Quitar marca sensible", "sens:0")
-            if espacio.sensible
-            else Boton("🔒 Marcar como sensible", "sens:1")
-        )
-        filas = (
-            (Boton("✏️ Cambiar propósito", "prop"),),
-            (marca,),
-            (Boton("💾 Copias", "copias"),),
-        )
-        await self._decir(mensaje, texto, filas)
+        suyo = await self._espacios.actual(persona) if self._espacios else None
+        lineas = [negrita(f"⚙️ {suyo.nombre}" if suyo else "⚙️ Este espacio")]
+        lineas.append(f"Propósito: {esc(espacio.proposito or 'sin escribir')}")
+        lineas.append(f"Espacio sensible: {'sí' if espacio.sensible else 'no'}")
+        lineas.append(f"Copias: {copias}")
+        filas: list[tuple[Boton, ...]] = []
+        if persona.rol == ADMINISTRADOR:
+            marca = (
+                Boton("🔓 Quitar marca sensible", "sens:0")
+                if espacio.sensible
+                else Boton("🔒 Marcar como sensible", "sens:1")
+            )
+            nombre = [Boton("✏️ Nombre", "esp:renombrar")] if self._espacios else []
+            filas.append((*nombre, Boton("✏️ Propósito", "prop")))
+            filas.append((marca, Boton("💾 Copias", "copias")))
+        if self._espacios:
+            filas += await self._espacios.acciones(persona)
+            filas.append((Boton("⬅️ Espacios", "esp:ver"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _marca(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
+        """Marcar sensible puede cualquiera del espacio; quitar la marca, quien lo creó."""
+        hexa, _, valor = resto.partition(":")
+        guardado = await self._buscar(persona, hexa)
+        if guardado is None:
+            return
+        if valor != "1" and persona.rol != ADMINISTRADOR:
+            await self._decir(mensaje, SOLO_ADMINISTRACION)
+            return
+        if not await self._catalogo.marcar_sensible(persona, guardado.archivo_id, valor == "1"):
+            await self._decir(mensaje, "Todavía lo estoy organizando. Prueba en unos minutos.")
+            return
+        await self._ficha(persona, mensaje, hexa)
 
     async def _confirmar_limpieza(self, mensaje: Mensaje) -> None:
         botones = (Boton("Sí, limpiar", "limpiar_si"), Boton("No", "nada"))

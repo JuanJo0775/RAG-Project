@@ -30,6 +30,8 @@ TOQUES_DE_CONSULTA = {
     "borsi",
     "pape",
     "rest",
+    "aj",
+    "sel",
     "tem",
     "temsi",
     "temno",

@@ -30,7 +30,7 @@ from rag.dominio.consulta_de_datos import buscar_dato, es_pregunta
 from rag.dominio.formato import esc, negrita
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.organizacion import fecha_legible
-from rag.dominio.persona import Persona
+from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.dominio.relacionado import pide_relacion
 from rag.dominio.solicitud import Solicitud, filtrar
 from rag.puertos.canal import Canal
@@ -399,9 +399,15 @@ class PantallasDeArchivos:
         if dentro:
             cuales = ", ".join(nombre for nombre, _ in dentro[:DENTRO_EN_LA_FICHA])
             lineas += ["", f"📦 Trae: {esc(cuales)}"]
+        if detalle and detalle.sensible:
+            lineas += ["", "🔒 Sensible: no se ofrece a las IA externas."]
         lineas += ["", "Para corregir algo, responde a este mensaje."]
         botones: list[tuple[Boton, ...]] = [(Boton("📥 Original", f"orig:{archivo.hex}"),)]
         botones += await self.relacionado.botones(persona, archivo)
+        if detalle and not detalle.sensible:
+            botones.append((Boton("🔒 Marcar sensible", f"sel:{archivo.hex}:1"),))
+        elif detalle and persona.rol == ADMINISTRADOR:
+            botones.append((Boton("🔓 Quitar marca sensible", f"sel:{archivo.hex}:0"),))
         if self.borra:
             botones.append((Boton("🗑 Borrar", f"bor:{archivo.hex}"),))
         botones.append((Boton("⬅️ Mis archivos", "arc:res"),))

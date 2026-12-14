@@ -39,7 +39,7 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | # | Quién y qué hace | Debe pasar | Requisitos |
 | --- | --- | --- | --- |
 | 12 | A: "hazme el informe de julio" | Llega en Word y PDF, con fuentes | RQF-31, RQF-32 |
-| 13 | A: 📂 Espacios → 🔌 Conectar una IA, y lo conecta en Claude, ChatGPT u opencode | El chat responde citando documento y fecha | RQF-37 |
+| 13 | A: 📂 Espacios → ⚙️ Este espacio → 🔌 Conectar una IA, y lo conecta en Claude, ChatGPT u opencode | El chat responde citando documento y fecha | RQF-37 |
 | 14 | En ese chat: "hazme un informe con lo del taller" | Usa lo vigente y señala lo que no coincide | RQF-27, RQF-37 |
 
 ### Cuidar lo guardado
@@ -50,10 +50,11 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 16 | B: /ajustes e /invitar en el espacio compartido de A | Le dice que eso lo hace la administración | RQF-50 |
 | 17 | A: /sensible sí, envía un documento, y /sensible no | Lo guarda sin leerlo con IA | RQF-49 |
 | 18 | A: /exportar | Recibe los datos del espacio | RQF-47 |
-| 19 | A: 🗑 Borrar en una ficha, y después 📂 Espacios → 🗂 Archivos borrados | Desaparece de todo y se puede recuperar | RQF-70 |
+| 19 | A: 🗑 Borrar en una ficha, y después ⚙️ Ajustes → 🗂 Archivos borrados | Desaparece de todo y se puede recuperar | RQF-70 |
 | 20 | B: intenta borrar algo que envió A | No puede | RQF-70 |
 | 21 | A: 📁 Mis archivos → Por tema → ✏️ Renombrar tema, y pone el nombre de otro | Pregunta si los une | RQF-71 |
-| 22 | A: 📂 Espacios → ✏️ Cambiar nombre | El espacio queda con el nombre nuevo | RQF-72 |
+| 22 | A: ⚙️ Ajustes → ✏️ Nombre | El espacio queda con el nombre nuevo | RQF-72 |
+| 23 | A: en una ficha, 🔒 Marcar sensible, y pregunta por ello desde el chat de IA | El chat no lo ve | RQF-73 |
 
 ## 2. Piloto (4 semanas)
 

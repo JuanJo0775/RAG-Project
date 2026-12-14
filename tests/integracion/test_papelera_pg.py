@@ -121,3 +121,22 @@ def test_rqf70_al_borrar_lo_que_cambio_un_dato_el_anterior_vuelve_a_valer(base: 
         assert await vigencias() == [("2026-08-10", "vigente")]
 
     ejecutar(caso())
+
+
+def test_rqf73_lo_marcado_sensible_no_se_ofrece_fuera(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _envio(base, persona, "plan.docx", _dato("2026-08-15"))
+        catalogo = CatalogoPostgres(base)
+        [guardado] = await catalogo.listar(persona)
+        archivo = guardado.archivo_id
+        fuentes = AccesoExternoPostgres(base).fuentes
+        assert len(await fuentes(persona, [archivo])) == 1
+        assert await catalogo.marcar_sensible(persona, archivo, True)
+        assert await fuentes(persona, [archivo]) == []
+        detalle = await catalogo.detalle(persona, archivo)
+        assert detalle is not None and detalle.sensible
+        assert await catalogo.marcar_sensible(persona, archivo, False)
+        assert len(await fuentes(persona, [archivo])) == 1
+
+    ejecutar(caso())

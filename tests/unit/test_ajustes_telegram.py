@@ -54,7 +54,6 @@ def test_las_cuentas_se_pueden_cambiar() -> None:
         {"RAG_CLAVE_MAESTRA": ""},
         {"RAG_CLAVE_MAESTRA": "corta"},
         {"RAG_CLAVE_MAESTRA": base64.b64encode(bytes(16)).decode()},
-        {"RAG_RCLONE_CONFIG": ""},
         {"RAG_COPIAS": "2", "RAG_CUENTAS": "a:uno:15"},
         {"RAG_COPIAS": "2", "RAG_CUENTAS": "a:uno:15,b:uno:15"},
         {"RAG_COPIAS": "3"},
@@ -88,3 +87,11 @@ def test_la_ia_se_activa_con_su_clave_y_no_la_muestra() -> None:
     ia = cargar({**ENTORNO, "RAG_GEMINI_API_KEY": "x", "RAG_IA_MODELO": "otro"}).recepcion
     assert ia is not None and ia.ia is not None
     assert (ia.ia.modelo, ia.ia.verificador) == ("otro", "gemini-flash-latest")
+
+
+def test_rqf83_sin_archivo_de_cuentas_se_arranca_sin_nubes() -> None:
+    """Todas se conectan desde el bot (ADR-052), también con doble copia pedida."""
+    ajustes = cargar({**ENTORNO, "RAG_RCLONE_CONFIG": "", "RAG_COPIAS": "2"})
+    assert ajustes.recepcion is not None
+    assert ajustes.recepcion.almacen.cuentas == ()
+    assert ajustes.recepcion.almacen.rclone_config is None

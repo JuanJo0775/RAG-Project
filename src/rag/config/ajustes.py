@@ -27,7 +27,7 @@ class CuentaConfigurada:
 class AjustesAlmacen:
     clave_maestra: bytes = field(repr=False)
     rclone: Path
-    rclone_config: Path  # semilla; la copia viva va cifrada en la base
+    rclone_config: Path | None  # semilla; la copia viva va cifrada en la base
     cuentas: tuple[CuentaConfigurada, ...]
     copias: int = 1  # ADR-022
 
@@ -114,17 +114,19 @@ def admin_telegram(entorno: Mapping[str, str]) -> str:
 
 def cargar_almacen(entorno: Mapping[str, str]) -> AjustesAlmacen:
     clave = clave_maestra(entorno)
-    _exigir(entorno, "RAG_RCLONE_CONFIG")
-    cuentas = tuple(_cuenta(c) for c in (entorno.get("RAG_CUENTAS") or CUENTAS).split(","))
+    # Sin archivo de cuentas se arranca sin nubes y todas se conectan desde el bot (ADR-052).
+    semilla = entorno.get("RAG_RCLONE_CONFIG")
+    puestas = (entorno.get("RAG_CUENTAS") or CUENTAS).split(",") if semilla else []
+    cuentas = tuple(_cuenta(c) for c in puestas)
     texto = (entorno.get("RAG_COPIAS") or "1").strip()
     if texto not in ("1", "2"):
         raise ErrorDeConfiguracion("RAG_COPIAS debe ser 1 o 2")
-    if len({c.proveedor for c in cuentas}) < int(texto):
+    if cuentas and len({c.proveedor for c in cuentas}) < int(texto):
         raise ErrorDeConfiguracion("RAG_CUENTAS necesita un proveedor distinto por cada copia")
     return AjustesAlmacen(
         clave_maestra=clave,
         rclone=Path(entorno.get("RAG_RCLONE") or "rclone"),
-        rclone_config=Path(entorno["RAG_RCLONE_CONFIG"]),
+        rclone_config=Path(semilla) if semilla else None,
         cuentas=cuentas,
         copias=int(texto),
     )

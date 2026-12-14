@@ -55,3 +55,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-049](ADR-049-cuentas-desde-el-bot.md) | La administración conecta otra nube desde el bot | Aceptado |
 | [ADR-050](ADR-050-telegram-como-segunda-copia.md) | Un canal privado de Telegram guarda segundas copias | Aceptado |
 | [ADR-051](ADR-051-desconectar-una-nube.md) | Desconectar una nube desde el bot mudando antes sus archivos | Aceptado |
+| [ADR-052](ADR-052-todas-las-nubes-desde-el-bot.md) | Todas las nubes se conectan desde el bot, también en una instalación nueva | Aceptado |

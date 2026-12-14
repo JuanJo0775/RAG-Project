@@ -23,9 +23,19 @@ NOMBRE = "cuentas"
 RETIRO = "retiro"  # cuáles están saliendo y cuáles se quitaron (ADR-051)
 MARCA = "rag_conectada = 1"  # distingue lo conectado desde el bot de lo que trae la semilla
 # Lo que rclone necesita de cada proveedor, además del usuario y la clave.
-SECCIONES = {"koofr": ("type = koofr", "provider = koofr"), "mega": ("type = mega",)}
+SECCIONES = {
+    "koofr": ("type = koofr", "provider = koofr"),
+    "mega": ("type = mega",),
+    "google": ("type = drive", "scope = drive.file"),
+    "box": ("type = box",),
+}
+CON_PERMISO = ("google", "box")  # usan el permiso que dio su página (ADR-052)
 CAMPO_DE_CLAVE = {"koofr": "password", "mega": "pass"}
-CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9, "mega": 20 * 10**9}
+CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9, "mega": 20 * 10**9, "google": 15 * 10**9,
+                         "box": 10 * 10**9}  # fmt: skip
+MAXIMO_POR_OBJETO = {"box": 250 * 10**6}
+# El nombre que ya usa el script, para que sea la misma cuenta.
+NOMBRES = {"google": "rag-gmail"}
 LIMITE_S = 90
 
 Correr = Callable[[list[str], str], Awaitable[str]]
@@ -47,15 +57,30 @@ async def correr_rclone(orden: list[str], entrada: str = "") -> str:
     return await asyncio.to_thread(ejecutar)
 
 
+def _claves(datos: dict[str, Any]) -> tuple[str, ...]:
+    if datos["proveedor"] in CON_PERMISO:
+        return (
+            f"client_id = {datos['usuario']}",
+            f"client_secret = {datos['secreto']}",
+            f"token = {datos['token']}",
+        )
+    campo = CAMPO_DE_CLAVE[datos["proveedor"]]
+    return (f"user = {datos['usuario']}", f"{campo} = {datos['clave']}")
+
+
 def _seccion(datos: dict[str, Any]) -> str:
-    lineas = (
-        f"[{datos['nombre']}]",
-        MARCA,
-        *SECCIONES[datos["proveedor"]],
-        f"user = {datos['usuario']}",
-        f"{CAMPO_DE_CLAVE[datos['proveedor']]} = {datos['clave']}",
-    )
+    lineas = (f"[{datos['nombre']}]", MARCA, *SECCIONES[datos["proveedor"]], *_claves(datos))
     return "\n".join(lineas) + "\n"
+
+
+def _bloque(texto: str, nombre: str) -> re.Match[str] | None:
+    return re.search(rf"(?ms)^\[{re.escape(nombre)}\]\r?\n.*?(?=^\[|\Z)", texto)
+
+
+def _token_en(config: Path, nombre: str) -> str:
+    bloque = _bloque(config.read_text(encoding="utf-8"), nombre)
+    hallado = re.search(r"(?m)^token = (.+?)\r?$", bloque.group(0)) if bloque else None
+    return hallado.group(1) if hallado else ""
 
 
 class CuentasConectadas:
@@ -78,6 +103,7 @@ class CuentasConectadas:
         self._al_terminar = al_terminar
         self._correr = correr
         self._telegram = telegram
+        self._tokens: dict[str, str] = {}
 
     async def _leer(self) -> list[dict[str, Any]]:
         fila = await sistema.leer_credencial(self._url, NOMBRE)
@@ -91,12 +117,29 @@ class CuentasConectadas:
     def _escribir_seccion(self, datos: dict[str, Any], siempre: bool) -> None:
         """Reemplaza la de la semilla; la propia se deja, que rclone pudo renovarle el permiso."""
         texto = self._config.read_text(encoding="utf-8")
-        patron = rf"(?ms)^\[{re.escape(datos['nombre'])}\]\r?\n.*?(?=^\[|\Z)"
-        actual = re.search(patron, texto)
+        actual = _bloque(texto, datos["nombre"])
         if actual and MARCA in actual.group(0) and not siempre:
             return
-        resto = re.sub(patron, "", texto).rstrip()
+        resto = (texto[: actual.start()] + texto[actual.end() :] if actual else texto).rstrip()
         self._config.write_text(f"{resto}\n\n{_seccion(datos)}", encoding="utf-8")
+
+    def _al_usar(self, nombre: str) -> Callable[[], Awaitable[None]]:
+        """Box cambia su permiso al usarse: se anota para cuando la semilla cambie."""
+
+        async def terminar() -> None:
+            await self._al_terminar()
+            token = _token_en(self._config, nombre)
+            if not token or self._tokens.get(nombre) == token:
+                return
+            guardadas = await self._leer()
+            for datos in guardadas:
+                if datos["nombre"] == nombre and "token" in datos:
+                    datos["token"] = token
+                    sellado = self._boveda.sellar(json.dumps(guardadas).encode())
+                    await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+                    self._tokens[nombre] = token
+
+        return terminar
 
     def _sumar(self, datos: dict[str, Any], nueva_clave: bool = False) -> CuentaDeAlmacen:
         nombre = datos["nombre"]
@@ -108,22 +151,28 @@ class CuentasConectadas:
                 datos["proveedor"],
                 nombre,
                 datos["capacidad"],
-                datos["capacidad"],
+                datos.get("maximo") or datos["capacidad"],
                 self._ejecutable,
                 self._config,
-                al_terminar=self._al_terminar,
+                al_terminar=self._al_usar(nombre),
             )
             self._cuentas.append(nueva)
             return nueva
+        if isinstance(cuenta, CuentaRclone):
+            cuenta.al_terminar = self._al_usar(cuenta.nombre)
         return cuenta
 
     async def cargar(self) -> None:
+        estado = await self._retiro()
+        # Antes de sumar: una quitada no debe ocupar el sitio de la que se conectó después.
+        self._cuentas[:] = [c for c in self._cuentas if c.nombre not in estado["retiradas"]]
         for datos in await self._leer():
             if datos["proveedor"] == "telegram":
                 self._sumar_canal(datos)
             else:
                 self._sumar(datos)
-        await self._aplicar_retiro()
+        for cuenta in self._cuentas:
+            cuenta.saliendo = cuenta.nombre in estado["saliendo"]
         await self._al_terminar()
 
     async def _retiro(self) -> dict[str, list[str]]:
@@ -134,12 +183,6 @@ class CuentasConectadas:
     async def _guardar_retiro(self, estado: dict[str, list[str]]) -> None:
         sellado = self._boveda.sellar(json.dumps(estado).encode())
         await sistema.guardar_credencial(self._url, RETIRO, sellado, "")
-
-    async def _aplicar_retiro(self) -> None:
-        estado = await self._retiro()
-        self._cuentas[:] = [c for c in self._cuentas if c.nombre not in estado["retiradas"]]
-        for cuenta in self._cuentas:
-            cuenta.saliendo = cuenta.nombre in estado["saliendo"]
 
     async def marcar_saliente(self, nombre: str) -> None:
         estado = await self._retiro()
@@ -188,30 +231,46 @@ class CuentasConectadas:
         self._cuentas.append(cuenta)
         return cuenta
 
+    async def _probar(self, datos: dict[str, Any]) -> int:
+        """Entra con esos datos; devuelve el tamaño si el proveedor lo dice."""
+        nombre = datos["nombre"]
+        with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
+            prueba = Path(carpeta) / "rclone.conf"
+            prueba.write_text(_seccion(datos), encoding="utf-8")
+            comunes = ["--config", str(prueba), "--retries=1"]
+            try:
+                salida = await self._correr(
+                    [str(self._ejecutable), "about", f"{nombre}:", "--json", *comunes], ""
+                )
+            except ErrorDeCuenta:
+                if datos["proveedor"] not in CON_PERMISO:
+                    raise
+                salida = ""  # no todos dicen su tamaño: basta con poder listar
+                await self._correr([str(self._ejecutable), "lsd", f"{nombre}:", *comunes], "")
+            if token := _token_en(prueba, nombre):
+                datos["token"] = token  # la prueba pudo renovarlo
+        try:
+            return int(json.loads(salida).get("total") or 0)
+        except ValueError:
+            return 0
+
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         puesto = any(c.proveedor == proveedor for c in self._cuentas)
         if puesto or proveedor not in (*SECCIONES, "telegram"):
             raise ErrorDeCuenta("ese proveedor no se puede sumar")
         if proveedor == "telegram":
             return await self._conectar_canal(usuario)
-        nombre = f"rag-{proveedor}"
-        oculta = await self._correr([str(self._ejecutable), "obscure", "-"], clave)
-        datos: dict[str, Any] = {
-            "nombre": nombre,
-            "proveedor": proveedor,
-            "usuario": usuario,
-            "clave": oculta.strip(),
-        }
-        with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
-            prueba = Path(carpeta) / "rclone.conf"
-            prueba.write_text(_seccion(datos), encoding="utf-8")
-            orden = [str(self._ejecutable), "about", f"{nombre}:", "--json"]
-            salida = await self._correr([*orden, "--config", str(prueba), "--retries=1"], "")
-        try:
-            total = int(json.loads(salida).get("total") or 0)
-        except ValueError:
-            total = 0
+        nombre = NOMBRES.get(proveedor, f"rag-{proveedor}")
+        datos: dict[str, Any] = {"nombre": nombre, "proveedor": proveedor, "usuario": usuario}
+        if proveedor in CON_PERMISO:
+            datos.update(json.loads(clave))
+        else:
+            oculta = await self._correr([str(self._ejecutable), "obscure", "-"], clave)
+            datos["clave"] = oculta.strip()
+        total = await self._probar(datos)
         datos["capacidad"] = total or CAPACIDAD_POR_DEFECTO[proveedor]
+        if maximo := MAXIMO_POR_OBJETO.get(proveedor):
+            datos["maximo"] = maximo
         await self._guardar(datos)
         await self._volver(nombre)
         cuenta = self._sumar(datos, nueva_clave=True)

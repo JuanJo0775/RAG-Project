@@ -16,6 +16,7 @@ import httpx
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+from rag.adaptadores.autorizacion import AutorizadorWeb
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
 from rag.adaptadores.cuenta_telegram import CuentaTelegram
 from rag.adaptadores.cuentas_conectadas import CuentasConectadas
@@ -146,7 +147,8 @@ async def cuentas_para_respaldo(
             ).cargar()
             yield cuentas
         else:
-            yield [*cuentas_rclone(almacen, almacen.rclone_config)]
+            semilla = almacen.rclone_config  # sin ella no hay cuentas de RAG_CUENTAS
+            yield [*cuentas_rclone(almacen, semilla)] if semilla else []
 
 
 @dataclass(frozen=True)
@@ -389,6 +391,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             reloj,
             datos.url_publica,
             _aviso_a_la_administracion(canal, datos.admin),
+            AutorizadorWeb(),
         )
         if datos.url_publica
         else None

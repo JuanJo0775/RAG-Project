@@ -136,6 +136,7 @@ RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
 | RQF-80 | La administración enlaza desde el bot un canal privado de Telegram que guarda segundas copias cifradas de hasta 20 MB, nunca la única | P2 | E, S | ADR-050 |
 | RQF-81 | La administración desconecta una nube desde el bot; antes se mudan sus archivos a otra, verificados, y no se hace si no caben | P2 | E, S | ADR-051 |
 | RQF-82 | MEGA se conecta desde el bot, como Koofr | P2 | E, S | ADR-049 |
+| RQF-83 | Google Drive y Box se conectan desde el bot con la aplicación de quien instala, y el sistema puede arrancar sin ninguna nube | P2 | E, S | ADR-052 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 

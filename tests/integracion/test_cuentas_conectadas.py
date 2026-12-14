@@ -214,3 +214,15 @@ def test_rqf81_las_copias_de_una_cuenta_se_hallan_en_todos_los_espacios(base: st
         assert await repositorio.instantaneas("rag-mega") == []
 
     ejecutar(caso())
+
+
+def test_rqf82_mega_escribe_su_clave_como_la_espera_rclone(base: str, tmp_path: Path) -> None:
+    async def caso() -> None:
+        configuracion, conectadas, _ = _montar(base, tmp_path, b"", RcloneFalso())
+        await configuracion.preparar()
+        cuenta = await conectadas.conectar("mega", "yo@correo.test", "secreta")
+        texto = configuracion.ruta.read_text()
+        assert cuenta.nombre == "rag-mega" and "type = mega" in texto
+        assert "\npass = OCULTA" in texto and "password" not in texto
+
+    ejecutar(caso())

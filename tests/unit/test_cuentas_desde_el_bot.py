@@ -133,3 +133,22 @@ def test_rqf78_control_muestra_las_cuentas_y_ofrece_conectar() -> None:
     assert "ctl:cta:koofr" in " ".join(escena.canal.botones[ADMIN])
     escena.tocar(ADMIN, "ctl:cta:koofr")
     assert "/cuenta/" in escena.ultimo(ADMIN) and "No la escribas aquí" in escena.ultimo(ADMIN)
+
+
+def test_rqf82_mega_se_conecta_con_su_pagina() -> None:
+    conexion, conector, _, _ = _montar()
+    assert ("mega", "MEGA") in conexion.disponibles()
+    ficha = _ficha(conexion.enlace("mega"))
+    app = Starlette(routes=PaginaDeCuentas(conexion).rutas())
+
+    async def caso() -> None:
+        transporte = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transporte, base_url="https://rag.test") as web:
+            pagina = await web.get(f"/cuenta/{ficha}")
+            assert "MEGA" in pagina.text and "dos pasos" in pagina.text
+            assert "contraseña de aplicación" not in pagina.text.lower()
+            datos = {"usuario": "yo@correo.test", "clave": "buena"}
+            assert "conectada" in (await web.post(f"/cuenta/{ficha}", data=datos)).text
+
+    asyncio.run(caso())
+    assert conector.pedidos == [("mega", "yo@correo.test", "buena")]

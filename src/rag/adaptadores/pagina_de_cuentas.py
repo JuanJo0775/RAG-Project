@@ -9,9 +9,18 @@ from starlette.routing import Route
 from rag.adaptadores.oauth import formulario, pagina
 from rag.aplicacion.conexion_de_cuentas import PROVEEDORES, ConexionDeCuentas
 
-AYUDA = {
-    "koofr": "Usa una <b>contraseña de aplicación</b>, no la de tu cuenta: en Koofr, "
-    "Preferences → Password → App passwords."
+# proveedor -> (ayuda, rótulo de la clave)
+FORMULARIOS = {
+    "koofr": (
+        "Usa una <b>contraseña de aplicación</b>, no la de tu cuenta: en Koofr, "
+        "Preferences → Password → App passwords.",
+        "Contraseña de aplicación",
+    ),
+    "mega": (
+        "Se usa la contraseña de la cuenta, así que conviene una cuenta solo para esto. "
+        "No funciona si tiene activada la verificación en dos pasos.",
+        "Contraseña de MEGA",
+    ),
 }
 VENCIDO = "<p>El enlace venció o ya se usó. Pide otro en el bot: Control → Nubes.</p>"
 
@@ -42,12 +51,13 @@ class PaginaDeCuentas:
             if hecho == "vencido":
                 return pagina(VENCIDO, 404)
             aviso = '<p class="aviso">No pude entrar con esos datos. Revísalos.</p>'
+        ayuda, rotulo = FORMULARIOS[proveedor]
         return pagina(
             f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b> para guardar ahí.</p>"
-            f"<p>{AYUDA[proveedor]}</p>{aviso}"
+            f"<p>{ayuda}</p>{aviso}"
             f'<form method=post action="/cuenta/{escape(ficha)}">'
             '<label>Correo<input type="email" name="usuario" required autocomplete="off"></label>'
-            "<label>Contraseña de aplicación"
+            f"<label>{rotulo}"
             '<input type="password" name="clave" required autocomplete="off"></label>'
             "<button>Conectar</button></form>"
         )

@@ -135,6 +135,7 @@ RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
 | RQF-79 | En el bot se ven los chats conectados a un espacio y se desconecta uno sin afectar a los demás ni a las claves | P2 | E, S | ADR-046 |
 | RQF-80 | La administración enlaza desde el bot un canal privado de Telegram que guarda segundas copias cifradas de hasta 20 MB, nunca la única | P2 | E, S | ADR-050 |
 | RQF-81 | La administración desconecta una nube desde el bot; antes se mudan sus archivos a otra, verificados, y no se hace si no caben | P2 | E, S | ADR-051 |
+| RQF-82 | MEGA se conecta desde el bot, como Koofr | P2 | E, S | ADR-049 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 

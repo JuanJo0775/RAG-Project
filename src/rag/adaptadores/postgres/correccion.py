@@ -6,6 +6,7 @@ from uuid import UUID, uuid7
 import psycopg
 from psycopg.types.json import Jsonb
 
+from rag.adaptadores.postgres.comunes import anadir_dicho
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres, _catalogo, guardar_nombres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres, _bloquear
@@ -72,6 +73,19 @@ class CorreccionesPostgres:
             or not await self._organizacion.permitido(persona.espacio_id),
         )
 
+    async def con_archivos(self, persona: Persona, conversacion: str, mensaje: str) -> bool:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            return bool(await _envios(c, conversacion, mensaje))
+
+    async def describir(
+        self, persona: Persona, conversacion: str, mensaje: str, texto: str
+    ) -> bool:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            envios = await _envios(c, conversacion, mensaje)
+            if envios:
+                await anadir_dicho(c, envios, texto)
+        return bool(envios)
+
     async def catalogo(self, persona: Persona) -> Catalogo:
         return await self._organizacion.catalogo(persona.espacio_id)
 
@@ -105,6 +119,22 @@ class CorreccionesPostgres:
                 " SELECT %s, id, %s, %s, sensible FROM espacio WHERE id = %s",
                 (uuid7(), persona.usuario_id, texto, espacio),
             )
+
+
+async def _envios(c: psycopg.AsyncConnection, conversacion: str, mensaje: str) -> list[UUID]:
+    """Los envíos con archivos de que habla un mensaje: el propio, o los que el bot nombró."""
+    cursor = await c.execute(
+        "SELECT r.id FROM recepcion r WHERE r.conversacion = %(c)s AND r.mensaje = %(m)s"
+        " AND EXISTS (SELECT 1 FROM tarea t WHERE t.recepcion_id = r.id"
+        " AND t.estado <> 'rechazada')"
+        " UNION SELECT (SELECT t.recepcion_id FROM tarea t"
+        " JOIN recepcion r ON r.id = t.recepcion_id WHERE t.archivo_id = v.archivo_id"
+        " ORDER BY r.fecha DESC LIMIT 1) FROM mensaje_ligado m"
+        " JOIN version v ON v.elemento_id = m.elemento_id"
+        " WHERE m.conversacion = %(c)s AND m.mensaje = %(m)s",
+        {"c": conversacion, "m": mensaje},
+    )
+    return [fila[0] for fila in await cursor.fetchall() if fila[0]]
 
 
 async def _elementos(c: psycopg.AsyncConnection, ids: list[UUID]) -> tuple[Elemento, ...]:

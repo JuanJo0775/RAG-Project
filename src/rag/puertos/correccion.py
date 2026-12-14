@@ -47,6 +47,16 @@ class RepositorioDeCorrecciones(Protocol):
         """None si ese mensaje no habla de nada de su espacio."""
         ...
 
+    async def con_archivos(self, persona: Persona, conversacion: str, mensaje: str) -> bool:
+        """Si ese mensaje es un archivo suyo o habla de alguno."""
+        ...
+
+    async def describir(
+        self, persona: Persona, conversacion: str, mensaje: str, texto: str
+    ) -> bool:
+        """Deja el texto junto a los archivos de ese mensaje; falso si no habla de ninguno."""
+        ...
+
     async def catalogo(self, persona: Persona) -> Catalogo: ...
 
     async def corregir(

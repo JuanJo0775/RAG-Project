@@ -24,6 +24,7 @@ class Correccion:
     precision: str | None = None
     quitar: tuple[str, ...] = ()
     poner: tuple[Valor, ...] = ()
+    describe: bool = False  # además cuenta qué hay en el archivo
 
     @property
     def vacia(self) -> bool:
@@ -85,6 +86,7 @@ def leer_correccion(datos: Any) -> Correccion:
         *_fecha(cuando.get("valor"), cuando.get("precision")),
         tuple(q for q in (_texto(v, LARGO_DEL_NOMBRE) for v in quitar) if q)[:MAXIMO_DE_CAMBIOS],
         tuple(valores),
+        datos.get("describe") is True,
     )
 
 

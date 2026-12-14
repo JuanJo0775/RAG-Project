@@ -8,6 +8,7 @@ from uuid import UUID, uuid7
 import psycopg
 
 from rag.adaptadores.postgres import sistema
+from rag.adaptadores.postgres.comunes import anadir_dicho
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import categoria
 from rag.dominio.busqueda import HORA_LOCAL
@@ -146,6 +147,14 @@ class OrganizacionPostgres:
                 if nuevo:  # lo que ya era un elemento no vuelve a afirmar ni a preguntar
                     nuevos.add(ficha.archivo_id)
                     await _guardar_evolucion(c, contexto, elementos[ficha.archivo_id], ficha)
+            for ligada in registro.ligadas:  # la nota también queda junto a su archivo (RQF-84)
+                cursor = await c.execute(
+                    "SELECT r.id FROM recepcion r JOIN tarea t ON t.recepcion_id = r.id"
+                    " WHERE r.contexto_id = %s AND t.archivo_id = %s",
+                    (contexto.id, ligada.archivo_id),
+                )
+                envios = [fila[0] for fila in await cursor.fetchall()]
+                await anadir_dicho(c, envios, ligada.texto)
             abiertas = []
             for pregunta in registro.preguntas:
                 if pregunta.tipo != "mismo" and not set(pregunta.elementos) <= nuevos:

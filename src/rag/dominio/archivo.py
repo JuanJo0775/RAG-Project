@@ -57,6 +57,7 @@ class Detalle:
     texto: str
     descartado: bool  # del audio queda solo el texto (AC-12)
     sensible: bool = False  # no se ofrece fuera (DS-10)
+    dicho: str = ""  # lo que la persona contó de él
 
 
 def categoria(tipo: str, nombre: str) -> str:

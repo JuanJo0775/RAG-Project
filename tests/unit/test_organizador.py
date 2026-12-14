@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid7
 
-from rag.aplicacion.organizacion import INTENTOS_MAXIMOS, Organizador
+from rag.aplicacion.organizacion import INTENTOS_MAXIMOS, Organizador, _descripciones
 from rag.dominio.evolucion import DatoPrevio, DocumentoPrevio
 from rag.dominio.organizacion import Catalogo, Dimension, Entidad
 from rag.puertos.ia import ErrorDeIA, Respuesta
@@ -391,3 +391,19 @@ def test_rqf22_se_avisa_la_vez_que_algo_pasa_a_preguntarse() -> None:
     repo.previos = Previos(recien=("fecha",))
     canal = _organizar(repo, IAFalsa({"elementos": [_propuesta("n1", "Plan")]}))
     assert "desde ahora te las pregunto" in canal.textos("100")[-1]
+
+
+def test_rqf84_una_nota_solo_describe_archivos_que_llegaron_antes() -> None:
+    piezas = tuple(
+        Pieza(uuid7(), tipo, nombre, "", texto, date(2026, 12, 14))
+        for tipo, nombre, texto in (
+            ("foto", "a.jpg", ""),
+            ("nota", "n.txt", "riego"),
+            ("foto", "b.jpg", ""),
+        )
+    )
+    material = Material("", (), piezas, ())
+    respuesta = {"elementos": [{"id": "n2", "describe": ["n1", "n2", "n3", "n9", 4]}]}
+    assert _descripciones(respuesta, material) == {"n2": ("n1",)}
+    ajena = {"elementos": [{"id": "n1", "describe": ["n2"]}, "x", {"id": "n2", "describe": "n1"}]}
+    assert _descripciones(ajena, material) == {} and _descripciones([], material) == {}

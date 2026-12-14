@@ -416,12 +416,14 @@ class PantallasDeArchivos:
             lineas.append("🧹 El original se depuró; queda lo que decía.")
         if detalle and detalle.resumen:
             lineas += ["", esc(detalle.resumen[:RESUMEN_EN_LA_FICHA])]
+        if detalle and detalle.dicho:
+            lineas += ["", f"🗣 {esc(detalle.dicho[:RESUMEN_EN_LA_FICHA])}"]
         if dentro:
             cuales = ", ".join(nombre for nombre, _ in dentro[:DENTRO_EN_LA_FICHA])
             lineas += ["", f"📦 Trae: {esc(cuales)}"]
         if detalle and detalle.sensible:
             lineas += ["", "🔒 Sensible: no se ofrece a las IA externas."]
-        lineas += ["", "Para corregir algo, responde a este mensaje."]
+        lineas += ["", "Responde a este mensaje para corregirlo o contar algo de él."]
         botones: list[tuple[Boton, ...]] = [(Boton("📥 Original", f"orig:{archivo.hex}"),)]
         botones += await self.relacionado.botones(persona, archivo)
         if detalle and not detalle.sensible:

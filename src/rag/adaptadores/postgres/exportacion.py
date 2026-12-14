@@ -2,6 +2,7 @@
 
 from psycopg import sql
 
+from rag.adaptadores.postgres.comunes import DICHO_DE
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.persona import Persona
 
@@ -19,9 +20,12 @@ _TABLAS = (
     "resultado",
     "evento",
 )
+# Solo se unen textos fijos; los valores van aparte.
 _ARCHIVOS = (
-    "SELECT to_jsonb(a)::text FROM (SELECT id, huella, tamano, conservado, creado_en,"
-    " descartado_en, depurado_en FROM archivo ORDER BY creado_en) a"
+    "SELECT to_jsonb(a)::text FROM (SELECT id, huella, tamano, conservado, creado_en,"  # noqa: S608
+    " descartado_en, depurado_en, "
+    + DICHO_DE.format(columna="id")
+    + " AS dicho FROM archivo a ORDER BY creado_en) a"
 )
 
 

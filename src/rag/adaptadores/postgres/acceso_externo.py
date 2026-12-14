@@ -8,16 +8,18 @@ from psycopg.types.json import Jsonb
 
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
-from rag.adaptadores.postgres.comunes import anotar_evento
+from rag.adaptadores.postgres.comunes import DICHO_DE, anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.informe import Fuente
 from rag.dominio.persona import Persona
 from rag.puertos.acceso_externo import CLAVE, Clave, Secreto
 
+_DICHO = DICHO_DE.format(columna="archivo_id")
+# Solo se unen textos fijos; los valores van aparte.
 _FUENTES = (
-    "SELECT a.archivo_id, coalesce(el.titulo, a.nombre), el.fecha, a.nombre,"
-    " a.resumen || chr(10) || a.texto"
+    "SELECT a.archivo_id, coalesce(el.titulo, a.nombre), el.fecha, a.nombre,"  # noqa: S608
+    " a.resumen || chr(10) || a.texto || coalesce(chr(10) || " + _DICHO + ", '')"
     " FROM analisis a LEFT JOIN version v ON v.archivo_id = a.archivo_id"
     " LEFT JOIN elemento el ON el.id = v.elemento_id"
     " WHERE a.archivo_id = ANY(%s) AND a.estado = 'hecha'"

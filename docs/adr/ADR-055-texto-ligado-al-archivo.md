@@ -21,7 +21,8 @@ quedaba como una nota suelta. Una nota escrita justo después de una foto tampoc
 - El envío queda **reservado** si el texto se escribe con el espacio sensible o habla de algún
   archivo sensible (`recepcion.reservado`, migración 0029). Lo reservado no va a ninguna IA aunque
   luego se quite la marca, ni viaja al mover el archivo. Se reserva todo el texto de ese envío, pie
-  original incluido.
+  original incluido. Lo recibido con el espacio sensible entra ya reservado, y la migración reserva
+  lo que hoy es sensible; lo que fue sensible y ya no lo es no se puede saber.
 
 ## Consecuencias
 

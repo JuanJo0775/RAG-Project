@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -10,6 +10,7 @@ import psycopg
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.exportacion import ExportacionPostgres
+from rag.adaptadores.postgres.migrar import migrar
 from rag.dominio.persona import Persona
 from tests.integracion import test_extremo_a_extremo_2c as base_2c
 from tests.integracion.conftest import ejecutar
@@ -207,3 +208,40 @@ def test_ds10_un_texto_sobre_un_archivo_sensible_no_sale_por_su_vecino(
         chat.ver("100", "como descripción", antes)
     externo = _para_ia(base)
     assert "reservado" not in externo
+
+
+def test_ds10_un_pie_enviado_siendo_sensible_queda_reservado(
+    base: str,
+    tmp_path: Path,
+    ejecutable: Path,  # noqa: F811
+) -> None:
+    with base_2c.bot(base, tmp_path, ejecutable) as chat:
+        _guardar_foto(chat)
+        _sql(base, "UPDATE espacio SET sensible = true")
+        chat.enviar("100", photo=FOTO, caption="Dato reservado")  # la misma foto, otra vez
+        chat.ver("100", "2 fotos")
+        _sql(base, "UPDATE espacio SET sensible = false")
+    with psycopg.connect(base) as c:
+        filas = c.execute("SELECT texto, reservado FROM recepcion WHERE texto = 'Dato reservado'")
+        assert filas.fetchall() == [("Dato reservado", True)]
+
+
+def test_ds10_la_migracion_reserva_lo_que_ya_era_sensible(base_vacia: str) -> None:
+    migrar(base_vacia, "0028")
+    espacio, usuario = uuid4(), uuid4()
+    with psycopg.connect(base_vacia) as c:
+        c.execute(
+            "INSERT INTO espacio (id, nombre, tamano_bytes, sensible) VALUES (%s, 'e', 1, true)",
+            (espacio,),
+        )
+        c.execute(
+            "INSERT INTO usuario (id, canal, id_en_canal) VALUES (%s, 'telegram', '1')", (usuario,)
+        )
+        c.execute(
+            "INSERT INTO recepcion (id, espacio_id, usuario_id, canal, conversacion, mensaje,"
+            " texto, fecha) VALUES (%s, %s, %s, 'telegram', '1', '1', 'pie', now())",
+            (uuid4(), espacio, usuario),
+        )
+    migrar(base_vacia)
+    with psycopg.connect(base_vacia) as c:
+        assert c.execute("SELECT reservado FROM recepcion").fetchall() == [(True,)]

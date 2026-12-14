@@ -27,7 +27,7 @@ from rag.dominio.mensaje import Boton
 from rag.puertos.analisis import RepositorioDeAnalisis, Trabajo
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.canal import Canal, ErrorDeCanal
-from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta, por_nombre
 from rag.puertos.ia import IA, ErrorDeIA, Respuesta
 from rag.puertos.reloj import Reloj
 
@@ -146,7 +146,7 @@ class Analizador:
         self._cola = cola
         self._almacen = almacen
         self._archivos = archivos
-        self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
+        self._cuentas = cuentas
         self._ia = ia
         self._canal = canal
         self._reloj = reloj
@@ -369,7 +369,7 @@ class Analizador:
     async def _descartar(self, trabajo: Trabajo) -> None:
         """La transcripción ya está guardada: primero la nube, después la fila."""
         for copia in await self._archivos.copias(trabajo.espacio_id, trabajo.archivo_id):
-            cuenta = self._cuentas.get(copia.cuenta)
+            cuenta = por_nombre(self._cuentas, copia.cuenta)
             if cuenta is None:
                 raise ErrorDeCuenta("cuenta desconocida")
             await cuenta.borrar(copia.objeto)

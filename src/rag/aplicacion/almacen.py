@@ -13,7 +13,7 @@ from uuid import UUID
 from rag.dominio.archivo import COPIAS, Archivo, Copia
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.cifrador import Cifrador, ErrorDeCifrado
-from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta, por_nombre
 
 registro = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class Almacen:
         repositorio: RepositorioDeArchivos,
         copias: int = COPIAS,
     ) -> None:
-        self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
+        self._cuentas = cuentas
         self._cifrador = cifrador
         self._repositorio = repositorio
         self._copias = copias
@@ -65,7 +65,7 @@ class Almacen:
         pedidas = copias or self._copias
         hechas = await self._repositorio.copias(espacio_id, archivo.id)
         proveedores = {
-            self._cuentas[c.cuenta].proveedor for c in hechas if c.cuenta in self._cuentas
+            cuenta.proveedor for c in hechas if (cuenta := por_nombre(self._cuentas, c.cuenta))
         }
         if len(proveedores) < pedidas:
             await self._copiar(espacio_id, archivo, origen, proveedores, pedidas)
@@ -106,8 +106,7 @@ class Almacen:
         """Cuentas donde cabe, de la que tiene más espacio libre a la que menos."""
         usado = await self._repositorio.usado()
         libres = [
-            (cuenta.capacidad - usado.get(cuenta.nombre, 0), cuenta)
-            for cuenta in self._cuentas.values()
+            (cuenta.capacidad - usado.get(cuenta.nombre, 0), cuenta) for cuenta in self._cuentas
         ]
         libres.sort(key=lambda par: par[0], reverse=True)
         return [c for libre, c in libres if tamano <= libre and tamano <= c.maximo_objeto]
@@ -132,7 +131,7 @@ class Almacen:
 
     async def estado_de_copia(self, copia: Copia) -> str:
         """sana, dañada o sin_respuesta: se baja y se compara su huella."""
-        cuenta = self._cuentas.get(copia.cuenta)
+        cuenta = por_nombre(self._cuentas, copia.cuenta)
         if cuenta is None:
             return "sin_respuesta"
         with tempfile.TemporaryDirectory() as temporal:
@@ -151,12 +150,12 @@ class Almacen:
         """Crea la segunda copia a partir de una buena, sin descifrar ni usar la clave (RQF-61)."""
         hechas = await self._repositorio.copias(espacio_id, archivo_id)
         proveedores = {
-            self._cuentas[c.cuenta].proveedor for c in hechas if c.cuenta in self._cuentas
+            cuenta.proveedor for c in hechas if (cuenta := por_nombre(self._cuentas, c.cuenta))
         }
         if len(proveedores) >= 2:
             return
         for origen in hechas:
-            cuenta = self._cuentas.get(origen.cuenta)
+            cuenta = por_nombre(self._cuentas, origen.cuenta)
             if cuenta is None:
                 continue
             with tempfile.TemporaryDirectory() as temporal:
@@ -184,7 +183,7 @@ class Almacen:
             raise NoRecuperable("el archivo no está en este espacio")
         contexto = _contexto(espacio_id, archivo.huella)
         for copia in await self._repositorio.copias(espacio_id, archivo_id):
-            cuenta = self._cuentas.get(copia.cuenta)
+            cuenta = por_nombre(self._cuentas, copia.cuenta)
             if cuenta is None:
                 continue
             with tempfile.TemporaryDirectory() as temporal:

@@ -1,11 +1,12 @@
 """Las pantallas de Control: usuarios, límites, invitar personas y nubes (AMP-002 §4)."""
 
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
 from typing import Any, Literal, cast
 from uuid import UUID
 
+from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.respuesta import responder
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
@@ -61,12 +62,16 @@ class PantallasDeControl:
         reloj: Reloj,
         cuentas: Sequence[CuentaDeAlmacen],
         pines: Pines | None = None,
+        conexion: ConexionDeCuentas | None = None,
+        usado: Callable[[], Awaitable[Mapping[str, int]]] | None = None,
     ) -> None:
         self._administracion = administracion
         self._canal = canal
         self._reloj = reloj
         self._cuentas = cuentas
         self._pines = pines
+        self._conexion = conexion
+        self._usado = usado
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, botones)
@@ -91,6 +96,8 @@ class PantallasDeControl:
             await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
             await self._nubes(mensaje)
+        elif accion == "cta":
+            await self._conectar_cuenta(mensaje, dato)
         elif accion == "inv":
             botones = (Boton("Sí, invitar", "ctl:si:inv"), Boton("No", "ctl:inicio"))
             await self._decir(
@@ -327,8 +334,13 @@ class PantallasDeControl:
     async def _nubes(self, mensaje: Mensaje) -> None:
         capacidad = sum(c.capacidad for c in self._cuentas)
         nube = await self._administracion.nube(capacidad)
+        usado = await self._usado() if self._usado else {}
         lineas = [
             "☁️ Nubes",
+            *(
+                f"• {esc(c.nombre)}: {gb(usado.get(c.nombre, 0))} de {gb(c.capacidad)}"
+                for c in self._cuentas
+            ),
             f"Asignado a usuarios: {gb(nube.asignado)}",
             f"Capacidad real: {gb(nube.capacidad)}",
             f"Guardado: {gb(nube.ocupado)}",
@@ -337,4 +349,21 @@ class PantallasDeControl:
             lineas.append(
                 "⚠️ Asignaste más nube de la que hay. Amplía las cuentas o baja asignaciones."
             )
-        await self._decir(mensaje, "\n".join(lineas), ((Boton("⬅️ Control", "ctl:inicio"),),))
+        filas = [
+            (Boton(f"➕ Conectar {nombre}", f"ctl:cta:{clave}"),)
+            for clave, nombre in (self._conexion.disponibles() if self._conexion else ())
+        ]
+        filas.append((Boton("⬅️ Control", "ctl:inicio"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _conectar_cuenta(self, mensaje: Mensaje, proveedor: str) -> None:
+        enlace = self._conexion.enlace(proveedor) if self._conexion else None
+        volver = ((Boton("⬅️ Nubes", "ctl:nub"),),)
+        if enlace is None:
+            await self._decir(mensaje, "Esa nube ya está conectada o no está disponible.", volver)
+            return
+        texto = (
+            "Abre este enlace y escribe ahí los datos de la cuenta. Sirve 10 minutos y una vez. "
+            "No la escribas aquí, en el chat.\n\n" + enlace
+        )
+        await self._decir(mensaje, texto, volver)

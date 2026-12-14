@@ -5,8 +5,9 @@ administración **y** una sesión vigente; a cualquier otra persona no se le res
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.menus import menu_de
 from rag.aplicacion.pantallas_control import PantallasDeControl
 from rag.dominio import totp
@@ -37,6 +38,8 @@ class Control:
         administracion: Administracion | None = None,
         cuentas: Sequence[CuentaDeAlmacen] = (),
         pines: Pines | None = None,
+        conexion: ConexionDeCuentas | None = None,
+        usado: Callable[[], Awaitable[Mapping[str, int]]] | None = None,
     ) -> None:
         self._segundo_paso = segundo_paso
         self._sesiones = sesiones
@@ -44,7 +47,7 @@ class Control:
         self._reloj = reloj
         self._clave = clave
         self._pantallas = (
-            PantallasDeControl(administracion, canal, reloj, cuentas, pines)
+            PantallasDeControl(administracion, canal, reloj, cuentas, pines, conexion, usado)
             if administracion
             else None
         )

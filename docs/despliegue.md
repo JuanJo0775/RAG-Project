@@ -76,6 +76,8 @@ después de la depuración; las filas del espacio ya no existen en la base.
   que consulte `/salud` cada 10 minutos lo mantiene despierto.
 - Si hacen falta archivos más grandes, OCR o transcripción local, se pasa a una máquina propia.
 
+**Koofr** se conecta desde el bot (Control → Nubes), sin tocar Render (ADR-049).
+
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
 conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
 `RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250` (hecho el 11-dic-2026).

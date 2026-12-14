@@ -34,7 +34,7 @@ input,button{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin
 <h1>Conectar con tu espacio</h1>{cuerpo}</html>"""
 
 
-def _pagina(cuerpo: str, estado: int = 200) -> HTMLResponse:
+def pagina(cuerpo: str, estado: int = 200) -> HTMLResponse:
     return HTMLResponse(_PAGINA.format(cuerpo=cuerpo), status_code=estado, headers=CABECERAS)
 
 
@@ -47,7 +47,7 @@ async def _leer(pedido: Request) -> bytes:
     return cuerpo
 
 
-async def _formulario(pedido: Request) -> dict[str, str]:
+async def formulario(pedido: Request) -> dict[str, str]:
     return dict(parse_qsl((await _leer(pedido)).decode("utf-8", "replace")))
 
 
@@ -120,12 +120,12 @@ class OAuth:
 
     async def _autorizar(self, pedido: Request) -> Response:
         enviado = pedido.method == "POST"
-        datos = await _formulario(pedido) if enviado else dict(pedido.query_params)
+        datos = await formulario(pedido) if enviado else dict(pedido.query_params)
         cliente, destino = datos.get("client_id", ""), datos.get("redirect_uri", "")
         nombre = self._acceso.destino_valido(cliente, destino)
         if nombre is None:
             # Con un destino sin comprobar no se redirige a ninguna parte.
-            return _pagina("<p>Esta solicitud de conexión no es válida.</p>", 400)
+            return pagina("<p>Esta solicitud de conexión no es válida.</p>", 400)
         # Cualquiera puede registrar un destino: hasta que la persona lo apruebe no se va a él.
         reto = datos.get("code_challenge", "")
         if (
@@ -133,7 +133,7 @@ class OAuth:
             or not reto
             or datos.get("code_challenge_method") != "S256"
         ):
-            return _pagina("<p>El chat pidió la conexión de una forma que no se admite.</p>", 400)
+            return pagina("<p>El chat pidió la conexión de una forma que no se admite.</p>", 400)
         estado = datos.get("state", "")
         aviso = ""
         if enviado:
@@ -145,7 +145,7 @@ class OAuth:
         ocultos = "".join(
             f'<input type="hidden" name="{c}" value="{escape(datos.get(c, ""))}">' for c in CAMPOS
         )
-        return _pagina(
+        return pagina(
             f"<p>La aplicación en <b>{escape(a_donde)}</b> quiere <b>leer</b> lo guardado en tu"
             f" espacio. No podrá cambiar ni borrar nada por sí solo: solo proponer cambios que"
             f" tú confirmas en el bot.</p><p>Dice llamarse: "
@@ -165,7 +165,7 @@ class OAuth:
         )
 
     async def _token(self, pedido: Request) -> JSONResponse:
-        datos = await _formulario(pedido)
+        datos = await formulario(pedido)
         cliente = datos.get("client_id", "")
         tipo = datos.get("grant_type")
         if tipo == "authorization_code":

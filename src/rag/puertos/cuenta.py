@@ -1,5 +1,6 @@
 """Una cuenta del grupo de almacenamiento (ADR-006)."""
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
@@ -19,3 +20,14 @@ class CuentaDeAlmacen(Protocol):
     async def bajar(self, objeto: str, destino: Path) -> None: ...
 
     async def borrar(self, objeto: str) -> None: ...
+
+
+def por_nombre(cuentas: Sequence[CuentaDeAlmacen], nombre: str) -> CuentaDeAlmacen | None:
+    """Se busca cada vez: la administración puede conectar cuentas sin reiniciar (ADR-049)."""
+    return next((c for c in cuentas if c.nombre == nombre), None)
+
+
+class Conector(Protocol):
+    async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        """Prueba las claves, guarda la cuenta y la suma al grupo; levanta ErrorDeCuenta."""
+        ...

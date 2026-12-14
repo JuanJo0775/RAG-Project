@@ -4,7 +4,7 @@ El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
 """
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import date
 from typing import Protocol
 from uuid import UUID
@@ -117,6 +117,7 @@ class PantallasDeArchivos:
         self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
         self.borra = False  # hay papelera: la ficha ofrece borrar
         self.renombra_temas = False
+        self.puede_mover: Callable[[Persona], Awaitable[bool]] | None = None
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -408,6 +409,8 @@ class PantallasDeArchivos:
             botones.append((Boton("🔒 Marcar sensible", f"sel:{archivo.hex}:1"),))
         elif detalle and persona.rol == ADMINISTRADOR:
             botones.append((Boton("🔓 Quitar marca sensible", f"sel:{archivo.hex}:0"),))
+        if self.puede_mover and await self.puede_mover(persona):
+            botones.append((Boton("📦 Mover", f"mov:{archivo.hex}"),))
         if self.borra:
             botones.append((Boton("🗑 Borrar", f"bor:{archivo.hex}"),))
         botones.append((Boton("⬅️ Mis archivos", "arc:res"),))

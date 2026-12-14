@@ -218,6 +218,10 @@ class CatalogoFalso:
         self.llamados: dict[UUID, str] = {}
         self.cadenas: dict[UUID, list[UUID]] = {}
         self.dentro: dict[UUID, list[tuple[str, str]]] = {}
+        self.originales: dict[UUID, tuple[Adjunto, str]] = {}
+
+    async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
+        return self.originales.get(archivo_id)
 
     async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
         return self.cadenas.get(archivo_id, [])

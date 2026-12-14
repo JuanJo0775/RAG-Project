@@ -27,6 +27,18 @@ class Correcciones:
     def __init__(self, referido: Referido | None) -> None:
         self.dado = referido
         self.hechas: list[tuple[tuple[UUID, ...], Correccion, str]] = []
+        self.dichos: list[str] = []
+        self.hay_archivos = False
+
+    async def con_archivos(self, persona: Persona, conversacion: str, mensaje: str) -> bool:
+        return self.hay_archivos
+
+    async def describir(
+        self, persona: Persona, conversacion: str, mensaje: str, texto: str
+    ) -> bool:
+        if self.hay_archivos:
+            self.dichos.append(texto)
+        return self.hay_archivos
 
     async def referido(self, persona: Persona, conversacion: str, mensaje: str) -> Referido | None:
         return self.dado
@@ -58,9 +70,14 @@ def _mensaje(texto: str, responde_a: str = "7") -> Mensaje:
 
 
 def _atender(
-    texto: str, referido: Referido | None, ia: IAFalsa | None = None, responde_a: str = "7"
+    texto: str,
+    referido: Referido | None,
+    ia: IAFalsa | None = None,
+    responde_a: str = "7",
+    archivos: bool = False,
 ) -> tuple[bool, Correcciones, CanalFalso]:
     repo, canal = Correcciones(referido), CanalFalso()
+    repo.hay_archivos = archivos
     pantallas = PantallasDeCorreccion(repo, Preguntas(), canal, ia, "modelo-x")
     atendido = asyncio.run(pantallas.atender(PERSONA, _mensaje(texto, responde_a)))
     return atendido, repo, canal
@@ -134,3 +151,25 @@ def test_adr015_la_correccion_se_valida() -> None:
     assert mala.vacia and leer_correccion("x").vacia
     directa = leer_directa("Fecha: 10/07/2026")
     assert (directa.fecha, directa.precision) == (date(2026, 7, 10), "dia")
+
+
+def test_rqf84_lo_que_no_es_correccion_describe_el_archivo() -> None:
+    casos = (
+        (Referido((ELEMENTO,)), IAFalsa({})),
+        (Referido((ELEMENTO,)), IAFalsa(ErrorDeIA("sin cupo", temporal=True))),
+        (Referido((ELEMENTO,), sensible=True), IAFalsa()),
+        (None, IAFalsa()),  # aún sin organizar
+    )
+    for referido, ia in casos:
+        atendido, repo, canal = _atender("la siembra", referido, ia, archivos=True)
+        assert atendido and repo.dichos == ["la siembra"] and repo.hechas == []
+        assert "como descripción" in canal.nuevos[0][1]
+
+
+def test_rqf84_una_correccion_solo_describe_si_ademas_cuenta_algo() -> None:
+    fecha = {"fecha": {"valor": "2026-07-10", "precision": "dia"}}
+    for cambios, dichos in ((fecha, []), (fecha | {"describe": True}, ["la siembra del 10"])):
+        _, repo, _ = _atender(
+            "la siembra del 10", Referido((ELEMENTO,)), IAFalsa(cambios), archivos=True
+        )
+        assert len(repo.hechas) == 1 and repo.dichos == dichos

@@ -27,6 +27,27 @@ async def anotar_evento(
     )
 
 
+# Lo que la persona dice de un archivo va con su envío, igual que un pie de foto (ADR-055).
+LARGO_DE_LO_DICHO = 8_000
+
+
+async def anadir_dicho(c: psycopg.AsyncConnection, recepciones: list[UUID], texto: str) -> None:
+    await c.execute(
+        "UPDATE recepcion SET texto = left(CASE WHEN texto = '' THEN %(t)s"
+        " ELSE texto || chr(10) || %(t)s END, %(largo)s)"
+        " WHERE id = ANY (%(ids)s) AND strpos(texto, %(t)s) = 0",
+        {"t": texto.replace("\0", "").strip(), "ids": recepciones, "largo": LARGO_DE_LO_DICHO},
+    )
+
+
+# Lo dicho de un archivo, de todos sus envíos.
+DICHO_DE = (
+    "(SELECT string_agg(rd.texto, chr(10) ORDER BY rd.fecha) FROM tarea td"
+    " JOIN recepcion rd ON rd.id = td.recepcion_id"
+    " WHERE td.archivo_id = a.{columna} AND rd.texto <> '')"
+)
+
+
 async def ajustar_tipo(c: psycopg.AsyncConnection, espacio_id: UUID) -> None:
     """Compartido mientras haya más de una persona; privado si queda solo el dueño."""
     await c.execute(

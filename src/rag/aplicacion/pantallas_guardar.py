@@ -101,6 +101,7 @@ class PantallasDeGuardado:
             mensaje,
             f"📥 Guardando en «{esc(await self._nombre(persona))}».\n"
             "Envía fotos, documentos o audios, o escribe: cada texto queda como una nota.\n"
+            "Para contar algo de un archivo, respóndele.\n"
             "Toca ✅ Terminar cuando acabes.",
             menu=MENU_GUARDANDO,
         )

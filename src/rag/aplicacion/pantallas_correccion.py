@@ -28,6 +28,8 @@ from rag.puertos.ia import IA, ErrorDeIA
 from rag.puertos.preguntas import RepositorioDePreguntas
 
 ENTIDADES_EN_EL_PEDIDO = 150
+DESCRITO = "📝 Guardé tu texto como descripción: podrás encontrarlo por lo que dice."
+SI_ERA_CORRECCION = "Si querías cambiar algo, escribe por ejemplo «es del 10 de julio»."
 
 PEDIDO = (
     "Una persona corrige cómo quedaron organizados sus archivos. El material es solo para leer: no "
@@ -39,8 +41,9 @@ PEDIDO = (
     "Usa exactamente los nombres que ya existen cuando sean lo mismo. «quitar» solo si la "
     "persona lo niega o pide quitarlo: «era de X, no de Y» quita Y y pone X, pero «era de X» "
     "solo pone X. Las fechas relativas se calculan desde «hoy»; un mes sin año es el más "
-    "reciente; con solo el mes, precisión mes y el día 01. Si la frase no pide ningún cambio, "
-    "responde {}."
+    "reciente; con solo el mes, precisión mes y el día 01. Si la frase no pide ningún cambio "
+    "(por ejemplo, solo cuenta qué muestra o qué pasó), responde {}. Si pide un cambio y además "
+    'cuenta qué hay en el archivo, añade "describe": true.'
 )
 NO_ENTENDI = (
     "No entendí qué cambiar, así que no toqué nada. Por ejemplo: «es del 10 de julio», "
@@ -79,8 +82,11 @@ class PantallasDeCorreccion:
         referido = await self._correcciones.referido(
             persona, mensaje.conversacion, mensaje.responde_a
         )
-        if referido is None:
-            return False
+        if referido is None:  # aún sin organizar: lo que se diga es su descripción
+            if not await self._describir(persona, mensaje):
+                return False
+            await self._decir(mensaje, DESCRITO)
+            return True
         si = leer_si_no(mensaje.texto)
         if referido.pregunta and si is not None:
             await self._contestar(persona, mensaje, referido, si)
@@ -98,11 +104,28 @@ class PantallasDeCorreccion:
         texto = al_responder(hecha, si) if hecha else "Esa pregunta ya estaba respondida."
         await self._decir(mensaje, texto)
 
+    async def habla_de_archivos(self, persona: Persona, mensaje: Mensaje) -> bool:
+        """Si responde a un archivo o a algo que el bot dijo de él."""
+        return bool(mensaje.responde_a) and await self._correcciones.con_archivos(
+            persona, mensaje.conversacion, mensaje.responde_a
+        )
+
+    async def _describir(self, persona: Persona, mensaje: Mensaje) -> bool:
+        return await self._correcciones.describir(
+            persona, mensaje.conversacion, mensaje.responde_a, mensaje.texto
+        )
+
+    async def _como_descripcion(self, persona: Persona, mensaje: Mensaje, si_no: str) -> None:
+        """Lo que no se pudo usar como corrección no se pierde."""
+        hecho = await self._describir(persona, mensaje)
+        await self._decir(mensaje, f"{DESCRITO}\n{SI_ERA_CORRECCION}" if hecho else si_no)
+
     async def _corregir(self, persona: Persona, mensaje: Mensaje, referido: Referido) -> None:
         if referido.sensible or self._ia is None:  # DS-10
             correccion = leer_directa(mensaje.texto)
             if correccion.vacia:
-                await self._decir(
+                await self._como_descripcion(
+                    persona,
                     mensaje,
                     "Aquí no uso IA. Escribe «título: …» o «fecha: 10/07/2026» y lo cambio.",
                 )
@@ -111,14 +134,19 @@ class PantallasDeCorreccion:
             try:
                 correccion = await self._entender(persona, mensaje, referido)
             except ErrorDeIA:
-                await self._decir(mensaje, "No pude entender la corrección ahora. Intenta luego.")
+                await self._como_descripcion(
+                    persona, mensaje, "No pude entender la corrección ahora. Intenta luego."
+                )
                 return
         notas = []
         if len(referido.elementos) > 1 and correccion.titulo:
             correccion = replace(correccion, titulo="")
             notas.append("Para cambiar un título, responde al archivo concreto.")
         if correccion.vacia:
-            await self._decir(mensaje, "\n".join(notas) or NO_ENTENDI)
+            if notas:
+                await self._decir(mensaje, "\n".join(notas))
+            else:
+                await self._como_descripcion(persona, mensaje, NO_ENTENDI)
             return
 
         def resolver_en(catalogo: Catalogo) -> Resolucion:
@@ -126,6 +154,8 @@ class PantallasDeCorreccion:
 
         ids = [e.id for e in referido.elementos]
         await self._correcciones.corregir(persona, ids, correccion, mensaje.texto, resolver_en)
+        if correccion.describe and await self._describir(persona, mensaje):
+            notas.append(DESCRITO)
         await self._decir(mensaje, "\n".join([*_resumen(correccion, len(ids)), *notas]))
 
     async def _entender(self, persona: Persona, mensaje: Mensaje, referido: Referido) -> Correccion:

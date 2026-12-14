@@ -17,6 +17,7 @@ TABLAS = (
     "archivo",
     "copia",
     "uso_de_cuenta",
+    "objeto_telegram",
     "analisis",
     "contenido",
     "dimension",

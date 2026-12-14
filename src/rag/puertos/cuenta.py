@@ -14,6 +14,7 @@ class CuentaDeAlmacen(Protocol):
     proveedor: str
     capacidad: int  # bytes que el sistema se permite usar
     maximo_objeto: int
+    solo_respaldo: bool  # nunca guarda la única copia
 
     async def subir(self, origen: Path, objeto: str) -> None: ...
 

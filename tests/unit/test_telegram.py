@@ -147,7 +147,11 @@ def test_envia_y_descarga(tmp_path: Path) -> None:
     }
     assert pedidos[2][0] == f"/file/bot{TOKEN}/docs/a.pdf"
     assert json.loads(pedidos[3][1])["secret_token"] == SECRETO
-    assert json.loads(pedidos[3][1])["allowed_updates"] == ["message", "callback_query"]
+    assert json.loads(pedidos[3][1])["allowed_updates"] == [
+        "message",
+        "callback_query",
+        "channel_post",
+    ]
 
 
 def test_botones_menu_edicion_archivo_y_enlace(tmp_path: Path) -> None:

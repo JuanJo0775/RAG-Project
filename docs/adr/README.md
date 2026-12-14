@@ -53,3 +53,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-047](ADR-047-estilo-por-defecto.md) | El chat externo recibe un estilo de documento por defecto | Aceptado |
 | [ADR-048](ADR-048-documentos-desde-el-chat.md) | El sistema arma el documento que pide un chat | Aceptado |
 | [ADR-049](ADR-049-cuentas-desde-el-bot.md) | La administración conecta otra nube desde el bot | Aceptado |
+| [ADR-050](ADR-050-telegram-como-segunda-copia.md) | Un canal privado de Telegram guarda segundas copias | Aceptado |

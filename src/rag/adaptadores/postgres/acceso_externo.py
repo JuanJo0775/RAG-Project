@@ -13,7 +13,7 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.consulta_de_datos import Afirmacion
 from rag.dominio.informe import Fuente
 from rag.dominio.persona import Persona
-from rag.puertos.acceso_externo import CLAVE, Secreto
+from rag.puertos.acceso_externo import CLAVE, Clave, Secreto
 
 _FUENTES = (
     "SELECT a.archivo_id, coalesce(el.titulo, a.nombre), el.fecha, a.nombre,"
@@ -97,11 +97,19 @@ class AccesoExternoPostgres:
             # Dos canjes a la vez: solo gana el que la borra.
             return secreto if cursor.rowcount == 1 else None
 
-    async def revocar(self, persona: Persona) -> bool:
+    async def revocar(self, persona: Persona, clave_id: UUID | None = None) -> bool:
         async with en_espacio(self._url, persona.espacio_id) as c:
-            cursor = await c.execute(
-                "DELETE FROM acceso_ia WHERE usuario_id = %s", (persona.usuario_id,)
-            )
+            if clave_id is None:
+                cursor = await c.execute(
+                    "DELETE FROM acceso_ia WHERE usuario_id = %s", (persona.usuario_id,)
+                )
+            else:
+                cursor = await c.execute(
+                    "DELETE FROM acceso_ia WHERE usuario_id = %(quien)s AND ((id = %(id)s"
+                    " AND clase = 'clave') OR datos ->> 'clave' = (SELECT huella FROM acceso_ia"
+                    " WHERE id = %(id)s AND usuario_id = %(quien)s AND clase = 'clave'))",
+                    {"quien": persona.usuario_id, "id": clave_id},
+                )
             if not cursor.rowcount:
                 return False
             await anotar_evento(
@@ -110,14 +118,20 @@ class AccesoExternoPostgres:
             )  # fmt: skip
         return True
 
-    async def clave_desde(self, persona: Persona) -> datetime | None:
+    async def claves(self, persona: Persona) -> list[Clave]:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
-                "SELECT creado FROM acceso_ia WHERE usuario_id = %s AND clase = 'clave'",
+                "SELECT k.id, coalesce(k.datos ->> 'numero', '1')::int, k.creado, ARRAY("
+                " SELECT DISTINCT t.datos ->> 'ia' FROM acceso_ia t"
+                " WHERE t.usuario_id = k.usuario_id AND t.clase IN ('acceso', 'renovacion')"
+                " AND t.datos ->> 'clave' = k.huella AND t.datos ->> 'ia' <> ''"
+                " AND (t.vence IS NULL OR t.vence > now()) ORDER BY 1)"
+                " FROM acceso_ia k WHERE k.usuario_id = %s AND k.clase = 'clave'"
+                " ORDER BY k.creado, k.id",
                 (persona.usuario_id,),
             )
-            fila = await cursor.fetchone()
-        return fila[0] if fila else None
+            filas = await cursor.fetchall()
+        return [Clave(f[0], f[1], f[2], tuple(f[3])) for f in filas]
 
     async def fuentes(self, persona: Persona, archivos: Sequence[UUID]) -> list[Fuente]:
         async with en_espacio(self._url, persona.espacio_id) as c:

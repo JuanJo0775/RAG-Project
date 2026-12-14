@@ -3,13 +3,14 @@
 import re
 import tempfile
 from pathlib import Path
+from uuid import UUID
 
-from rag.aplicacion.acceso_externo import AccesoExterno
+from rag.aplicacion.acceso_externo import MAXIMO_DE_CLAVES, AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.respuesta import responder
-from rag.dominio.formato import codigo, negrita
+from rag.dominio.formato import codigo, esc, negrita
 from rag.dominio.informe import pide_plantilla
-from rag.dominio.mensaje import Boton, Filas, Mensaje
+from rag.dominio.mensaje import Boton, Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.canal import Canal
 
@@ -84,12 +85,13 @@ class PantallasDeConexion:
     async def toque(self, persona: Persona, mensaje: Mensaje, accion: str, resto: str) -> bool:
         if accion != "ia":
             return False
-        if resto == "crear":
+        que, _, hexa = resto.partition(":")
+        if que == "crear":
             await self._crear(persona, mensaje)
-        elif resto == "ok":
-            texto = "🔌 Clave creada. Si la pierdes, crea otra: la anterior deja de valer."
+        elif que == "ok":
+            texto = "🔌 Clave creada. Si la pierdes, renuévala desde aquí."
             await responder(self._canal, mensaje, texto, ((_VOLVER,),))
-        elif resto == "quitar":
+        elif que == "quitar":  # un botón de un mensaje viejo: quita todas
             quitada = await self._acceso.revocar(persona)
             texto = (
                 "⛔ Acceso quitado: ningún chat puede leer este espacio."
@@ -97,9 +99,31 @@ class PantallasDeConexion:
                 else "No había ningún acceso."
             )
             await responder(self._canal, mensaje, texto, ((_VOLVER,),))
+        elif que in ("ren", "qui", "rensi", "quisi"):
+            await self._cambiar(persona, mensaje, que, hexa)
         else:
             await self._estado(persona, mensaje)
         return True
+
+    async def _cambiar(self, persona: Persona, mensaje: Mensaje, que: str, hexa: str) -> None:
+        """Renovar o quitar una clave, avisando antes de qué pierde el acceso."""
+        clave = next((c for c in await self._acceso.claves(persona) if c.id.hex == hexa), None)
+        if clave is None:
+            await self._estado(persona, mensaje)
+        elif que == "rensi":
+            await self._crear(persona, mensaje, clave.id)
+        elif que == "quisi":
+            await self._acceso.revocar(persona, clave.id)
+            await self._estado(persona, mensaje)
+        else:
+            verbo = "renovar" if que == "ren" else "quitar"
+            quienes = f" ({esc(', '.join(clave.ias))})" if clave.ias else ""
+            texto = (
+                f"Al {verbo} la Clave {clave.numero}, lo que la use{quienes} pierde el acceso"
+                f"{' hasta que le pongas la nueva' if que == 'ren' else ''}. ¿Seguro?"
+            )
+            botones = ((Boton(f"Sí, {verbo}", f"ia:{que}si:{hexa}"), Boton("✖ No", "ia:ver")),)
+            await responder(self._canal, mensaje, texto, botones)
 
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
         titulo = negrita("🔌 Conectar una IA")
@@ -107,31 +131,44 @@ class PantallasDeConexion:
             texto = f"{titulo}\nEsta instalación no tiene dirección pública todavía."
             await responder(self._canal, mensaje, texto, ((_VOLVER,),))
             return
-        desde = await self._acceso.clave_desde(persona)
-        botones: Filas
-        if desde is None:
+        claves = await self._acceso.claves(persona)
+        botones: list[tuple[Boton, ...]] = []
+        if not claves:
             texto = (
                 f"{titulo}\nTu chat de IA (Claude, ChatGPT u otro) podrá buscar y leer lo de "
                 "este espacio. Si le pides un cambio solo lo propone: se hace cuando tú tocas Sí.\n"
-                "Lo sensible no se comparte. Lo que lea pasa "
-                "a la empresa de ese chat."
+                "Lo sensible no se comparte. Lo que lea pasa a la empresa de ese chat."
             )
-            botones = ((Boton("🔑 Crear clave", "ia:crear"),), (_VOLVER,))
+            botones.append((Boton("🔑 Crear clave", "ia:crear"),))
         else:
+            lineas = []
+            for clave in claves:
+                usada = f" · conectada: {esc(', '.join(clave.ias))}" if clave.ias else ""
+                lineas.append(f"• Clave {clave.numero} · desde {clave.creada:%d/%m/%Y}{usada}")
+                hexa = clave.id.hex
+                botones.append(
+                    (
+                        Boton(f"🔁 Renovar {clave.numero}", f"ia:ren:{hexa}"),
+                        Boton(f"⛔ Quitar {clave.numero}", f"ia:qui:{hexa}"),
+                    )
+                )
             texto = (
-                f"{titulo}\nHay una clave activa desde el {desde:%d/%m/%Y} para este espacio."
+                f"{titulo}\n" + "\n".join(lineas) + "\nUna misma clave sirve en varias IA. Si "
+                "la renuevas o la quitas, las que la usen pierden el acceso."
                 f"\nDirección: {codigo(f'{self._url}/mcp')}"
             )
-            botones = (
-                (Boton("🔁 Clave nueva", "ia:crear"), Boton("⛔ Quitar acceso", "ia:quitar")),
-                (_VOLVER,),
-            )
-        await responder(self._canal, mensaje, texto, botones)
+            if len(claves) < MAXIMO_DE_CLAVES:
+                botones.append((Boton("➕ Otra clave", "ia:crear"),))
+        botones.append((_VOLVER,))
+        await responder(self._canal, mensaje, texto, tuple(botones))
 
-    async def _crear(self, persona: Persona, mensaje: Mensaje) -> None:
-        clave = await self._acceso.crear_clave(persona) if self._url else None
+    async def _crear(self, persona: Persona, mensaje: Mensaje, renovar: UUID | None = None) -> None:
+        clave = await self._acceso.crear_clave(persona, renovar) if self._url else None
         if clave is None:
-            await responder(self._canal, mensaje, _SENSIBLE, ((_VOLVER,),))
+            if await self._acceso.puede_compartir(persona):
+                await self._estado(persona, mensaje)  # ya hay demasiadas, o no hay dirección
+            else:
+                await responder(self._canal, mensaje, _SENSIBLE, ((_VOLVER,),))
             return
         texto = (
             f"{negrita('🔑 Tu clave')} (no la compartas)\n{codigo(clave)}\n\n"

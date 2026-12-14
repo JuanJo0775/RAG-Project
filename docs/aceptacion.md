@@ -57,6 +57,7 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 23 | A: en una ficha, 🔒 Marcar sensible, y pregunta por ello desde el chat de IA | El chat no lo ve | RQF-73 |
 | 24 | A: en una ficha, 📦 Mover a otro espacio | Aparece allí y aquí queda en la papelera | RQF-74 |
 | 25 | A: en el chat de IA, "cámbiale el título a …" | Llega al bot la propuesta; solo cambia al tocar Sí | RQF-75 |
+| 26 | A: crea otra clave, la usa en un chat y luego la renueva | El bot avisa; solo ese chat pierde el acceso | RQF-76 |
 
 ## 2. Piloto (4 semanas)
 

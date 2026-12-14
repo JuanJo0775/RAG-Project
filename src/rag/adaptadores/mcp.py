@@ -18,7 +18,7 @@ from starlette.routing import Route
 from rag.adaptadores.postgres.conexion import solo_lectura
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import REGLAS, Lectura, NoEncontrado
-from rag.aplicacion.plantillas import enmarcar
+from rag.aplicacion.plantillas import ESTILO, PASOS, enmarcar
 from rag.aplicacion.sugerencias import Proponedor
 from rag.puertos.acceso_externo import Secreto
 
@@ -77,8 +77,9 @@ HERRAMIENTAS = [
     ),
     _herramienta(
         "plantillas",
-        "Los formatos de informe que hay; con 'nombre', lo que pide ese formato. Úsalo antes de "
-        "redactar un informe si la persona nombra una plantilla o formato.",
+        "Las plantillas de informe, los pasos para hacerlo y el estilo por defecto; con "
+        "'nombre', lo que pide esa plantilla. Úsalo siempre antes de redactar un informe o "
+        "crear un Word o PDF.",
         {"nombre": _TEXTO},
     ),
     _herramienta("search", "Search the person's saved material.", {"query": _TEXTO}, ("query",)),
@@ -179,7 +180,7 @@ class ServidorMCP:
                     "protocolVersion": pedida if pedida in VERSIONES else VERSIONES[0],
                     "capabilities": {"tools": {}, "prompts": {}},
                     "serverInfo": {"name": "rag-project", "version": "1"},
-                    "instructions": REGLAS,
+                    "instructions": f"{REGLAS}\n\n{PASOS}\n\n{ESTILO}",
                 },
             )
         if metodo == "ping":
@@ -219,6 +220,7 @@ class ServidorMCP:
         texto = (
             f"Redacta un informe sobre «{tema_pedido or 'lo más reciente'}». Primero usa buscar y "
             f"leer_elemento para reunir las fuentes.\n{REGLAS}\n\n{enmarcar(plantilla)}"
+            f"\n\n{PASOS}\n\n{ESTILO}"
         )
         mensaje = {"role": "user", "content": {"type": "text", "text": texto}}
         await self._anotar(persona, "pedido")

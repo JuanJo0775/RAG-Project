@@ -466,3 +466,28 @@ def test_rqf76_el_bot_avisa_antes_de_renovar_o_quitar(base: str) -> None:
         assert await montaje.acceso.claves(persona) == []
 
     ejecutar(caso())
+
+
+def test_rqf32_el_chat_recibe_el_estilo_por_defecto_y_la_skill_propia_manda(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+
+        def vale(texto: str) -> None:
+            assert "Times New Roman" in texto and "2,54 cm" in texto
+            assert "skill propia" in texto  # lo que ponga la persona manda
+
+        inicio = (await montaje.mcp(clave, "initialize", protocolVersion="2025-06-18")).json()
+        vale(inicio["result"]["instructions"])
+        for datos in ({}, {"nombre": "resumen"}):  # lo que un chat mira antes de redactar
+            vale(_cuerpo((await montaje.herramienta(clave, "plantillas", **datos))[0])["estilo"])
+        pedido = await montaje.mcp(clave, "prompts/get", name="resumen")
+        vale(pedido.json()["result"]["messages"][0]["content"]["text"])
+        vale((await montaje.lectura.documento(persona, "plan"))[0])
+        herramientas = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
+        [formatos] = [h for h in herramientas if h["name"] == "plantillas"]
+        assert "estilo" in formatos["description"]
+
+    ejecutar(caso())

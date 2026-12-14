@@ -50,3 +50,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-044](ADR-044-mover-un-archivo.md) | Mover un archivo entre espacios | Aceptado |
 | [ADR-045](ADR-045-la-ia-propone.md) | El chat de IA propone y la persona confirma en el bot | Aceptado |
 | [ADR-046](ADR-046-varias-claves.md) | Varias claves para conectar chats de IA | Aceptado |
+| [ADR-047](ADR-047-estilo-por-defecto.md) | El chat externo recibe un estilo de documento por defecto | Aceptado |

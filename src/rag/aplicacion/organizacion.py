@@ -7,7 +7,6 @@ documento se comprueba contra lo que realmente dicen, y reutilizar o crear lo de
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -564,13 +563,16 @@ class Organizador:
         # El aviso nombra cosas del espacio: pudo salir de él mientras se organizaba.
         if not await self._repo.puede_recibir(contexto):
             return
-        with suppress(ErrorDeCanal):
+        try:
             enviado = await self._canal.enviar(contexto.conversacion, texto, botones)
-            if self._correcciones:  # para que responderle corrija lo que anuncia
-                await self._correcciones.ligar(
-                    contexto.espacio_id,
-                    contexto.conversacion,
-                    enviado,
-                    [f.archivo_id for f in hecho.fichas],
-                    hecho.preguntas[0].id if hecho.preguntas else None,
-                )
+        except ErrorDeCanal as error:  # lo organizado queda; que se sepa que no se avisó
+            registro.warning("aviso_no_entregado", extra={"motivo": str(error)})
+            return
+        if self._correcciones:  # para que responderle corrija lo que anuncia
+            await self._correcciones.ligar(
+                contexto.espacio_id,
+                contexto.conversacion,
+                enviado,
+                [f.archivo_id for f in hecho.fichas],
+                hecho.preguntas[0].id if hecho.preguntas else None,
+            )

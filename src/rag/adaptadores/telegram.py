@@ -190,7 +190,9 @@ class CanalTelegram:
         except ErrorDeFormato, YaNoEsta:
             raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
-            raise ErrorDeCanal(f"{metodo}: {type(error).__name__}") from None
+            # El código dice si fue un límite (429) o un rechazo; la dirección, con el token, no.
+            codigo = f" {error.response.status_code}" if hasattr(error, "response") else ""
+            raise ErrorDeCanal(f"{metodo}: {type(error).__name__}{codigo}") from None
 
     async def enviar(
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()

@@ -329,3 +329,11 @@ def test_rqf66_borrar_varios_usa_delete_messages() -> None:
 
     asyncio.run(canal_con(telegram).borrar_varios("100", [3, 2, 1]))
     assert cuerpos == [("deleteMessages", {"chat_id": "100", "message_ids": [3, 2, 1]})]
+
+
+def test_un_envio_rechazado_dice_con_que_codigo() -> None:
+    def telegram(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(429)
+
+    with pytest.raises(ErrorDeCanal, match="429"):
+        asyncio.run(canal_con(telegram).enviar("100", "hola"))

@@ -38,6 +38,10 @@ APLICACIONES = {
     "escribir</b> archivos; 3) toca <b>Save Changes</b>; 4) copia aquí el Client ID y el Client "
     "Secret (Box puede pedir verificación en dos pasos para mostrarlo).",
 }
+PLAZO_DE_BOX = (
+    '<p class="aviso">Hazlo seguido: Box solo da <b>30 segundos</b> desde que concedes el acceso '
+    "para pegar la dirección. Si se pasa, vuelve a empezar.</p>"
+)
 PEGAR = (
     "<p><b>1.</b> Abre <a href='{destino}' target='_blank' rel='noreferrer'>este enlace</a> "
     "y concede el acceso.</p>"
@@ -115,8 +119,9 @@ class PaginaDeCuentas:
         return self._formulario_con_permiso(ficha, proveedor, aviso)
 
     def _para_pegar(self, ficha: str, proveedor: str, destino: str, aviso: str = "") -> Response:
+        plazo = PLAZO_DE_BOX if proveedor == "box" else ""
         return pagina(
-            f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b>.</p>"
+            f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b>.</p>{plazo}"
             + PEGAR.format(destino=escape(destino), ficha=escape(ficha), aviso=aviso)
         )
 

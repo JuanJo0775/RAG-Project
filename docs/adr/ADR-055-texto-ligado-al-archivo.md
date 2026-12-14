@@ -18,6 +18,10 @@ quedaba como una nota suelta. Una nota escrita justo después de una foto tampoc
   La nota se conserva y su texto se copia junto al archivo. En espacios sensibles no hay IA ni liga.
 - Lo dicho se ve en la ficha, sirve para buscar y lo leen los informes y las IA externas (nunca lo
   sensible).
+- El envío queda **reservado** si el texto se escribe con el espacio sensible o habla de algún
+  archivo sensible (`recepcion.reservado`, migración 0029). Lo reservado no va a ninguna IA aunque
+  luego se quite la marca, ni viaja al mover el archivo. Se reserva todo el texto de ese envío, pie
+  original incluido.
 
 ## Consecuencias
 

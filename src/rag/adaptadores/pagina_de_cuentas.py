@@ -37,6 +37,16 @@ APLICACIONES = {
     "escribir</b> archivos; 3) toca <b>Save Changes</b>; 4) copia aquí el Client ID y el Client "
     "Secret (Box puede pedir verificación en dos pasos para mostrarlo).",
 }
+SIN_APLICACION = (
+    "<h2>Sin crear una aplicación</h2>"
+    "<p>En un computador con <a href='https://rclone.org/downloads/'>rclone</a>, ejecuta "
+    '<code>rclone authorize "box"</code>, entra con la cuenta y pega aquí todo lo que '
+    "imprime.</p>{aviso}"
+    '<form method=post action="/cuenta/{ficha}">'
+    '<label>Permiso<textarea name="permiso" rows="6" required autocomplete="off"></textarea>'
+    "</label><button>Conectar</button></form>"
+    "<h2>Con tu propia aplicación</h2>"
+)
 VENCIDO = (
     "<p>El enlace venció o ya se usó. Si acabas de conectarla, ya quedó: míralo en el bot. "
     "Si no, pide otro en Control → Nubes.</p>"
@@ -74,18 +84,35 @@ class PaginaDeCuentas:
         )
 
     async def _con_permiso(self, pedido: Request, ficha: str, proveedor: str) -> Response:
-        aviso = ""
+        aviso = sobre_el_permiso = ""
         if pedido.method == "POST":
             datos = await formulario(pedido)
+            if "permiso" in datos:
+                hecho = await self._conexion.pegar(ficha, datos["permiso"])
+                if hecho == "lista":
+                    return pagina(LISTA.format(PROVEEDORES[proveedor]))
+                if hecho == "vencido":
+                    return pagina(VENCIDO, 404)
+                sobre_el_permiso = '<p class="aviso">No pude entrar con ese permiso.</p>'
+                return self._formulario_con_permiso(ficha, proveedor, "", sobre_el_permiso)
             direccion = self._conexion.autorizar(
                 ficha, datos.get("cliente", ""), datos.get("secreto", "")
             )
             if direccion:
                 return RedirectResponse(direccion, 303, headers=SIN_CACHE)
             aviso = '<p class="aviso">Faltan el ID o el secreto.</p>'
+        return self._formulario_con_permiso(ficha, proveedor, aviso, sobre_el_permiso)
+
+    def _formulario_con_permiso(
+        self, ficha: str, proveedor: str, aviso: str, sobre_el_permiso: str
+    ) -> Response:
+        # Google no: la aplicación compartida de rclone se queda sin cuota.
+        pegar = ""
+        if proveedor == "box":
+            pegar = SIN_APLICACION.format(aviso=sobre_el_permiso, ficha=escape(ficha))
         return pagina(
             f"<p>Conectar tu cuenta de <b>{PROVEEDORES[proveedor]}</b> para guardar ahí.</p>"
-            f"<p>{APLICACIONES[proveedor]}</p>"
+            f"{pegar}<p>{APLICACIONES[proveedor]}</p>"
             f"<p>Dirección de vuelta (URI de redirección) que debes registrar:<br>"
             f"<code>{escape(self._conexion.vuelta)}</code></p>{aviso}"
             f'<form method=post action="/cuenta/{escape(ficha)}">'

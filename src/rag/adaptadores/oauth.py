@@ -29,7 +29,7 @@ _PAGINA = """<!doctype html><html lang="es"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Conectar con tu espacio</title>
 <style>body{{font:16px/1.5 system-ui;max-width:26rem;margin:2rem auto;padding:0 1rem}}
-input,button{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0}}
+input,button,textarea{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 0}}
 .aviso{{color:#a00}}</style>
 <h1>Conectar con tu espacio</h1>{cuerpo}</html>"""
 

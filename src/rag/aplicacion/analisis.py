@@ -80,6 +80,11 @@ _FIRMAS = (
 )
 
 
+def _cabecera(ruta: Path) -> bytes:
+    with ruta.open("rb") as archivo:
+        return archivo.read(12)
+
+
 def _mime(cabecera: bytes) -> str | None:
     """Por el contenido, no por el nombre; None si el modelo no lo admite."""
     for firma, mime in _FIRMAS:
@@ -229,8 +234,7 @@ class Analizador:
 
     async def _grande(self, trabajo: Trabajo, ruta: Path, temporal: Path) -> None:
         """Lo que no cabe en un pedido: el PDF por su texto o por tramos; lo demás se sube."""
-        with ruta.open("rb") as archivo:
-            mime = _mime(archivo.read(12))
+        mime = _mime(await asyncio.to_thread(_cabecera, ruta))
         if mime is None:
             await self._cola.cerrar(trabajo, "omitida", "formato")
             return

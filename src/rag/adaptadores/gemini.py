@@ -143,9 +143,12 @@ class IAGemini:
 
 
 async def _trozos(ruta: Path) -> AsyncIterator[bytes]:
-    with ruta.open("rb") as archivo:
+    archivo = await asyncio.to_thread(ruta.open, "rb")
+    try:
         while trozo := await asyncio.to_thread(archivo.read, 1024 * 1024):
             yield trozo
+    finally:
+        archivo.close()
 
 
 def _leer(respuesta: httpx.Response) -> Respuesta:

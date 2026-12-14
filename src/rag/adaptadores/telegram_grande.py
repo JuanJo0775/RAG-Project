@@ -51,8 +51,11 @@ class TelegramGrande:
             dado = await cliente.get_messages(None, ids=mensaje)
             if dado is None or dado.chat_id != chat or dado.file is None:
                 raise ErrorDeCanal("ese mensaje ya no está en la conversación")
-            with destino.open("wb") as salida:
+            salida = await asyncio.to_thread(destino.open, "wb")
+            try:
                 await cliente.download_media(dado, file=salida)
+            finally:
+                salida.close()
         except ErrorDeCanal:
             raise
         except Exception as error:  # sus errores pueden repetir el token (RNF-28)

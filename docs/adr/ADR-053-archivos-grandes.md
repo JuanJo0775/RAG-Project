@@ -17,7 +17,8 @@ la IA con el archivo dentro admite unos 20 MB.
 - PDF grande: el texto se saca en el servicio con pypdf y la IA solo resume. Si es escaneado, se
   parte en hasta 15 tramos de menos de 20 MB.
 - Audio o imagen grande: se sube con la Files API de Gemini, se lee y se borra.
-- Word grande por sus imágenes: se lee solo el texto, sin cargarlas.
+- Word o presentación que pesan por sus imágenes: se lee solo el texto, sin cargarlas. Un Excel
+  mantiene el tope de 20 MB descomprimido: su lector abre lo que diga el índice del archivo.
 - `pyaes`, que Telethon exige, no publica paquete armado: es la única que se compila.
 
 ## Alternativas

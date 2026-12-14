@@ -13,7 +13,7 @@ import httpx
 import pypdf
 import pytest
 
-from rag.adaptadores.extraccion import extraer_texto, trocear_pdf
+from rag.adaptadores.extraccion import DocumentoExcesivo, extraer_texto, trocear_pdf
 from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.telegram import CanalTelegram, traducir
 from rag.adaptadores.telegram_grande import TelegramGrande
@@ -236,3 +236,30 @@ def test_rqf84_la_api_de_telegram_va_completa_o_no_va() -> None:
     for una in ({"RAG_TELEGRAM_API_ID": "123"}, {"RAG_TELEGRAM_API_HASH": "a" * 32}):
         with pytest.raises(ErrorDeConfiguracion):
             cargar(base | una)
+
+
+def test_rqf84_un_excel_no_esconde_su_peso_en_la_carpeta_de_medios(tmp_path: Path) -> None:
+    """openpyxl busca sus partes por lo que dice el índice, no por la carpeta."""
+    ruta = tmp_path / "trampa.xlsx"
+    with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
+        paquete.writestr("xl/media/sharedStrings.xml", bytes(21 * MB))
+    with pytest.raises(DocumentoExcesivo):
+        extraer_texto("hoja", ruta)
+
+
+def test_rqf84_partir_un_pdf_tiene_un_tope_de_trabajo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Con un recurso enorme compartido por todas las páginas, ningún tramo cabe."""
+    ruta = tmp_path / "o.pdf"
+    ruta.write_bytes(_pdf(300))
+    escrituras: list[int] = []
+    escribir = pypdf.PdfWriter.write
+
+    def contar(escritor: pypdf.PdfWriter, destino: Any) -> Any:
+        escrituras.append(1)
+        return escribir(escritor, destino)
+
+    monkeypatch.setattr(pypdf.PdfWriter, "write", contar)
+    assert trocear_pdf(ruta, tmp_path, 10) == []
+    assert len(escrituras) <= 40

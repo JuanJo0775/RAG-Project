@@ -26,6 +26,7 @@ MAXIMO_DE_COLUMNAS = 100
 MAXIMO_EN_UN_ZIP = 250 * 1024 * 1024  # de un ZIP se escribe a disco, no a memoria
 MAXIMO_DE_PAGINAS = 2000
 MAXIMO_DE_TRAMOS = 15  # de un PDF escaneado: cada uno es una llamada del cupo diario
+MAXIMO_DE_INTENTOS = 40  # escrituras al partirlo, quepan o no: un PDF no decide cuánto se trabaja
 MAXIMO_DE_ARCHIVOS_EN_ZIP = 100
 # Solo el nombre canónico, sin ceros delante: cada diapositiva tiene una única forma de llamarse.
 _DIAPOSITIVA = re.compile(r"ppt/slides/slide([1-9][0-9]{0,3})\.xml")
@@ -68,7 +69,10 @@ def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
 
 
 def _comprobar_tamano(ruta: Path, tope: int = MAXIMO_DESCOMPRIMIDO, medios: bool = True) -> None:
-    """Sin `medios`, las imágenes y vídeos no cuentan: es para quien no los abre."""
+    """Sin `medios` no cuenta la carpeta de imágenes.
+
+    Solo para los lectores propios, que abren partes de nombre fijo fuera de ella.
+    """
     with zipfile.ZipFile(ruta) as paquete:
         partes = paquete.infolist()
     # Entradas que comparten octetos harían descomprimir lo mismo miles de veces.
@@ -197,7 +201,7 @@ def _word(ruta: Path) -> Iterator[str]:
 
 
 def _hoja(ruta: Path) -> Iterator[str]:
-    _comprobar_tamano(ruta, medios=False)
+    _comprobar_tamano(ruta)  # entero: openpyxl abre lo que diga el índice, esté donde esté
     libro = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
         quedan = MAXIMO_DE_FILAS
@@ -248,11 +252,12 @@ def trocear_pdf(ruta: Path, carpeta: Path, tope: int) -> list[tuple[str, Path]]:
         paginas = lector.pages
         total = min(len(paginas), MAXIMO_DE_PAGINAS)
         por_tramo = max(1, int(total * tope * 0.8 / ruta.stat().st_size))
-        desde = 0
-        while desde < total and len(tramos) < MAXIMO_DE_TRAMOS:
+        desde = intentos = 0
+        while desde < total and len(tramos) < MAXIMO_DE_TRAMOS and intentos < MAXIMO_DE_INTENTOS:
             cuantas = min(por_tramo, total - desde)
             destino = carpeta / f"tramo{len(tramos)}.pdf"
             while True:
+                intentos += 1
                 escritor = pypdf.PdfWriter()
                 for numero in range(desde, desde + cuantas):
                     escritor.add_page(paginas[numero])
@@ -261,9 +266,9 @@ def trocear_pdf(ruta: Path, carpeta: Path, tope: int) -> list[tuple[str, Path]]:
                     tramos.append((f"páginas {desde + 1}-{desde + cuantas}", destino))
                     break
                 destino.unlink()
-                if cuantas == 1:
+                if cuantas == 1 or intentos >= MAXIMO_DE_INTENTOS:
                     break  # una página que no cabe sola se salta
-                cuantas //= 2
+                cuantas = por_tramo = cuantas // 2
             desde += cuantas
             lector.resolved_objects.clear()  # las imágenes ya escritas no se guardan
     return tramos

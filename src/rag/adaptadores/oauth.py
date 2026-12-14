@@ -147,7 +147,8 @@ class OAuth:
         )
         return _pagina(
             f"<p>La aplicación en <b>{escape(a_donde)}</b> quiere <b>leer</b> lo guardado en tu"
-            f" espacio. No podrá cambiar ni borrar nada.</p><p>Dice llamarse: "
+            f" espacio. No podrá cambiar ni borrar nada por sí solo: solo proponer cambios que"
+            f" tú confirmas en el bot.</p><p>Dice llamarse: "
             f"{escape(nombre or a_donde)}</p>"
             f"{aviso}<form method=post action=/autorizar>{ocultos}"
             "<label>Clave que te dio el bot"

@@ -33,7 +33,9 @@ def test_rqf53_espacio_lista_los_espacios_con_el_activo_marcado() -> None:
     escena.enviar(ADMIN, "/espacio")
     assert "Mi espacio" in escena.ultimo(ADMIN) and "●" in escena.ultimo(ADMIN)
     botones = escena.canal.botones[ADMIN]
-    assert "esp:nuevo" in botones and "esp:tam" in botones
+    assert "esp:nuevo" in botones and "aj" in botones
+    escena.tocar(ADMIN, "aj")
+    assert "esp:tam" in escena.canal.botones[ADMIN]
 
 
 def test_rqf66_con_toda_la_nube_en_un_espacio_igual_se_ofrecen_tamanos() -> None:
@@ -212,6 +214,7 @@ def test_rqf66_un_invitado_no_ve_el_boton_de_invitar() -> None:
     _otro_usuario(escena)
     escena.enviar("200", f"/start {_codigo_de_invitacion(escena)}")
     escena.enviar("200", "/espacio")
+    escena.tocar("200", "aj")
     assert "esp:inv" not in escena.canal.botones["200"]
     assert "esp:salir" in escena.canal.botones["200"]
     escena.tocar("200", "esp:inv_si")
@@ -234,7 +237,7 @@ def _estado(escena: Escena, nombre: str) -> str:
 
 def test_rqf65_borrar_pide_escribir_el_nombre_y_lo_manda_a_la_papelera() -> None:
     escena = _con_estudio()
-    escena.enviar(ADMIN, "/espacio")
+    escena.tocar(ADMIN, "aj")
     assert "esp:borrar" in escena.canal.botones[ADMIN]
     escena.tocar(ADMIN, "esp:borrar")
     assert "Estudio" in escena.ultimo(ADMIN) and "escribe" in escena.ultimo(ADMIN).lower()
@@ -269,7 +272,7 @@ def test_rqf65_desde_la_papelera_se_recupera() -> None:
 
 def test_rqf65_el_unico_espacio_no_se_borra_pero_si_se_vacia() -> None:
     escena = _admin()
-    escena.enviar(ADMIN, "/espacio")
+    escena.tocar(ADMIN, "aj")
     assert "esp:borrar" not in escena.canal.botones[ADMIN]
     assert "esp:vaciar" in escena.canal.botones[ADMIN]
     escena.tocar(ADMIN, "esp:borrar")  # aunque lo mande a mano
@@ -284,7 +287,7 @@ def test_rqf65_el_unico_espacio_no_se_borra_pero_si_se_vacia() -> None:
 
 def test_rqf65_un_invitado_no_ve_borrar_ni_vaciar() -> None:
     escena = Escena().con_miembro()
-    escena.enviar("200", "/espacio")
+    escena.tocar("200", "aj")
     botones = escena.canal.botones["200"]
     assert "esp:borrar" not in botones and "esp:vaciar" not in botones
     escena.tocar("200", "esp:vaciar")

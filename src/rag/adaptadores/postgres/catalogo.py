@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
+from rag.adaptadores.postgres.comunes import anotar_evento
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import formas
@@ -56,11 +57,28 @@ class CatalogoPostgres:
             fila = await cursor.fetchone()
         return int(fila[0]) if fila else 0
 
+    async def marcar_sensible(self, persona: Persona, archivo_id: UUID, sensible: bool) -> bool:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cambio = await c.execute(
+                "UPDATE elemento SET sensible = %s WHERE id IN"
+                " (SELECT elemento_id FROM version WHERE archivo_id = %s)",
+                (sensible, archivo_id),
+            )
+            if not cambio.rowcount:
+                return False
+            accion = "marcar_sensible" if sensible else "quitar_sensible"
+            await anotar_evento(
+                c, persona.espacio_id, persona.usuario_id, accion, archivo_id, "archivo"
+            )
+        return True
+
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(
                 "SELECT coalesce(n.resumen, ''), coalesce(n.texto, ''),"
-                " a.descartado_en IS NOT NULL FROM archivo a"
+                " a.descartado_en IS NOT NULL, coalesce((SELECT e.sensible FROM version v"
+                " JOIN elemento e ON e.id = v.elemento_id WHERE v.archivo_id = a.id), false)"
+                " FROM archivo a"
                 " LEFT JOIN analisis n ON n.archivo_id = a.id WHERE a.id = %s",
                 (archivo_id,),
             )

@@ -125,7 +125,8 @@ RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
 | RQF-69 | Asignado frente a nube real por usuario y en total | P1 | E | ADR-024 |
 | RQF-70 | Borrar un archivo con todo lo suyo, con papelera de 7 días; un invitado solo lo que envió | P1 | E, S | ADR-042 |
 | RQF-71 | Renombrar un tema y, con confirmación, unirlo con otro | P2 | E | ADR-043 |
-| RQF-72 | Cambiar el nombre de un espacio propio | P2 | E | ADR-024 |
+| RQF-72 | Cambiar el nombre de un espacio propio, y tener en una sola pantalla todo lo del espacio | P2 | E | ADR-024 |
+| RQF-73 | Marcar un archivo como sensible desde su ficha, para que no se ofrezca fuera | P2 | E, S | DS-10 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 

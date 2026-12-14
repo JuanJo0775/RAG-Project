@@ -101,22 +101,11 @@ class PantallasDeEspacios:
             )
             if r.espacio_id != persona.espacio_id:
                 filas.append((Boton(f"Cambiar a {r.nombre[:30]}", f"esp:act:{r.espacio_id.hex}"),))
-        filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
-        if self.conecta:
-            filas.append((Boton("🔌 Conectar una IA", "ia:ver"),))
-        if self.borra_archivos:
-            filas.append((Boton("🗂 Archivos borrados", "pape:ver"),))
-        if persona.rol == ADMINISTRADOR:
-            filas.append((Boton("✏️ Cambiar nombre", "esp:renombrar"),))
-            filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
-            filas.append((Boton("🧹 Vaciar este espacio", "esp:vaciar"),))
-            propios = [r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR]
-            if len(propios) > 1:
-                filas.append((Boton("🗑 Borrar este espacio", "esp:borrar"),))
-            if await self._espacios.papelera(persona):
-                filas.append((Boton("♻️ Papelera", "esp:pap"),))
-        else:
-            filas.append((Boton("🚪 Salir de este espacio", "esp:salir"),))
+        filas.append(
+            (Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("⚙️ Este espacio", "aj")),
+        )
+        if persona.rol == ADMINISTRADOR and await self._espacios.papelera(persona):
+            filas.append((Boton("♻️ Papelera", "esp:pap"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
     async def toque(self, persona: Persona, mensaje: Mensaje, resto: str) -> None:
@@ -341,6 +330,25 @@ class PantallasDeEspacios:
                 "reduciré un espacio sin tocar lo guardado y te lo mostraré antes de crear nada."
             )
         await self._decir(mensaje, texto, (botones_de_tamano,))
+
+    async def acciones(self, persona: Persona) -> list[tuple[Boton, ...]]:
+        """Lo que se puede hacer con el espacio activo, según de quién sea (RQF-72)."""
+        filas: list[tuple[Boton, ...]] = []
+        suyo = persona.rol == ADMINISTRADOR
+        if suyo:
+            filas.append((Boton("📏 Tamaño", "esp:tam"), Boton("🤝 Compartir", "esp:inv")))
+        tambien = [Boton("🔌 Conectar una IA", "ia:ver")] if self.conecta else []
+        if self.borra_archivos:
+            tambien.append(Boton("🗂 Archivos borrados", "pape:ver"))
+        if tambien:
+            filas.append(tuple(tambien))
+        if not suyo:
+            return [*filas, (Boton("🚪 Salir de este espacio", "esp:salir"),)]
+        propios = [r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR]
+        peligro = [Boton("🧹 Vaciar", "esp:vaciar")]
+        if len(propios) > 1:
+            peligro.append(Boton("🗑 Borrar", "esp:borrar"))
+        return [*filas, tuple(peligro)]
 
     async def _pedir_renombre(self, persona: Persona, mensaje: Mensaje) -> None:
         if persona.rol != ADMINISTRADOR:

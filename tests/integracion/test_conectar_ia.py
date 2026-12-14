@@ -540,6 +540,11 @@ def test_rqf77_el_sistema_arma_el_documento_con_la_foto_pegada(base: str) -> Non
         }
         texto, error = await montaje.herramienta(clave, "crear_documento", formato="word", **pedido)
         assert not error, texto
+        assert montaje.archivos == []  # el informe se entrega en el chat
+        texto, error = await montaje.herramienta(
+            clave, "crear_documento", formato="word", enviar_al_bot=True, **pedido
+        )
+        assert not error, texto
         [(chat, nombre, datos)] = montaje.archivos
         assert chat == "100" and nombre == "salida-al-museo.docx"
         documento = Document(BytesIO(datos))
@@ -551,7 +556,10 @@ def test_rqf77_el_sistema_arma_el_documento_con_la_foto_pegada(base: str) -> Non
         bajada = await montaje.web.get(enlace.rstrip("."))
         assert bajada.status_code == 200 and bajada.content == datos
 
-        propio = pedido | {"estilo": {"letra": "Arial", "color_titulos": "#1F3864"}}
+        propio = pedido | {
+            "estilo": {"letra": "Arial", "color_titulos": "#1F3864"},
+            "enviar_al_bot": True,
+        }
         assert not (await montaje.herramienta(clave, "crear_documento", **propio))[1]
         pdf = montaje.archivos[-1][2]
         assert pdf.startswith(b"%PDF") and b"/Image" in pdf and b"Helvetica" in pdf

@@ -129,6 +129,7 @@ RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
 | RQF-73 | Marcar un archivo como sensible desde su ficha, para que no se ofrezca fuera | P2 | E, S | DS-10 |
 | RQF-74 | Mover un archivo a otro espacio propio, sin perderlo si el destino no lo admite | P2 | E | ADR-044 |
 | RQF-75 | Un chat de IA puede proponer cambios que solo se hacen si la persona los confirma en el bot | P2 | E, S | ADR-045 |
+| RQF-76 | Varias claves para chats de IA, cada una para uno o varios, que se renuevan y quitan por separado | P2 | E, S | ADR-046 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 

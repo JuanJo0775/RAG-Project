@@ -23,16 +23,19 @@ from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.web import crear_app
-from rag.aplicacion.acceso_externo import AccesoExterno
+from rag.aplicacion.acceso_externo import MAXIMO_DE_CLAVES, AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
+from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.sugerencias import Proponedor
 from rag.dominio.archivo import Guardado
+from rag.dominio.mensaje import Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.analisis import Trabajo
 from tests.integracion.conftest import ejecutar
 from tests.integracion.test_analisis_pg import _persona
 from tests.integracion.test_evolucion_pg import _dato, _envio
+from tests.unit.dobles_canal import CanalFalso
 
 BASE = "https://rag.example"
 DESTINO = "https://chatgpt.com/retorno"
@@ -184,7 +187,8 @@ def test_rqf37_sin_clave_valida_no_entra_nadie(base: str) -> None:
 
         clave = await montaje.acceso.crear_clave(persona)
         assert clave is not None
-        nueva = await montaje.acceso.crear_clave(persona)
+        [primera] = await montaje.acceso.claves(persona)
+        nueva = await montaje.acceso.crear_clave(persona, primera.id)
         assert nueva is not None and (await montaje.mcp(clave, "ping")).status_code == 401
         enlace, _ = await montaje.herramienta(nueva, "enlace_original", id=archivo)
         assert await montaje.acceso.revocar(persona)
@@ -386,5 +390,79 @@ def test_rqf75_un_chat_propone_y_nada_cambia_hasta_confirmar(base: str) -> None:
             {"cambio": "formatear", "id": archivo, "valor": "x"},
         ):
             assert (await montaje.herramienta(clave, "proponer_cambio", **datos))[1], datos
+
+    ejecutar(caso())
+
+
+def test_rqf76_cada_clave_se_renueva_y_se_quita_por_separado(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        acceso = montaje.acceso
+        una = await acceso.crear_clave(persona)
+        otra = await acceso.crear_clave(persona)
+        assert una is not None and otra is not None
+        assert (await montaje.mcp(una, "ping")).status_code == 200  # crear no quita las demás
+        assert (await montaje.mcp(otra, "ping")).status_code == 200
+
+        # La misma clave sirve en varias IA, y se ve en cuáles.
+        tokens = {}
+        for nombre in ("ChatGPT", "Claude"):
+            cliente = acceso.registrar_cliente([DESTINO], nombre)
+            assert cliente is not None
+            codigo = await acceso.autorizar(una, cliente, DESTINO, RETO.decode())
+            assert codigo is not None
+            dados = await acceso.canjear(codigo, cliente, DESTINO, VERIFICADOR)
+            assert dados is not None
+            tokens[nombre] = dados["access_token"]
+        primera, segunda = await acceso.claves(persona)
+        assert (primera.numero, primera.ias) == (1, ("ChatGPT", "Claude"))
+        assert (segunda.numero, segunda.ias) == (2, ())
+
+        nueva = await acceso.crear_clave(persona, primera.id)  # renovar
+        assert nueva is not None
+        for muerto in (una, *tokens.values()):
+            assert (await montaje.mcp(muerto, "ping")).status_code == 401
+        assert (await montaje.mcp(otra, "ping")).status_code == 200
+        claves = await acceso.claves(persona)
+        assert [(c.numero, c.ias) for c in claves] == [(2, ()), (1, ())]
+        assert await acceso.crear_clave(persona, primera.id) is None  # ya no existe
+
+        assert await acceso.revocar(persona, claves[0].id)
+        assert (await montaje.mcp(otra, "ping")).status_code == 401
+        assert (await montaje.mcp(nueva, "ping")).status_code == 200
+        assert not await acceso.revocar(persona, claves[0].id)
+        for _ in range(MAXIMO_DE_CLAVES - 1):
+            assert await acceso.crear_clave(persona) is not None
+        assert await acceso.crear_clave(persona) is None
+
+    ejecutar(caso())
+
+
+def test_rqf76_el_bot_avisa_antes_de_renovar_o_quitar(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        canal = CanalFalso()
+        pantallas = PantallasDeConexion(montaje.acceso, montaje.lectura, canal, BASE)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+
+        async def tocar(resto: str) -> str:
+            mensaje = Mensaje("telegram", "100", "1", "100", "Ana", True, "", datetime.now(UTC))
+            await pantallas.toque(persona, mensaje, "ia", resto)
+            return canal.enviados[-1][1]
+
+        assert "Clave 1" in await tocar("ver")
+        [guardada] = await montaje.acceso.claves(persona)
+        assert f"ia:ren:{guardada.id.hex}" in canal.botones["100"]
+        for accion in ("ren", "qui"):
+            assert "pierde" in await tocar(f"{accion}:{guardada.id.hex}")
+            assert (await montaje.mcp(clave, "ping")).status_code == 200  # aún nada
+        assert "rag_" in await tocar(f"rensi:{guardada.id.hex}")  # la nueva, para copiarla
+        assert (await montaje.mcp(clave, "ping")).status_code == 401
+        [renovada] = await montaje.acceso.claves(persona)
+        await tocar(f"quisi:{renovada.id.hex}")
+        assert await montaje.acceso.claves(persona) == []
 
     ejecutar(caso())

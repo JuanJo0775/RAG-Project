@@ -30,6 +30,7 @@ class TrabajadorDeMantenimiento:
             try:
                 await self._servicio.depurar()
                 await self._servicio.depurar_archivos()
+                await self._servicio.purgar_borrados()
                 await self._servicio.ajustar_copias()
                 proxima = await self._servicio.proxima()
                 if proxima is None:

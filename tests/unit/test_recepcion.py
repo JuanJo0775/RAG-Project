@@ -5,7 +5,7 @@ import itertools
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from uuid import uuid7
+from uuid import UUID, uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.adaptadores.postgres.comunes import PERMISOS
@@ -25,10 +25,12 @@ from tests.unit.dobles_canal import (
     CatalogoFalso,
     DirectorioFalso,
     EspaciosFalso,
+    PapeleraFalsa,
     PinesFalso,
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
+    TemasFalso,
 )
 
 ADMIN = "100"
@@ -55,6 +57,8 @@ class Escena:
         self.despertares: list[str] = []
         self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
+        self.papelera = PapeleraFalsa(self.catalogo)
+        self.temas = TemasFalso(self.catalogo)
         pantallas = Pantallas(
             self.directorio,
             self.catalogo,
@@ -66,6 +70,8 @@ class Escena:
             espacios=self.espacios,
             analiza=analiza,
             pines=self.pines,
+            papelera=self.papelera,
+            temas=self.temas,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -434,7 +440,7 @@ def test_recuperar_devuelve_el_original_y_rechaza_lo_ajeno(tmp_path: Path) -> No
     escena.catalogo.guardados[espacio] = [
         Guardado(archivo.id, "acta.pdf", "documento", escena.reloj.ahora(), "Ana")
     ]
-    escena.tocar(ADMIN, f"ver:{archivo.id.hex}")
+    escena.tocar(ADMIN, f"orig:{archivo.id.hex}")
     assert escena.canal.entregados == [(ADMIN, "acta.pdf", b"acta ficticia")]
     for dato in (f"ver:{uuid7().hex}", "ver:no-es-un-id", "arch:z:x", "pag:t:-1", "nada"):
         escena.tocar(ADMIN, dato)
@@ -584,9 +590,7 @@ def test_rqf66_recibir_un_archivo_marca_escribiendo() -> None:
 def test_rqf66_limpiar_pide_confirmacion_y_avisa_el_limite() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
-    escena.enviar(ADMIN, "⚙️ Ajustes")
-    assert "limpiar" in escena.canal.botones[ADMIN]
-    escena.tocar(ADMIN, "limpiar")
+    escena.enviar(ADMIN, "/limpiar")
     assert "48" in escena.ultimo(ADMIN) and "limpiar_si" in escena.canal.botones[ADMIN]
     assert escena.canal.lotes == []  # todavía no borra nada
 
@@ -636,12 +640,12 @@ def test_rqf08_abrir_un_audio_ya_borrado_entrega_el_texto(tmp_path: Path) -> Non
     voz = _guardado("voz_1.ogg", "voz")
     escena.catalogo.guardados[espacio] = [voz]
     escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", "[00:00] <hola> & adiós", True)
-    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    escena.tocar(ADMIN, f"orig:{voz.archivo_id.hex}")
     assert "voz_1.ogg" in escena.ultimo(ADMIN) and "&lt;hola&gt;" in escena.ultimo(ADMIN)
     assert escena.canal.entregados == []
     largo = "palabra " * 900
     escena.catalogo.contenido[voz.archivo_id] = Detalle("Nota", largo, True)
-    escena.tocar(ADMIN, f"ver:{voz.archivo_id.hex}")
+    escena.tocar(ADMIN, f"orig:{voz.archivo_id.hex}")
     assert escena.canal.entregados == [(ADMIN, "voz_1.txt", largo.encode())]
 
 
@@ -682,3 +686,124 @@ def test_rqf50_el_miembro_usa_el_espacio_y_solo_la_administracion_depura_y_admin
     for orden in ("/ajustes", "/invitar", "/personas", "/revocar", "/sensible"):
         escena.enviar("200", orden)
         assert "administración" in escena.ultimo("200"), orden
+
+
+def test_rqf28_al_tocar_un_archivo_se_ve_su_ficha_y_el_original_se_pide_aparte() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 1)
+    archivo, tema = propios[0].archivo_id, uuid7()
+    escena.catalogo.contenido[archivo] = Detalle("Acuerdos del <taller>", "texto", False)
+    escena.catalogo.temas_[archivo] = {tema}
+    escena.catalogo.llamados[tema] = "Cuento"
+    escena.catalogo.dentro[archivo] = [("acta.txt", "a"), ("lista.txt", "b")]
+    escena.tocar("200", f"ver:{archivo.hex}")
+    ficha = escena.ultimo("200")
+    for dicho in ("doc0.pdf", "Acuerdos del &lt;taller&gt;", "Cuento", "acta.txt, lista.txt"):
+        assert dicho in ficha, dicho
+    assert f"orig:{archivo.hex}" in escena.canal.botones["200"]
+    assert escena.canal.entregados == []  # nada se descarga sin pedirlo
+    escena.tocar("200", f"orig:{uuid7().hex}")  # uno que no es suyo no existe
+    assert escena.canal.entregados == []
+
+
+def test_rqf70_borrar_un_archivo_lo_manda_a_la_papelera_y_se_recupera() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    propios = _muchos(escena, 1)
+    archivo = propios[0].archivo_id
+    escena.tocar(ADMIN, f"ver:{archivo.hex}")
+    assert f"bor:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"bor:{archivo.hex}")
+    assert "7 días" in escena.ultimo(ADMIN) and escena.papelera.borrados == {}  # solo pregunta
+    escena.tocar(ADMIN, f"borsi:{archivo.hex}")
+    assert archivo in escena.papelera.borrados and "papelera" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "pape:ver")
+    assert "doc0.pdf" in escena.ultimo(ADMIN)
+    assert f"rest:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"rest:{archivo.hex}")
+    assert escena.papelera.borrados == {} and "Recuperé" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "pape:ver")
+    assert "vacía" in escena.ultimo(ADMIN)
+
+
+def test_rqf70_un_invitado_no_borra_lo_de_otro() -> None:
+    escena = Escena().con_miembro()
+    propios = _muchos(escena, 1)
+    archivo = propios[0].archivo_id
+    escena.tocar("200", f"borsi:{archivo.hex}")
+    assert escena.papelera.borrados == {} and "lo que tú enviaste" in escena.ultimo("200")
+    escena.papelera.enviado_por[archivo] = escena.directorio.personas["200"].usuario_id
+    escena.tocar("200", f"borsi:{archivo.hex}")
+    assert archivo in escena.papelera.borrados
+
+
+def _con_dos_temas(escena: Escena) -> tuple[UUID, UUID]:
+    propios = _muchos(escena, 2)
+    uno, otro = uuid7(), uuid7()
+    escena.catalogo.llamados.update({uno: "Tayer", otro: "Curso"})
+    escena.catalogo.temas_ = {propios[0].archivo_id: {uno}, propios[1].archivo_id: {otro}}
+    return uno, otro
+
+
+def test_rqf71_un_tema_se_renombra_y_con_el_nombre_de_otro_se_unen() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    uno, otro = _con_dos_temas(escena)
+    escena.tocar(ADMIN, f"arc:tema:{uno.hex}:0")
+    assert f"tem:{uno.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    assert "nombre nuevo" in escena.ultimo(ADMIN)
+    escena.enviar(ADMIN, "Taller")
+    assert escena.catalogo.llamados[uno] == "Taller" and "Taller" in escena.ultimo(ADMIN)
+
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    escena.enviar(ADMIN, "curso")
+    assert "Los uno" in escena.ultimo(ADMIN) and uno in escena.catalogo.llamados  # pregunta antes
+    escena.tocar(ADMIN, "temsi")
+    assert uno not in escena.catalogo.llamados and "Curso" in escena.ultimo(ADMIN)
+    assert all(suyos == {otro} for suyos in escena.catalogo.temas_.values())
+
+
+def test_rqf71_renombrar_un_tema_se_puede_cancelar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    uno, _ = _con_dos_temas(escena)
+    escena.tocar(ADMIN, f"tem:{uno.hex}")
+    escena.tocar(ADMIN, "temno")
+    escena.enviar(ADMIN, "doc0")
+    assert escena.catalogo.llamados[uno] == "Tayer" and escena.temas.pendientes == {}
+
+
+def test_rqf72_el_dueno_cambia_el_nombre_del_espacio() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "esp:ver")
+    assert "esp:renombrar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "esp:renombrar")
+    escena.enviar(ADMIN, "Curso de cuento")
+    assert "Curso de cuento" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, "esp:ver")
+    assert "Curso de cuento" in escena.ultimo(ADMIN)
+
+
+def test_rqf15_lo_escrito_con_un_proposito_pendiente_se_puede_buscar() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    _muchos(escena, 1)
+    escena.enviar(ADMIN, "doc0")
+    assert "prop_buscar" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "prop_buscar")
+    assert "doc0" in escena.ultimo(ADMIN) and "resultado" in escena.ultimo(ADMIN)
+    assert escena.espacio().borrador is None  # type: ignore[attr-defined]
+    assert escena.espacio().proposito is None  # type: ignore[attr-defined]
+
+
+def test_rqf66_limpiar_no_esta_entre_los_ajustes_del_espacio() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "aj")
+    assert "limpiar" not in escena.canal.botones[ADMIN]

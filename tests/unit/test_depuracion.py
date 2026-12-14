@@ -18,6 +18,7 @@ from rag.dominio.depuracion import peso_legible
 from rag.dominio.mensaje import Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.depuracion import PorDepurar
+from rag.puertos.papelera import Vencido
 from tests.unit.dobles import CuentaFalsa
 from tests.unit.dobles import RepositorioFalso as RepositorioDeArchivosFalso
 from tests.unit.dobles_canal import CanalFalso, CatalogoFalso, RelojFalso
@@ -163,3 +164,25 @@ def test_rqf45_no_se_sube_nada_mientras_se_esta_borrando(tmp_path: Path) -> None
     with pytest.raises(SinCopias):
         asyncio.run(almacen.conservar(uuid7(), origen, "ana"))
     assert cuenta.subidas == 0
+
+
+def test_rqf70_lo_vencido_se_purga_y_si_una_nube_falla_se_queda() -> None:
+    buena, caida = CuentaFalsa("a", "x"), CuentaFalsa("b", "y")
+    buena.objetos.update({"uno": b"x", "dos": b"x"})
+    caida.caida = True
+    uno = Vencido(uuid7(), uuid7(), (("a", "uno"),))
+    dos = Vencido(uuid7(), uuid7(), (("a", "dos"), ("b", "dos")))
+
+    class Papelera:
+        purgados: list[UUID] = []
+
+        async def vencidos(self, ahora: datetime) -> list[Vencido]:
+            return [uno, dos]
+
+        async def purgar(self, vencido: Vencido) -> None:
+            self.purgados.append(vencido.archivo_id)
+
+    papelera = Papelera()
+    servicio = Mantenimiento(None, [buena, caida], RelojFalso(), None, None, papelera)  # type: ignore[arg-type]
+    assert asyncio.run(servicio.purgar_borrados()) == 1
+    assert papelera.purgados == [uno.archivo_id] and buena.objetos == {}

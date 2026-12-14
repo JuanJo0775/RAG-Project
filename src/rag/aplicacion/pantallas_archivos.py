@@ -43,6 +43,8 @@ TEMAS_POR_PAGINA = 8
 MUCHOS = 30  # con más, se pregunta antes de enviar (DR-07)
 ICONOS = {"foto": "🖼", "documento": "📄", "audio": "🎧", "nota": "🗒"}
 PISTA = "Escribe lo que buscas: un nombre, algo que diga, una fecha («julio») o un tipo («fotos»)."
+RESUMEN_EN_LA_FICHA = 600
+DENTRO_EN_LA_FICHA = 15
 VOLVER = (Boton("⬅️ Mis archivos", "arc:res"),)
 
 
@@ -113,6 +115,8 @@ class PantallasDeArchivos:
         self._paquete = paquete
         self._significado = significado
         self.relacionado = PantallasDeRelacionado(catalogo, canal, paquete)
+        self.borra = False  # hay papelera: la ficha ofrece borrar
+        self.renombra_temas = False
 
     async def _decir(self, mensaje: Mensaje, texto: str, filas: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, filas)
@@ -293,6 +297,8 @@ class PantallasDeArchivos:
         pagina, total = _paginas(len(lista), SUELTOS, pagina)
         filas = [_fila(g) for g in lista[pagina * SUELTOS : (pagina + 1) * SUELTOS]]
         filas += _flechas(f"arc:tema:{clave}", pagina, total)
+        if self.renombra_temas:
+            filas.append((Boton("✏️ Renombrar tema", f"tem:{clave}"),))
         filas.append((Boton("⬅️ Temas", "arc:temas:0"),))
         nombres = await self._catalogo.nombres_de_temas(persona)
         titulo = negrita(f"🏷 {nombres.get(tema, '')}") + f" · {len(lista)}"
@@ -368,6 +374,38 @@ class PantallasDeArchivos:
                 cuales = ", ".join(nombres[:5])
                 notas.append(f"📦 Dentro de «{esc(guardado.nombre)}»: {esc(cuales)}")
         return notas
+
+    async def ficha(self, persona: Persona, mensaje: Mensaje, guardado: Guardado) -> None:
+        """Lo que se sabe de un archivo, sin descargarlo (RQF-28)."""
+        archivo = guardado.archivo_id
+        detalle = await self._catalogo.detalle(persona, archivo)
+        nombres = await self._catalogo.nombres_de_temas(persona)
+        temas = (await self._catalogo.temas(persona)).get(archivo, set())
+        dentro = (await self._catalogo.dentro_de(persona, [archivo])).get(archivo, ())
+        lineas = [
+            negrita(f"📄 {guardado.visible}"),
+            f"📅 {fecha_corta(guardado.fecha)} · enviado por {esc(guardado.quien)}",
+        ]
+        if guardado.visible != guardado.nombre:
+            lineas.append(f"📎 {esc(guardado.nombre)}")
+        if suyos := sorted(nombres[t] for t in temas if t in nombres):
+            lineas.append(f"🏷 {esc(', '.join(suyos))}")
+        if guardado.anterior:
+            lineas.append("⏳ Versión anterior: hay una más nueva.")
+        if guardado.depurado:
+            lineas.append("🧹 El original se depuró; queda lo que decía.")
+        if detalle and detalle.resumen:
+            lineas += ["", esc(detalle.resumen[:RESUMEN_EN_LA_FICHA])]
+        if dentro:
+            cuales = ", ".join(nombre for nombre, _ in dentro[:DENTRO_EN_LA_FICHA])
+            lineas += ["", f"📦 Trae: {esc(cuales)}"]
+        lineas += ["", "Para corregir algo, responde a este mensaje."]
+        botones: list[tuple[Boton, ...]] = [(Boton("📥 Original", f"orig:{archivo.hex}"),)]
+        botones += await self.relacionado.botones(persona, archivo)
+        if self.borra:
+            botones.append((Boton("🗑 Borrar", f"bor:{archivo.hex}"),))
+        botones.append((Boton("⬅️ Mis archivos", "arc:res"),))
+        await self._decir(mensaje, "\n".join(lineas), tuple(botones))
 
     async def _mostrar(
         self, persona: Persona, mensaje: Mensaje, texto: str, hallados: Sequence[Guardado]

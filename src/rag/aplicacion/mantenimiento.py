@@ -8,6 +8,7 @@ from rag.aplicacion.almacen import Almacen, SinCopias
 from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
 from rag.puertos.mantenimiento import Ajuste, RepositorioDeMantenimiento
+from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -23,9 +24,11 @@ class Mantenimiento:
         reloj: Reloj,
         almacen: Almacen,
         archivos: RepositorioDeArchivos,
+        papelera: PapeleraDeArchivos | None = None,
     ) -> None:
         self._almacen = almacen
         self._archivos = archivos
+        self._papelera = papelera
         self._repositorio = repositorio
         self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
         self._reloj = reloj
@@ -49,6 +52,18 @@ class Mantenimiento:
                 continue
             if await self._repositorio.cerrar_depuracion(pedido):
                 hechos += 1
+        return hechos
+
+    async def purgar_borrados(self) -> int:
+        """Lo que cumplió su plazo en la papelera: primero las nubes (ADR-042)."""
+        if self._papelera is None:
+            return 0
+        hechos = 0
+        for vencido in await self._papelera.vencidos(self._reloj.ahora()):
+            if not await self._borrar_objetos(tuple(vencido.objetos)):
+                continue
+            await self._papelera.purgar(vencido)
+            hechos += 1
         return hechos
 
     async def ajustar_copias(self) -> int:

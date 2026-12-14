@@ -129,7 +129,7 @@ def test_una_nota_guardada_se_lee_en_el_chat() -> None:
     escena.catalogo.contenido[nota.archivo_id] = Detalle(
         "Reunión", "La <reunión> del jueves", False
     )
-    escena.tocar(ADMIN, f"ver:{nota.archivo_id.hex}")
+    escena.tocar(ADMIN, f"orig:{nota.archivo_id.hex}")
     assert "La &lt;reunión&gt; del jueves" in escena.ultimo(ADMIN)
     assert escena.canal.entregados == []
 
@@ -144,7 +144,7 @@ def test_una_nota_de_un_espacio_sensible_tambien_se_lee(tmp_path: Path) -> None:
     escena.catalogo.guardados[persona.espacio_id] = [
         nota.__class__(archivo.id, nota.nombre, nota.tipo, nota.fecha, nota.quien)
     ]
-    escena.tocar(ADMIN, f"ver:{archivo.id.hex}")  # sin análisis: se recupera y se muestra
+    escena.tocar(ADMIN, f"orig:{archivo.id.hex}")  # sin análisis: se recupera y se muestra
     assert "solo local" in escena.ultimo(ADMIN) and escena.canal.entregados == []
 
 

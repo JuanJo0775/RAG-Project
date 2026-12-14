@@ -27,6 +27,7 @@ from rag.puertos.administracion import Nube, ResumenEspacioAjeno, ResumenUsuario
 from rag.puertos.bandeja import Admision
 from rag.puertos.canal import ErrorDeCanal
 from rag.puertos.espacios import LimiteExcedido
+from rag.puertos.papelera import Vencido
 from rag.puertos.segundo_paso import Factor
 from rag.puertos.sesiones import CONTROL, MI_ESPACIO
 
@@ -290,6 +291,7 @@ class EspaciosFalso:
         self.visto_bueno: dict[UUID, tuple[str, int]] = {}
         self.sin_ver: set[UUID] = set()  # quien todavía no vio la introducción
         self.primer_nombre: set[UUID] = set()
+        self.renombres: set[UUID] = set()
         self.en_guardado: dict[UUID, tuple[UUID, datetime]] = {}
 
     def _de(self, persona: Persona) -> list[Resumen]:
@@ -476,6 +478,12 @@ class EspaciosFalso:
 
     async def marcar_introduccion(self, usuario_id: UUID) -> None:
         self.sin_ver.discard(usuario_id)
+
+    async def pedir_renombre(self, persona: Persona, esperando: bool) -> None:
+        (self.renombres.add if esperando else self.renombres.discard)(persona.usuario_id)
+
+    async def esperando_renombre(self, persona: Persona) -> bool:
+        return persona.usuario_id in self.renombres
 
     async def pedir_primer_nombre(self, persona: Persona, esperando: bool) -> None:
         (self.primer_nombre.add if esperando else self.primer_nombre.discard)(persona.usuario_id)
@@ -759,3 +767,92 @@ class PinesFalso:
 
     async def quitar(self, usuario_id: UUID) -> None:
         self.filas.pop(usuario_id, None)
+
+
+class PapeleraFalsa:
+    """Mueve lo borrado fuera del catálogo; recuerda quién lo envió."""
+
+    def __init__(self, catalogo: CatalogoFalso) -> None:
+        self.catalogo = catalogo
+        self.borrados: dict[UUID, tuple[UUID, Guardado, datetime]] = {}
+        self.enviado_por: dict[UUID, UUID] = {}
+
+    async def borrar(
+        self, persona: Persona, archivo_id: UUID, purgar_en: datetime, de_todos: bool
+    ) -> bool:
+        lista = self.catalogo.guardados.get(persona.espacio_id, [])
+        hallado = next((g for g in lista if g.archivo_id == archivo_id), None)
+        if hallado is None or not (de_todos or self._es_suyo(persona, archivo_id)):
+            return False
+        lista.remove(hallado)
+        self.borrados[archivo_id] = (persona.espacio_id, hallado, purgar_en)
+        return True
+
+    def _es_suyo(self, persona: Persona, archivo_id: UUID) -> bool:
+        return self.enviado_por.get(archivo_id) == persona.usuario_id
+
+    async def restaurar(self, persona: Persona, archivo_id: UUID, de_todos: bool) -> bool:
+        borrado = self.borrados.get(archivo_id)
+        if borrado is None or borrado[0] != persona.espacio_id:
+            return False
+        if not (de_todos or self._es_suyo(persona, archivo_id)):
+            return False
+        del self.borrados[archivo_id]
+        self.catalogo.guardados[persona.espacio_id].append(borrado[1])
+        return True
+
+    async def vencidos(self, ahora: datetime) -> list[Vencido]:
+        return [Vencido(e, i, ()) for i, (e, _, c) in self.borrados.items() if c <= ahora]
+
+    async def purgar(self, vencido: Vencido) -> None:
+        del self.borrados[vencido.archivo_id]
+
+    async def listar(self, persona: Persona, de_todos: bool) -> list[tuple[UUID, str, datetime]]:
+        return [
+            (i, g.nombre, cuando)
+            for i, (espacio, g, cuando) in self.borrados.items()
+            if espacio == persona.espacio_id and (de_todos or self._es_suyo(persona, i))
+        ]
+
+
+class TemasFalso:
+    def __init__(self, catalogo: CatalogoFalso) -> None:
+        self.catalogo = catalogo
+        self.pendientes: dict[UUID, tuple[UUID, UUID | None]] = {}
+
+    async def pedir(self, persona: Persona, tema: UUID | None, destino: UUID | None = None) -> None:
+        if tema is None:
+            self.pendientes.pop(persona.usuario_id, None)
+        else:
+            self.pendientes[persona.usuario_id] = (tema, destino)
+
+    async def pendiente(self, persona: Persona) -> tuple[UUID, UUID | None] | None:
+        return self.pendientes.get(persona.usuario_id)
+
+    async def mismo_nombre(
+        self, persona: Persona, tema: UUID, nombre: str
+    ) -> tuple[UUID, str] | None:
+        pedido = nombre.strip().lower()
+        return next(
+            (
+                (i, n)
+                for i, n in self.catalogo.llamados.items()
+                if i != tema and n.lower() == pedido
+            ),
+            None,
+        )
+
+    async def renombrar(self, persona: Persona, tema: UUID, nombre: str) -> bool:
+        if tema not in self.catalogo.llamados:
+            return False
+        self.catalogo.llamados[tema] = nombre
+        return True
+
+    async def unir(self, persona: Persona, tema: UUID, destino: UUID) -> bool:
+        if self.catalogo.llamados.pop(tema, None) is None:
+            return False
+        for suyos in self.catalogo.temas_.values():
+            if tema in suyos:
+                suyos.remove(tema)
+                suyos.add(destino)
+        return True

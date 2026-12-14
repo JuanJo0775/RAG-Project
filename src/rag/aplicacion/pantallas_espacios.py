@@ -52,6 +52,7 @@ def _entero(texto: str) -> int | None:
 
 class PantallasDeEspacios:
     conecta = False  # si hay cómo conectar un chat de IA
+    borra_archivos = False  # si hay papelera de archivos
 
     def __init__(
         self,
@@ -103,7 +104,10 @@ class PantallasDeEspacios:
         filas.append((Boton("➕ Nuevo espacio", "esp:nuevo"), Boton("📏 Tamaño", "esp:tam")))
         if self.conecta:
             filas.append((Boton("🔌 Conectar una IA", "ia:ver"),))
+        if self.borra_archivos:
+            filas.append((Boton("🗂 Archivos borrados", "pape:ver"),))
         if persona.rol == ADMINISTRADOR:
+            filas.append((Boton("✏️ Cambiar nombre", "esp:renombrar"),))
             filas.append((Boton("🤝 Compartir este espacio", "esp:inv"),))
             filas.append((Boton("🧹 Vaciar este espacio", "esp:vaciar"),))
             propios = [r for r in await self._espacios.listar(persona) if r.rol == ADMINISTRADOR]
@@ -126,6 +130,7 @@ class PantallasDeEspacios:
             "salir": self._confirmar_salida,
             "salir_si": self._salir,
             "pap": self._papelera,
+            "renombrar": self._pedir_renombre,
         }
         if accion in sin_dato:
             await sin_dato[accion](persona, mensaje)
@@ -337,6 +342,13 @@ class PantallasDeEspacios:
             )
         await self._decir(mensaje, texto, (botones_de_tamano,))
 
+    async def _pedir_renombre(self, persona: Persona, mensaje: Mensaje) -> None:
+        if persona.rol != ADMINISTRADOR:
+            await self._decir(mensaje, EXPLICACION["dueno"])
+            return
+        await self._espacios.pedir_renombre(persona, True)
+        await self._decir(mensaje, "✏️ Escribe el nombre nuevo de este espacio.")
+
     async def _pedir_nombre(self, persona: Persona, mensaje: Mensaje, tamano: int | None) -> None:
         if tamano is None or tamano <= 0:
             return
@@ -479,6 +491,13 @@ class PantallasDeEspacios:
             return True
         if (esperada := await self._espacios.confirmacion(persona)) is not None:
             await self._confirmar_con_nombre(persona, mensaje, escrito, *esperada)
+            return True
+        if await self._espacios.esperando_renombre(persona):
+            await self._espacios.pedir_renombre(persona, False)
+            nuevo = " ".join(escrito.split())[:MAXIMO_NOMBRE]
+            await self._espacios.renombrar(persona, nuevo)
+            botones = ((Boton("📂 Espacios", "esp:ver"),),)
+            await self._decir(mensaje, f"✅ Ahora se llama «{esc(nuevo)}».", botones)
             return True
         tamano = await self._espacios.pendiente(persona)
         if tamano is None:

@@ -16,7 +16,7 @@ from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.pin import Pines
 from rag.puertos.reloj import Reloj
 
-_DESTRUCTIVOS = ("quitar_si:", "esp:borrar", "esp:vaciar", "dep:si")
+_DESTRUCTIVOS = ("quitar_si:", "esp:borrar", "esp:vaciar", "dep:si", "borsi:")
 _ELEGIR = "Elige un PIN de 6 dígitos."
 _PEDIDOS = {
     "entrar": "Marca tu PIN y después repite lo que pedías.",

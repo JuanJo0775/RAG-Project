@@ -45,3 +45,5 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-039](ADR-039-parte-de-ia-por-espacio.md) | Cada espacio puede tener una parte del tope de IA | Aceptado |
 | [ADR-040](ADR-040-contenido-de-un-zip.md) | Cada archivo de un ZIP es contenido del ZIP | Aceptado |
 | [ADR-041](ADR-041-preguntar-lo-que-se-corrige.md) | Lo que se corrige seguido se pregunta antes de aplicarlo | Aceptado |
+| [ADR-042](ADR-042-papelera-de-archivos.md) | Borrar un archivo, con papelera de 7 días | Aceptado |
+| [ADR-043](ADR-043-renombrar-y-unir-temas.md) | Renombrar un tema, y unirlo con otro | Aceptado |

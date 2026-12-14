@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from uuid import uuid7
 
 from tests.unit.test_recepcion import ADMIN, Escena
 
@@ -117,6 +118,13 @@ def test_rqf68_un_acierto_no_levanta_un_bloqueo_recien_puesto() -> None:
     assert "bloqueado" in escena.ultimo(ADMIN)
     assert escena.pines.filas[usuario].bloqueado_hasta == hasta
     assert escena.pines.filas[usuario].huella is not None
+
+
+def test_rqf68_borrar_un_archivo_pide_el_pin() -> None:
+    escena = _con_pin()
+    escena.reloj.hora += timedelta(minutes=10)
+    escena.tocar(ADMIN, f"borsi:{uuid7().hex}")
+    assert "Marca tu PIN" in escena.ultimo(ADMIN)
 
 
 def test_rqf68_el_nombre_que_confirma_un_borrado_pide_el_pin() -> None:

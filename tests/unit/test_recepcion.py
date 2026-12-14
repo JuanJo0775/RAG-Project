@@ -18,7 +18,7 @@ from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
-from rag.dominio.persona import ADMINISTRADOR, MIEMBRO
+from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Persona
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import (
     AdministracionFalsa,
@@ -94,6 +94,7 @@ class Escena:
             ),
         )
         pantallas.al_recibir = lambda: self.al_recibir.append("guardado")
+        self.pantallas = pantallas
         self.recepcion = Recepcion(
             self.directorio,
             self.bandeja,
@@ -934,3 +935,25 @@ def test_rqf75_borrar_propuesto_pide_el_pin() -> None:
 def test_rqf72_desde_conectar_una_ia_se_vuelve_a_ajustes() -> None:
     boton = pantallas_conexion._VOLVER
     assert (boton.texto, boton.dato) == ("⬅️ Ajustes", "aj")
+
+
+def test_rqf25_un_chat_encuentra_por_tema_aunque_no_coincidan_todas_las_palabras() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    persona = escena.directorio.personas[ADMIN]
+    mural, acta, camara, otro = (
+        _guardado(n) for n in ("mural-museo.jpg", "acta-salida.pdf", "IMG_2040.jpg", "receta.pdf")
+    )
+    escena.catalogo.guardados[persona.espacio_id] = [mural, acta, camara, otro]
+
+    class PorSentido:
+        async def parecidos(self, persona: Persona, texto: str) -> list[UUID]:
+            return [camara.archivo_id]  # lo que se ve en la foto habla de eso
+
+    archivos = escena.pantallas._archivos
+    archivos._significado = PorSentido()
+    hallados = asyncio.run(archivos.hallar_amplio(persona, "salida al museo"))
+    nombres = [g.nombre for g in hallados]
+    assert set(nombres) == {"mural-museo.jpg", "acta-salida.pdf", "IMG_2040.jpg"}
+    assert len(nombres) == 3  # sin repetidos
+    assert asyncio.run(archivos.hallar_amplio(persona, "   ")) == []

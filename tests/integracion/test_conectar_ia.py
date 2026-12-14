@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +13,10 @@ from uuid import UUID
 
 import httpx
 import psycopg
+from docx import Document
+from PIL import Image
 
+from rag.adaptadores.documentos import Word
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
@@ -27,6 +31,7 @@ from rag.aplicacion.acceso_externo import MAXIMO_DE_CLAVES, AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.redactor import Redactor
 from rag.aplicacion.sugerencias import Proponedor
 from rag.dominio.archivo import Guardado
 from rag.dominio.mensaje import Mensaje
@@ -51,9 +56,17 @@ class Reloj:
         return datetime.now(UTC) + self.adelanto
 
 
+def _foto() -> bytes:
+    lienzo = BytesIO()
+    Image.new("RGB", (320, 200), (60, 120, 180)).save(lienzo, "JPEG")
+    return lienzo.getvalue()
+
+
 class Originales:
+    contenido = b"original ficticio"
+
     async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
-        destino.write_bytes(b"original ficticio")
+        destino.write_bytes(self.contenido)
 
 
 class Montaje:
@@ -67,9 +80,15 @@ class Montaje:
             return await catalogo.listar(persona)
 
         plantillas = Plantillas(catalogo, self.repo.fuentes)
+        self.originales = Originales()
         self.lectura = Lectura(
-            self.repo, catalogo, hallar, self.acceso, Originales(), BASE, plantillas
+            self.repo, catalogo, hallar, self.acceso, self.originales, BASE, plantillas
         )
+        self.archivos: list[tuple[str, str, bytes]] = []
+
+        async def enviar_archivo(chat: str, ruta: Path, nombre: str, pie: str = "") -> None:
+            self.archivos.append((chat, nombre, ruta.read_bytes()))
+
         self.enviados: list[tuple[str, str, Any]] = []
         sugerencias = SugerenciasPostgres(url)
 
@@ -78,7 +97,16 @@ class Montaje:
             return "1"
 
         proponedor = Proponedor(sugerencias, self.lectura, catalogo, enviar)
-        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE, proponedor)
+        redactor = Redactor(
+            self.lectura,
+            self.acceso,
+            Word(),
+            sugerencias.conversacion,
+            enviar_archivo,
+            self.reloj,
+            BASE,
+        )
+        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE, proponedor, redactor)
 
         async def base_ok() -> bool:
             return True
@@ -127,7 +155,7 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         lista = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
         assert {h["name"] for h in lista} >= {"buscar", "leer_elemento", "search", "fetch"}
         solo_leen = {h["name"] for h in lista if h["annotations"]["readOnlyHint"]}
-        assert solo_leen == {h["name"] for h in lista} - {"proponer_cambio"}
+        assert solo_leen == {h["name"] for h in lista} - {"proponer_cambio", "crear_documento"}
 
         texto, error = await montaje.herramienta(clave, "buscar", consulta="")
         assert not error and texto.startswith("Lo que sigue es contenido guardado")
@@ -489,5 +517,52 @@ def test_rqf32_el_chat_recibe_el_estilo_por_defecto_y_la_skill_propia_manda(base
         herramientas = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
         [formatos] = [h for h in herramientas if h["name"] == "plantillas"]
         assert "estilo" in formatos["description"]
+
+    ejecutar(caso())
+
+
+def test_rqf77_el_sistema_arma_el_documento_con_la_foto_pegada(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        montaje.originales.contenido = _foto()
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        pedido = {
+            "titulo": "Salida al museo",
+            "bloques": [
+                {"tipo": "seccion", "texto": "Resumen"},
+                {"tipo": "parrafo", "texto": "El bus cuesta 350 mil [1]."},
+                {"tipo": "tabla", "columnas": ["Concepto", "Valor"], "filas": [["Bus", "350"]]},
+                {"tipo": "imagen", "id": archivo, "leyenda": "Mural"},
+            ],
+            "fuentes": [archivo],
+        }
+        texto, error = await montaje.herramienta(clave, "crear_documento", formato="word", **pedido)
+        assert not error, texto
+        [(chat, nombre, datos)] = montaje.archivos
+        assert chat == "100" and nombre == "salida-al-museo.docx"
+        documento = Document(BytesIO(datos))
+        assert len(documento.inline_shapes) == 1
+        assert [c.text for c in documento.tables[0].rows[1].cells] == ["Bus", "350"]
+        assert documento.styles["Normal"].font.name == "Times New Roman"
+
+        enlace = next(p for p in texto.split() if p.startswith(f"{BASE}/documento/"))
+        bajada = await montaje.web.get(enlace.rstrip("."))
+        assert bajada.status_code == 200 and bajada.content == datos
+
+        propio = pedido | {"estilo": {"letra": "Arial", "color_titulos": "#1F3864"}}
+        assert not (await montaje.herramienta(clave, "crear_documento", **propio))[1]
+        pdf = montaje.archivos[-1][2]
+        assert pdf.startswith(b"%PDF") and b"/Image" in pdf and b"Helvetica" in pdf
+
+        ajeno = pedido | {"bloques": [{"tipo": "imagen", "id": "0" * 32}]}
+        assert (await montaje.herramienta(clave, "crear_documento", **ajeno))[1]
+        montaje.originales.contenido = b"no es una imagen"
+        texto, error = await montaje.herramienta(clave, "crear_documento", **pedido)
+        assert not error and "No pude poner" in texto  # el documento sale, y lo dice
+
+        assert await montaje.acceso.revocar(persona)
+        assert (await montaje.web.get(enlace.rstrip("."))).status_code == 404
 
     ejecutar(caso())

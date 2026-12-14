@@ -16,8 +16,11 @@ from fpdf.enums import Align
 from openpyxl import Workbook  # type: ignore[import-untyped]
 from openpyxl.styles import Font  # type: ignore[import-untyped]
 
+from rag.adaptadores.documento_libre import libre_en_pdf, libre_en_word, preparar_imagen
+from rag.adaptadores.texto_de_documento import fuente_legible as _fuente_legible
+from rag.adaptadores.texto_de_documento import limpio as _limpio
+from rag.dominio.documento import Documento
 from rag.dominio.informe import Fuente, Informe
-from rag.dominio.organizacion import fecha_legible
 from rag.puertos.informes import Hoja
 
 registro = logging.getLogger(__name__)
@@ -28,22 +31,6 @@ LETRA, LETRA_PDF = "Times New Roman", "Times"
 TAMANO, TAMANO_TITULO, TAMANO_PIE = 12, 14, 11
 MARGEN, SANGRIA = 25.4, 12.7  # milímetros
 LARGO_DEL_PIE = 60
-# Los caracteres de control no caben en el XML del documento.
-_CONTROL = dict.fromkeys(c for c in range(32) if c not in (9, 10, 13))
-
-
-def _limpio(texto: str) -> str:
-    return texto.translate(_CONTROL)
-
-
-def _para_pdf(texto: str) -> str:
-    """Las letras de base del PDF son las de Windows: lo demás (emojis) se marca con «?»."""
-    return _limpio(texto).encode("cp1252", "replace").decode("cp1252")
-
-
-def _fuente_legible(numero: int, fuente: Fuente) -> str:
-    fecha = f" · {fecha_legible(fuente.fecha, 'dia')}" if fuente.fecha else ""
-    return f"[{numero}] {fuente.titulo}{fecha} · {fuente.nombre}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +38,11 @@ class _Bloque:
     clase: str  # titulo, seccion, parrafo, figura, aviso o fuente
     texto: str
     imagen: Path | None = None
+
+
+def _para_pdf(texto: str) -> str:
+    """Las letras de base del PDF son las de Windows: lo demás (emojis) se marca con «?»."""
+    return _limpio(texto).encode("cp1252", "replace").decode("cp1252")
 
 
 def _bloques(
@@ -182,6 +174,20 @@ class _Hoja(FPDF):
 
 
 class Word:
+    def imagen(self, origen: Path, dentro: str, destino: Path) -> bool:
+        return preparar_imagen(origen, dentro, destino)
+
+    def libre(
+        self,
+        documento: Documento,
+        fuentes: Sequence[Fuente],
+        imagenes: Mapping[int, Path],
+        destino: Path,
+    ) -> None:
+        listadas = [_limpio(_fuente_legible(n, f)) for n, f in enumerate(fuentes, 1)]
+        armar = libre_en_word if documento.formato == "word" else libre_en_pdf
+        armar(documento, listadas, imagenes, destino)
+
     def excel(self, hojas: Sequence[Hoja], destino: Path) -> None:
         libro = Workbook()
         libro.remove(libro.worksheets[0])

@@ -216,6 +216,9 @@ class AccesoExterno:
             "scope": "leer",
         }
 
+    async def vigente(self, huella_de_la_clave: str) -> bool:
+        return await self._accesos.resolver(huella_de_la_clave, (CLAVE,)) is not None
+
     def firmar_enlace(self, secreto: Secreto, archivo_id: UUID) -> str:
         vence = int((self._reloj.ahora() + VIDA_DEL_ENLACE).timestamp())
         return self._sellar([secreto.datos["clave"], archivo_id.hex, vence], "enlace")

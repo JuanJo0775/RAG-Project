@@ -5,6 +5,7 @@ El mensaje mide lo mismo con 2 archivos que con 500: nunca se enumera todo.
 
 from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from datetime import date
 from typing import Protocol
 from uuid import UUID
@@ -312,6 +313,24 @@ class PantallasDeArchivos:
         if consulta.vacia:
             return []
         return (await self._hallar(persona, escrito, hoy, consulta))[0]
+
+    async def hallar_amplio(self, persona: Persona, escrito: str) -> list[Guardado]:
+        """Para un chat externo, que sabe descartar: lo exacto, lo que quiere decir lo mismo y lo
+        que tiene alguna de las palabras (RQF-25).
+        """
+        hoy = self._reloj.ahora().astimezone(HORA_LOCAL).date()
+        consulta = interpretar(escrito, hoy)
+        if consulta.vacia:
+            return []
+        hallados = await self.hallar(persona, escrito) + await self._parecidos(persona, escrito)
+        palabras = [p for p in consulta.palabras if len(p) > 3]
+        if palabras:
+            todos = await self._catalogo.listar(persona)
+            contenido = await self._contenido(persona, palabras)
+            for palabra in palabras:
+                una = replace(consulta, palabras=(palabra,))
+                hallados += buscar(todos, una, contenido)
+        return list({g.archivo_id: g for g in hallados}.values())
 
     async def _hallar(
         self, persona: Persona, escrito: str, hoy: date, consulta: Consulta

@@ -67,8 +67,9 @@ from rag.aplicacion.pantallas_correccion import PantallasDeCorreccion
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
+from rag.aplicacion.redactor import Redactor
 from rag.aplicacion.significado import Significado
-from rag.aplicacion.sugerencias import Enviar, Proponedor
+from rag.aplicacion.sugerencias import Proponedor
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -270,15 +271,24 @@ def _puertas_externas(
     acceso: AccesoExterno,
     accesos: AccesoExternoPostgres,
     url: str,
-    enviar: Enviar,
+    canal: CanalTelegram,
 ) -> list[Route]:
     """MCP y OAuth para los chats; sin dirección pública no hay a dónde conectarse."""
     if url_publica is None or pantallas.lectura is None:
         return []
     proponedor = Proponedor(
-        SugerenciasPostgres(url), pantallas.lectura, CatalogoPostgres(url), enviar
+        SugerenciasPostgres(url), pantallas.lectura, CatalogoPostgres(url), canal.enviar
     )
-    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica, proponedor)
+    redactor = Redactor(
+        pantallas.lectura,
+        acceso,
+        Word(),
+        SugerenciasPostgres(url).conversacion,
+        canal.enviar_archivo,
+        RelojSistema(),
+        url_publica,
+    )
+    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica, proponedor, redactor)
     return [*mcp.rutas(), *OAuth(acceso, url_publica).rutas()]
 
 
@@ -460,7 +470,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             carpeta.cleanup()
 
     externas = _puertas_externas(
-        datos.url_publica, pantallas, acceso_externo, accesos_en_base, url, canal.enviar
+        datos.url_publica, pantallas, acceso_externo, accesos_en_base, url, canal
     )
     return crear_app(
         comprobar_base,

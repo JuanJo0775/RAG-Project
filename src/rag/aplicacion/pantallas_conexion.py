@@ -21,7 +21,7 @@ _ENVOLTORIO = re.compile(
     r"(?:(?:de|del|sobre|acerca de)\b\s*)?",
     re.IGNORECASE,
 )
-_VOLVER = Boton("⬅️ Espacios", "esp:ver")
+_VOLVER = Boton("⬅️ Ajustes", "aj")
 _SENSIBLE = "Este espacio está marcado como sensible: nada de él sale hacia una IA."
 
 _COMO = (

@@ -9,6 +9,7 @@ from uuid import UUID, uuid7
 
 from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.adaptadores.postgres.comunes import PERMISOS
+from rag.aplicacion import pantallas_conexion
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
@@ -928,3 +929,8 @@ def test_rqf75_lo_que_propone_la_ia_solo_se_hace_al_confirmarlo() -> None:
 
 def test_rqf75_borrar_propuesto_pide_el_pin() -> None:
     assert es_destructivo("sug:b:abc") and not es_destructivo("sug:si:abc")
+
+
+def test_rqf72_desde_conectar_una_ia_se_vuelve_a_ajustes() -> None:
+    boton = pantallas_conexion._VOLVER
+    assert (boton.texto, boton.dato) == ("⬅️ Ajustes", "aj")

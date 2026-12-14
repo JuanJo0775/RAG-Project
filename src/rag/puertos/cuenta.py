@@ -29,6 +29,18 @@ def por_nombre(cuentas: Sequence[CuentaDeAlmacen], nombre: str) -> CuentaDeAlmac
     return next((c for c in cuentas if c.nombre == nombre), None)
 
 
+class Autorizador(Protocol):
+    """El permiso por la página del proveedor (ADR-052)."""
+
+    def direccion(self, proveedor: str, cliente: str, vuelta: str, estado: str) -> str: ...
+
+    async def canjear(
+        self, proveedor: str, cliente: str, secreto: str, codigo: str, vuelta: str
+    ) -> str:
+        """El permiso renovable; levanta ErrorDeCuenta."""
+        ...
+
+
 class Conector(Protocol):
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         """Prueba las claves, guarda la cuenta y la suma al grupo; levanta ErrorDeCuenta."""

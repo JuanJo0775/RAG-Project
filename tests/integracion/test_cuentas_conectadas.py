@@ -12,6 +12,7 @@ from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
 from rag.adaptadores.postgres.objetos_telegram import ObjetosTelegramPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres
 from rag.adaptadores.postgres.retiro import RetiroPostgres
+from rag.adaptadores.rclone import CuentaRclone
 from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
 from tests.integracion.conftest import ejecutar
 
@@ -224,5 +225,72 @@ def test_rqf82_mega_escribe_su_clave_como_la_espera_rclone(base: str, tmp_path: 
         texto = configuracion.ruta.read_text()
         assert cuenta.nombre == "rag-mega" and "type = mega" in texto
         assert "\npass = OCULTA" in texto and "password" not in texto
+
+    ejecutar(caso())
+
+
+class RclonePermiso(RcloneFalso):
+    """Box no dice su tamaño y, al usarse, renueva el permiso en el archivo."""
+
+    async def __call__(self, orden: list[str], entrada: str = "") -> str:
+        if "about" in orden:
+            raise ErrorDeCuenta("about no está")
+        if "lsd" in orden:
+            if self.falla:
+                raise ErrorDeCuenta("no entró")
+            return ""
+        return await super().__call__(orden, entrada)
+
+
+def test_rqf83_box_se_guarda_con_su_permiso_y_recuerda_el_renovado(
+    base: str, tmp_path: Path
+) -> None:
+    async def caso() -> None:
+        rclone = RclonePermiso()
+        configuracion, conectadas, cuentas = _montar(base, tmp_path, b"", rclone)
+        await configuracion.preparar()
+        clave = json.dumps({"secreto": "s", "token": '{"refresh_token":"viejo"}'})
+        cuenta = await conectadas.conectar("box", "id", clave)
+        texto = configuracion.ruta.read_text()
+        assert "type = box" in texto and 'token = {"refresh_token":"viejo"}' in texto
+        assert (cuenta.nombre, cuenta.capacidad, cuenta.maximo_objeto) == (
+            "rag-box",
+            10 * 10**9,
+            250 * 10**6,
+        )
+        assert isinstance(cuenta, CuentaRclone) and cuenta.al_terminar is not None
+        configuracion.ruta.write_text(texto.replace("viejo", "nuevo"))
+        await cuenta.al_terminar()
+
+        # Con otra semilla la configuración se rehace: debe volver el permiso renovado.
+        otra_base, otra, vuelta = _montar(base, tmp_path, b"[x]\ntype = local\n", rclone)
+        await otra_base.preparar()
+        await otra.cargar()
+        assert [c.nombre for c in vuelta] == ["rag-box"]
+        assert "nuevo" in otra_base.ruta.read_text()
+
+    ejecutar(caso())
+
+
+def test_rqf81_una_quitada_de_otro_nombre_no_tapa_a_la_conectada(base: str, tmp_path: Path) -> None:
+    async def caso() -> None:
+        class Vieja(CanalEnMemoria):
+            proveedor = "mega"
+
+        def arrancar() -> tuple[ConfiguracionDeCuentas, CuentasConectadas, list[CuentaDeAlmacen]]:
+            montado = _montar(base, tmp_path, b"", RcloneFalso())
+            montado[2].append(Vieja("mi-mega", ""))
+            return montado
+
+        configuracion, conectadas, cuentas = arrancar()
+        await configuracion.preparar()
+        await conectadas.cargar()
+        await conectadas.retirar("mi-mega")
+        _, otra, vuelta = arrancar()
+        await otra.cargar()
+        await otra.conectar("mega", "yo@correo.test", "secreta")
+        _, tercera, final = arrancar()
+        await tercera.cargar()
+        assert [c.nombre for c in final] == ["rag-mega"]
 
     ejecutar(caso())

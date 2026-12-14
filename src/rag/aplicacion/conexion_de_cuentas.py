@@ -6,16 +6,24 @@ nunca en el chat (ADR-049). Un canal de Telegram se enlaza publicando en él un 
 
 import asyncio
 import hashlib
+import json
 import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from rag.puertos.cuenta import Conector, CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import Autorizador, Conector, CuentaDeAlmacen, ErrorDeCuenta
 from rag.puertos.reloj import Reloj
 
 # Una sola cuenta por proveedor: no se suman cupos con varias (soul, ADR-006).
-PROVEEDORES = {"koofr": "Koofr", "mega": "MEGA", "telegram": "Telegram"}
+PROVEEDORES = {
+    "google": "Google Drive",
+    "mega": "MEGA",
+    "box": "Box",
+    "koofr": "Koofr",
+    "telegram": "Telegram",
+}
+CON_PERMISO = frozenset({"google", "box"})  # autorizan en su propia página (ADR-052)
 VIGENCIA = timedelta(minutes=10)
 INTENTOS = 5
 LARGO = 200
@@ -27,6 +35,9 @@ class _Enlace:
     proveedor: str
     vence: datetime
     intentos: int = INTENTOS
+    estado: str = ""  # huella de lo que viaja al proveedor
+    cliente: str = ""
+    secreto: str = ""
 
 
 def _huella(ficha: str) -> str:
@@ -46,7 +57,9 @@ class ConexionDeCuentas:
         reloj: Reloj,
         base: str,
         avisar: Callable[[str], Awaitable[None]],
+        autorizador: Autorizador | None = None,
     ) -> None:
+        self._autorizador = autorizador
         self._conector = conector
         self._cuentas = cuentas
         self._reloj = reloj
@@ -58,7 +71,8 @@ class ConexionDeCuentas:
 
     def disponibles(self) -> list[tuple[str, str]]:
         puestos = {c.proveedor for c in self._cuentas}
-        return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave not in puestos]
+        fuera = puestos if self._autorizador else puestos | CON_PERMISO
+        return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave not in fuera]
 
     def enlace(self, proveedor: str) -> str | None:
         if proveedor == "telegram" or proveedor not in dict(self.disponibles()):
@@ -110,6 +124,60 @@ class ConexionDeCuentas:
         enlace = self._vivo(ficha)
         return enlace.proveedor if enlace else None
 
+    @property
+    def vuelta(self) -> str:
+        """La dirección que se registra en la aplicación de Google o Box."""
+        return f"{self._base}/cuenta/autorizado"
+
+    def autorizar(self, ficha: str, cliente: str, secreto: str) -> str | None:
+        """A dónde mandar el navegador; None si el enlace o los datos no sirven."""
+        enlace = self._vivo(ficha)
+        cliente, secreto = cliente.strip(), secreto.strip()
+        if enlace is None or self._autorizador is None or enlace.proveedor not in CON_PERMISO:
+            return None
+        if not (_sirve(cliente) and _sirve(secreto)):
+            return None
+        estado = secrets.token_urlsafe(32)
+        enlace.estado, enlace.cliente, enlace.secreto = _huella(estado), cliente, secreto
+        return self._autorizador.direccion(enlace.proveedor, cliente, self.vuelta, estado)
+
+    def esperado(self, estado: str) -> str | None:
+        """El proveedor que se está autorizando con ese estado."""
+        enlace = self._enlace
+        if (
+            enlace is None
+            or not enlace.estado
+            or enlace.intentos <= 0
+            or self._reloj.ahora() > enlace.vence
+            or not secrets.compare_digest(enlace.estado, _huella(estado))
+        ):
+            return None
+        return enlace.proveedor
+
+    async def volver(self, estado: str, codigo: str) -> str:
+        """«lista», «no» o «vencido», como `conectar`."""
+        async with self._turno:
+            enlace, autorizador = self._enlace, self._autorizador
+            if enlace is None or autorizador is None or self.esperado(estado) is None:
+                return "vencido"
+            enlace.intentos -= 1
+            try:
+                token = await autorizador.canjear(
+                    enlace.proveedor, enlace.cliente, enlace.secreto, codigo, self.vuelta
+                )
+                clave = json.dumps({"secreto": enlace.secreto, "token": token})
+                cuenta = await self._conector.conectar(enlace.proveedor, enlace.cliente, clave)
+            except ErrorDeCuenta:
+                return "no"
+            self._enlace = None
+        await self._anunciar(enlace.proveedor, cuenta)
+        return "lista"
+
+    async def _anunciar(self, proveedor: str, cuenta: CuentaDeAlmacen) -> None:
+        await self._avisar(
+            f"☁️ {PROVEEDORES[proveedor]} quedó conectada: {cuenta.capacidad / 10**9:.0f} GB más."
+        )
+
     async def conectar(self, ficha: str, usuario: str, clave: str) -> str:
         """«lista», «no» (se puede reintentar) o «vencido»."""
         async with self._turno:
@@ -125,8 +193,5 @@ class ConexionDeCuentas:
             except ErrorDeCuenta:
                 return "no"
             self._enlace = None
-        await self._avisar(
-            f"☁️ {PROVEEDORES[enlace.proveedor]} quedó conectada: "
-            f"{cuenta.capacidad / 10**9:.0f} GB más."
-        )
+        await self._anunciar(enlace.proveedor, cuenta)
         return "lista"

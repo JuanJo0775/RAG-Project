@@ -350,6 +350,8 @@ class PantallasDeControl:
             f"Capacidad real: {gb(nube.capacidad)}",
             f"Guardado: {gb(nube.ocupado)}",
         ]
+        if all(c.solo_respaldo for c in self._cuentas):
+            lineas.append("Aún no hay ninguna nube: conecta una para empezar a guardar.")
         if nube.asignado > nube.capacidad:
             lineas.append(
                 "⚠️ Asignaste más nube de la que hay. Amplía las cuentas o baja asignaciones."

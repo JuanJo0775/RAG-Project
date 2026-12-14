@@ -55,7 +55,7 @@ def test_rqf81_muda_lo_guardado_y_quita_la_nube(tmp_path: Path) -> None:
     assert m.cuentas == [box] and m.base.retiradas == ["rag-mega"]
     assert not mega.objetos and box.objetos
     assert m.leer(archivo) == b"acta del taller" * 4
-    assert "rag-mega" in m.avisos[-1]
+    assert "MEGA" in m.avisos[-1] and "rag-mega" not in m.avisos[-1]
 
 
 def test_rqf81_la_que_sale_no_recibe_archivos_nuevos(tmp_path: Path) -> None:

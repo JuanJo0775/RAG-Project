@@ -26,3 +26,12 @@ Sigue valiendo una cuenta por proveedor.
 - Registrar la aplicación es un paso que solo puede hacer quien instala.
 - Mientras no haya ninguna nube, lo que se envíe queda pendiente y se guarda al conectar una.
 - OneDrive y pCloud siguen sin conexión.
+
+## Adición (14-dic-2026): Box sin aplicación propia
+
+- La consola de desarrollador de Box no siempre deja guardar la dirección de vuelta en una cuenta
+  personal, y sin eso no se podía volver a conectar.
+- La página de Box acepta además el permiso que imprime `rclone authorize "box"` en un computador:
+  usa la aplicación que trae rclone, así que no se escribe ID ni secreto.
+- Solo Box: la aplicación compartida de rclone para Google se queda sin cuota.
+- Costo: esta vía necesita un computador una vez. La de la aplicación propia se mantiene.

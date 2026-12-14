@@ -5,10 +5,15 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from rag.aplicacion.almacen import Almacen, SinCopias
+from rag.aplicacion.conexion_de_cuentas import PROVEEDORES
 from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta, por_nombre
 from rag.puertos.retiro import EstadoDeRetiro, RepositorioDeRetiro
 
 registro = logging.getLogger(__name__)
+
+
+def _visible(cuenta: CuentaDeAlmacen) -> str:
+    return PROVEEDORES.get(cuenta.proveedor, cuenta.nombre)
 
 
 class RetiroDeCuentas:
@@ -113,7 +118,7 @@ class RetiroDeCuentas:
             if cuenta.nombre not in self._atascadas:
                 self._atascadas.add(cuenta.nombre)
                 await self._avisar(
-                    f"⚠️ Aún no puedo desconectar {cuenta.nombre}: {quedan} archivo(s) no caben "
+                    f"⚠️ Aún no puedo desconectar {_visible(cuenta)}: {quedan} archivo(s) no caben "
                     "o no se dejan leer. No se borra nada; lo sigo intentando. "
                     "Puedes cancelarlo en Control → Nubes."
                 )
@@ -124,7 +129,7 @@ class RetiroDeCuentas:
         await self._estado.retirar(cuenta.nombre)
         self._cuentas.remove(cuenta)
         self._atascadas.discard(cuenta.nombre)
-        await self._avisar(f"✅ {cuenta.nombre} quedó desconectada: lo suyo está en las demás.")
+        await self._avisar(f"✅ {_visible(cuenta)} quedó desconectada: lo suyo está en las demás.")
         return True
 
     async def _borrar(self, cuenta: CuentaDeAlmacen, objeto: str) -> None:

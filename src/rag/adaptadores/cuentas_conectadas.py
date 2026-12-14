@@ -66,6 +66,8 @@ async def correr_rclone(orden: list[str], entrada: str = "") -> str:
 
 def _claves(datos: dict[str, Any]) -> tuple[str, ...]:
     if datos["proveedor"] in CON_PERMISO:
+        if not datos["usuario"]:  # sin aplicación propia: la que trae rclone
+            return (f"token = {datos['token']}",)
         return (
             f"client_id = {datos['usuario']}",
             f"client_secret = {datos['secreto']}",

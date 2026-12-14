@@ -32,6 +32,7 @@ from rag.aplicacion.pantallas_espacios import PantallasDeEspacios
 from rag.aplicacion.pantallas_exportar import PantallasDeExportacion
 from rag.aplicacion.pantallas_guardar import PantallasDeGuardado
 from rag.aplicacion.pantallas_informes import PantallasDeInformes
+from rag.aplicacion.pantallas_mover import PantallasDeMover
 from rag.aplicacion.pantallas_papelera import PantallasDePapelera
 from rag.aplicacion.pantallas_paquete import PantallasDePaquete
 from rag.aplicacion.pantallas_pin import PantallasDePin, es_destructivo
@@ -40,6 +41,7 @@ from rag.aplicacion.pantallas_temas import PantallasDeTemas
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
+from rag.aplicacion.sugerencias import PantallasDeSugerencias
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
 from rag.dominio.cuota import gb
@@ -48,8 +50,10 @@ from rag.dominio.mensaje import Adjunto, Boton, Filas, Mensaje, Menu
 from rag.dominio.persona import ADMINISTRADOR, Persona
 from rag.puertos.acceso_externo import LecturaExterna
 from rag.puertos.archivos import RepositorioDeArchivos
+from rag.puertos.bandeja import BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
+from rag.puertos.correccion import RepositorioDeCorrecciones
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.depuracion import Depuraciones
 from rag.puertos.directorio import Directorio
@@ -60,6 +64,7 @@ from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.pin import Pines
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
+from rag.puertos.sugerencias import Sugerencias
 from rag.puertos.temas import Temas
 
 registro = logging.getLogger(__name__)
@@ -137,6 +142,8 @@ class Pantallas:
         pines: Pines | None = None,
         papelera: PapeleraDeArchivos | None = None,
         temas: Temas | None = None,
+        bandeja: BandejaDeEntrada | None = None,
+        sugerencias: tuple[Sugerencias, RepositorioDeCorrecciones] | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -214,6 +221,35 @@ class Pantallas:
             self._espacios.conecta = self._conexion is not None
             self._espacios.al_estrenar = self._pedir_proposito  # RQF-15: cada espacio nuevo
             self._espacios.borra_archivos = papelera is not None
+        self.al_recibir: Callable[[], None] = lambda: None  # hay algo nuevo que guardar
+        self._mover = (
+            PantallasDeMover(
+                catalogo,
+                espacios,
+                bandeja,
+                papelera,
+                canal,
+                reloj,
+                self._buscar,
+                lambda: self.al_recibir(),
+            )
+            if espacios and bandeja and papelera
+            else None
+        )
+        self._archivos.puede_mover = self._mover.puede if self._mover else None
+        self._sugerencias = (
+            PantallasDeSugerencias(
+                *sugerencias,
+                catalogo,
+                espacios,
+                canal,
+                reloj,
+                papelera,
+                temas,
+            )
+            if sugerencias and espacios
+            else None
+        )
         self._guardado = (
             PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )
@@ -394,6 +430,10 @@ class Pantallas:
         if self._papelera and await self._papelera.toque(persona, mensaje, accion, resto):
             return True
         if self._temas and await self._temas.toque(persona, mensaje, accion, resto):
+            return True
+        if self._mover and await self._mover.toque(persona, mensaje, accion, resto):
+            return True
+        if self._sugerencias and await self._sugerencias.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

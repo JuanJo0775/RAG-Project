@@ -766,6 +766,7 @@ async def objetos_del_espacio(url: str, espacio_id: UUID) -> list[tuple[Any, ...
 
 BORRAR = sql.SQL("DELETE FROM {} WHERE espacio_id = %s")
 CONTENIDO = (
+    "sugerencia",
     "resultado",
     "significado",
     "ajuste_copia",
@@ -1497,3 +1498,21 @@ async def unir_temas(url: str, persona: Persona, tema: UUID, destino: UUID) -> b
             c, persona.espacio_id, persona.usuario_id, "unir_temas", destino, "entidad"
         )
     return True
+
+
+# Propuestas de un chat de IA: se contestan desde el bot, que puede estar en otro espacio.
+async def cerrar_sugerencia(
+    url: str, usuario_id: UUID, sugerencia_id: UUID, estado: str
+) -> tuple[Any, ...] | None:
+    return await _una(
+        url,
+        "UPDATE sugerencia SET estado = %s WHERE id = %s AND usuario_id = %s"
+        " AND estado = 'pendiente' AND creada > now() - interval '7 days'"
+        " RETURNING id, espacio_id, usuario_id, tipo, objetivo, valor",
+        (estado, sugerencia_id, usuario_id),
+    )
+
+
+async def conversacion_de(url: str, usuario_id: UUID) -> str | None:
+    fila = await _una(url, "SELECT id_en_canal FROM usuario WHERE id = %s", (usuario_id,))
+    return str(fila[0]) if fila and fila[0] else None

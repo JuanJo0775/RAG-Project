@@ -10,6 +10,7 @@ from uuid import UUID, uuid7
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import llano
 from rag.dominio.consulta_de_datos import Afirmacion
+from rag.dominio.correccion import Correccion
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
 from rag.dominio.espacios import (
     DIAS_DE_PAPELERA,
@@ -30,6 +31,7 @@ from rag.puertos.espacios import LimiteExcedido
 from rag.puertos.papelera import Vencido
 from rag.puertos.segundo_paso import Factor
 from rag.puertos.sesiones import CONTROL, MI_ESPACIO
+from rag.puertos.sugerencias import Sugerencia
 
 
 class RelojFalso:
@@ -218,6 +220,13 @@ class CatalogoFalso:
         self.llamados: dict[UUID, str] = {}
         self.cadenas: dict[UUID, list[UUID]] = {}
         self.dentro: dict[UUID, list[tuple[str, str]]] = {}
+        self.originales: dict[UUID, tuple[Adjunto, str]] = {}
+
+    async def elemento(self, persona: Persona, archivo_id: UUID) -> UUID | None:
+        return archivo_id  # en las pruebas, el mismo identificador
+
+    async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
+        return self.originales.get(archivo_id)
 
     async def versiones(self, persona: Persona, archivo_id: UUID) -> list[UUID]:
         return self.cadenas.get(archivo_id, [])
@@ -862,3 +871,43 @@ class TemasFalso:
                 suyos.remove(tema)
                 suyos.add(destino)
         return True
+
+
+class SugerenciasFalsas:
+    def __init__(self) -> None:
+        self.guardadas: dict[UUID, Sugerencia] = {}
+
+    async def proponer(
+        self, persona: Persona, tipo: str, objetivo: UUID, valor: str
+    ) -> UUID | None:
+        if len(self.guardadas) >= 10:
+            return None
+        nueva = Sugerencia(uuid7(), persona.espacio_id, persona.usuario_id, tipo, objetivo, valor)
+        self.guardadas[nueva.id] = nueva
+        return nueva.id
+
+    async def tomar(self, usuario_id: UUID, sugerencia_id: UUID, hecha: bool) -> Sugerencia | None:
+        sugerencia = self.guardadas.get(sugerencia_id)
+        if sugerencia is None or sugerencia.usuario_id != usuario_id:
+            return None
+        return self.guardadas.pop(sugerencia_id)
+
+    async def conversacion(self, usuario_id: UUID) -> str | None:
+        return self.chats.get(usuario_id)
+
+    chats: dict[UUID, str] = {}
+
+
+class CorreccionesDeSugerencias:
+    def __init__(self) -> None:
+        self.hechas: list[tuple[UUID, Correccion]] = []
+
+    async def corregir(
+        self,
+        persona: Persona,
+        elementos: Sequence[UUID],
+        correccion: Correccion,
+        texto: str,
+        resolver: object,
+    ) -> None:
+        self.hechas += [(e, correccion) for e in elementos]

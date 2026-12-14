@@ -8,6 +8,7 @@ from rag.adaptadores.postgres.conexion import en_espacio
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.busqueda import formas
 from rag.dominio.consulta_de_datos import Afirmacion
+from rag.dominio.mensaje import Adjunto
 from rag.dominio.persona import Persona
 
 _VERSIONES = """
@@ -56,6 +57,26 @@ class CatalogoPostgres:
             )
             fila = await cursor.fetchone()
         return int(fila[0]) if fila else 0
+
+    async def elemento(self, persona: Persona, archivo_id: UUID) -> UUID | None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT elemento_id FROM version WHERE archivo_id = %s", (archivo_id,)
+            )
+            fila = await cursor.fetchone()
+        return fila[0] if fila else None
+
+    async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT t.adjunto, r.texto FROM tarea t JOIN recepcion r ON r.id = t.recepcion_id"
+                " JOIN archivo a ON a.id = t.archivo_id WHERE t.archivo_id = %s"
+                " AND t.estado = 'hecha' AND a.descartado_en IS NULL AND a.depurado_en IS NULL"
+                " ORDER BY r.fecha DESC LIMIT 1",
+                (archivo_id,),
+            )
+            fila = await cursor.fetchone()
+        return (Adjunto(**fila[0]), str(fila[1])) if fila else None
 
     async def marcar_sensible(self, persona: Persona, archivo_id: UUID, sensible: bool) -> bool:
         async with en_espacio(self._url, persona.espacio_id) as c:

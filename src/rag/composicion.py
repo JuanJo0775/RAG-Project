@@ -47,6 +47,7 @@ from rag.adaptadores.postgres.respaldo import exportar_con_marca
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
+from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.postgres.temas import TemasPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
@@ -67,6 +68,7 @@ from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
 from rag.aplicacion.significado import Significado
+from rag.aplicacion.sugerencias import Enviar, Proponedor
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
@@ -267,11 +269,16 @@ def _puertas_externas(
     pantallas: Pantallas,
     acceso: AccesoExterno,
     accesos: AccesoExternoPostgres,
+    url: str,
+    enviar: Enviar,
 ) -> list[Route]:
     """MCP y OAuth para los chats; sin dirección pública no hay a dónde conectarse."""
     if url_publica is None or pantallas.lectura is None:
         return []
-    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica)
+    proponedor = Proponedor(
+        SugerenciasPostgres(url), pantallas.lectura, CatalogoPostgres(url), enviar
+    )
+    mcp = ServidorMCP(pantallas.lectura, acceso, accesos.anotar, url_publica, proponedor)
     return [*mcp.rutas(), *OAuth(acceso, url_publica).rutas()]
 
 
@@ -382,6 +389,8 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         pines=PinesPostgres(url),
         papelera=PapeleraPostgres(url),
         temas=TemasPostgres(url),
+        sugerencias=(SugerenciasPostgres(url), CorreccionesPostgres(url)),
+        bandeja=bandeja,
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,
@@ -403,6 +412,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
     trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
+    pantallas.al_recibir = trabajador.despertar  # mover deja algo nuevo que guardar
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()
 
@@ -449,7 +459,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
                 await cerrar()
             carpeta.cleanup()
 
-    externas = _puertas_externas(datos.url_publica, pantallas, acceso_externo, accesos_en_base)
+    externas = _puertas_externas(
+        datos.url_publica, pantallas, acceso_externo, accesos_en_base, url, canal.enviar
+    )
     return crear_app(
         comprobar_base,
         telegram=(secreto, atender),

@@ -55,6 +55,8 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 21 | A: 📁 Mis archivos → Por tema → ✏️ Renombrar tema, y pone el nombre de otro | Pregunta si los une | RQF-71 |
 | 22 | A: ⚙️ Ajustes → ✏️ Nombre | El espacio queda con el nombre nuevo | RQF-72 |
 | 23 | A: en una ficha, 🔒 Marcar sensible, y pregunta por ello desde el chat de IA | El chat no lo ve | RQF-73 |
+| 24 | A: en una ficha, 📦 Mover a otro espacio | Aparece allí y aquí queda en la papelera | RQF-74 |
+| 25 | A: en el chat de IA, "cámbiale el título a …" | Llega al bot la propuesta; solo cambia al tocar Sí | RQF-75 |
 
 ## 2. Piloto (4 semanas)
 

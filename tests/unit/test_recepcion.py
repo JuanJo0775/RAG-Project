@@ -12,6 +12,7 @@ from rag.adaptadores.postgres.comunes import PERMISOS
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
+from rag.aplicacion.pantallas_pin import es_destructivo
 from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
@@ -23,6 +24,7 @@ from tests.unit.dobles_canal import (
     BandejaDeEntradaFalsa,
     CanalFalso,
     CatalogoFalso,
+    CorreccionesDeSugerencias,
     DirectorioFalso,
     EspaciosFalso,
     PapeleraFalsa,
@@ -30,6 +32,7 @@ from tests.unit.dobles_canal import (
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
+    SugerenciasFalsas,
     TemasFalso,
 )
 
@@ -57,8 +60,11 @@ class Escena:
         self.despertares: list[str] = []
         self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
+        self.al_recibir: list[str] = []
         self.papelera = PapeleraFalsa(self.catalogo)
         self.temas = TemasFalso(self.catalogo)
+        self.sugerencias = SugerenciasFalsas()
+        self.correcciones = CorreccionesDeSugerencias()
         pantallas = Pantallas(
             self.directorio,
             self.catalogo,
@@ -72,6 +78,8 @@ class Escena:
             pines=self.pines,
             papelera=self.papelera,
             temas=self.temas,
+            bandeja=self.bandeja,
+            sugerencias=(self.sugerencias, self.correcciones),  # type: ignore[arg-type]
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -84,6 +92,7 @@ class Escena:
                 pines=self.pines,
             ),
         )
+        pantallas.al_recibir = lambda: self.al_recibir.append("guardado")
         self.recepcion = Recepcion(
             self.directorio,
             self.bandeja,
@@ -839,3 +848,83 @@ def test_rqf72_este_espacio_reune_todo_lo_suyo() -> None:
     suyos = escena.canal.botones["200"]
     assert "esp:salir" in suyos and "pape:ver" in suyos
     assert not {"prop", "copias", "esp:vaciar", "esp:renombrar"} & set(suyos)
+
+
+def _con_destino(escena: Escena) -> tuple[UUID, UUID]:
+    """El administrador con un segundo espacio, y un archivo en el activo."""
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "esp:n:1000000000")
+    escena.enviar(ADMIN, "Estudio")
+    escena.tocar(ADMIN, "esp:ok")
+    persona = escena.directorio.personas[ADMIN]
+    primero, nuevo = [r.espacio_id for r in escena.espacios.todos[persona.usuario_id]]
+    escena.tocar(ADMIN, f"esp:act:{primero.hex}")
+    archivo = _muchos(escena, 1)[0].archivo_id
+    escena.catalogo.originales[archivo] = (Adjunto("documento", "ref-7", "doc0.pdf", 10), "nota")
+    return archivo, nuevo
+
+
+def test_rqf74_un_archivo_se_mueve_a_otro_espacio_y_el_de_origen_queda_en_papelera() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.tocar(ADMIN, f"ver:{archivo.hex}")
+    assert f"mov:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"mov:{archivo.hex}")
+    boton = f"mv:{archivo.hex}:{destino.hex[-8:]}"
+    assert boton in escena.canal.botones[ADMIN] and escena.papelera.borrados == {}
+    escena.tocar(ADMIN, boton)
+    assert archivo in escena.papelera.borrados and "Estudio" in escena.ultimo(ADMIN)
+    [(mensaje, admitidos)] = [v for v in escena.bandeja.recibidos.values() if v[1]]
+    assert (admitidos[0].referencia, mensaje.texto) == ("ref-7", "nota")
+    assert escena.al_recibir == ["guardado"]
+
+
+def test_rqf74_si_el_destino_no_lo_admite_no_se_mueve() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.bandeja.limites = Limites(1, 1, None, 50 * 1024 * 1024)
+    escena.tocar(ADMIN, f"mv:{archivo.hex}:{destino.hex[-8:]}")
+    assert escena.papelera.borrados == {} and "No se pudo mover" in escena.ultimo(ADMIN)
+
+
+def test_rqf74_lo_sensible_no_se_mueve() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.catalogo.contenido[archivo] = Detalle("x", "y", False, True)
+    escena.tocar(ADMIN, f"mv:{archivo.hex}:{destino.hex[-8:]}")
+    assert escena.papelera.borrados == {} and "sensible" in escena.ultimo(ADMIN)
+
+
+def _propuesta(escena: Escena, tipo: str, objetivo: UUID, valor: str = "") -> str:
+    """Lo que deja un chat de IA para el administrador, y el final de sus botones."""
+    persona = escena.directorio.personas[ADMIN]
+    hecha = asyncio.run(escena.sugerencias.proponer(persona, tipo, objetivo, valor))
+    assert hecha is not None
+    return hecha.hex
+
+
+def test_rqf75_lo_que_propone_la_ia_solo_se_hace_al_confirmarlo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    archivo = _muchos(escena, 1)[0].archivo_id
+    id_ = _propuesta(escena, "titulo", archivo, "Acta <final>")
+    assert escena.correcciones.hechas == []
+    escena.tocar(ADMIN, f"sug:si:{id_}")
+    [(elemento, correccion)] = escena.correcciones.hechas
+    assert (elemento, correccion.titulo) == (archivo, "Acta <final>")
+    assert "Acta &lt;final&gt;" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, f"sug:si:{id_}")  # dos veces no se hace dos veces
+    assert len(escena.correcciones.hechas) == 1
+
+    escena.tocar(ADMIN, f"sug:si:{_propuesta(escena, 'fecha', archivo, '2026-07')}")
+    assert escena.correcciones.hechas[-1][1].precision == "mes"
+    escena.tocar(ADMIN, f"sug:no:{_propuesta(escena, 'borrar', archivo)}")
+    assert escena.papelera.borrados == {} and escena.sugerencias.guardadas == {}
+    escena.tocar(ADMIN, f"sug:b:{_propuesta(escena, 'borrar', archivo)}")
+    assert archivo in escena.papelera.borrados
+
+
+def test_rqf75_borrar_propuesto_pide_el_pin() -> None:
+    assert es_destructivo("sug:b:abc") and not es_destructivo("sug:si:abc")

@@ -63,6 +63,9 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 29 | A: 🛡 Control → ☁️ Nubes → ➕ Conectar Koofr, y escribe la contraseña de aplicación en la página | Aparece la nueva nube con su tamaño; el enlace no vuelve a servir | RQF-78 |
 | 30 | A: con dos chats conectados, 🔌 Conectar una IA → ⛔ Desconectar uno | Ese deja de leer; el otro sigue igual | RQF-79 |
 | 31 | A: 🛡 Control → ☁️ Nubes → ➕ Conectar Telegram, y publica el código en un canal privado con el bot de administrador; luego pone un espacio en doble copia | El bot confirma; la segunda copia aparece en el canal y en Nubes como «en segundas copias» | RQF-80 |
+| 32 | A: 🛡 Control → ☁️ Nubes → ⛔ Desconectar una nube con archivos, y confirma | Queda «saliendo», el bot avisa al terminar y los archivos se siguen abriendo | RQF-81 |
+| 33 | A: 🛡 Control → ☁️ Nubes → ➕ Conectar MEGA, con el correo y la contraseña en la página | Aparece rag-mega con su tamaño | RQF-82 |
+| 34 | A: 🛡 Control → ☁️ Nubes → ➕ Conectar Box (o Google Drive), registra la dirección de vuelta en tu aplicación y autoriza | La página dice que quedó conectada y la nube aparece en la lista | RQF-83 |
 
 ## 2. Piloto (4 semanas)
 

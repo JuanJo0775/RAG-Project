@@ -50,7 +50,7 @@ class Instantaneas:
                 if len(proveedores) >= PROVEEDORES:
                     break
                 # Sin la base no se podría hallar en Telegram el respaldo de la base.
-                if cuenta.proveedor in proveedores or cuenta.solo_respaldo:
+                if cuenta.proveedor in proveedores or cuenta.solo_respaldo or cuenta.saliendo:
                     continue
                 try:
                     await cuenta.subir(sellado, nombre)

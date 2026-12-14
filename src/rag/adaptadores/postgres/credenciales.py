@@ -17,7 +17,7 @@ NOMBRE = "rclone"
 class ConfiguracionDeCuentas:
     """`semilla` la pone la persona; `ruta` es la copia de trabajo que rclone puede reescribir."""
 
-    def __init__(self, database_url: str, boveda: Boveda, semilla: Path, ruta: Path) -> None:
+    def __init__(self, database_url: str, boveda: Boveda, semilla: Path | None, ruta: Path) -> None:
         self._url = database_url
         self._boveda = boveda
         self._semilla = semilla
@@ -26,7 +26,7 @@ class ConfiguracionDeCuentas:
         self._guardado = b""
 
     async def preparar(self) -> None:
-        inicial = self._semilla.read_bytes()
+        inicial = self._semilla.read_bytes() if self._semilla else b""
         self._huella = hashlib.sha256(inicial).hexdigest()
         fila = await sistema.leer_credencial(self._url, NOMBRE)
         # Si la semilla cambió, la persona volvió a conectar una cuenta: manda la nueva.

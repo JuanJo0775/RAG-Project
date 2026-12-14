@@ -15,6 +15,7 @@ class CuentaDeAlmacen(Protocol):
     capacidad: int  # bytes que el sistema se permite usar
     maximo_objeto: int
     solo_respaldo: bool  # nunca guarda la única copia
+    saliendo: bool  # se está desconectando: no recibe nada más
 
     async def subir(self, origen: Path, objeto: str) -> None: ...
 
@@ -26,6 +27,18 @@ class CuentaDeAlmacen(Protocol):
 def por_nombre(cuentas: Sequence[CuentaDeAlmacen], nombre: str) -> CuentaDeAlmacen | None:
     """Se busca cada vez: la administración puede conectar cuentas sin reiniciar (ADR-049)."""
     return next((c for c in cuentas if c.nombre == nombre), None)
+
+
+class Autorizador(Protocol):
+    """El permiso por la página del proveedor (ADR-052)."""
+
+    def direccion(self, proveedor: str, cliente: str, vuelta: str, estado: str) -> str: ...
+
+    async def canjear(
+        self, proveedor: str, cliente: str, secreto: str, codigo: str, vuelta: str
+    ) -> str:
+        """El permiso renovable; levanta ErrorDeCuenta."""
+        ...
 
 
 class Conector(Protocol):

@@ -16,6 +16,7 @@ import httpx
 from starlette.applications import Starlette
 from starlette.routing import Route
 
+from rag.adaptadores.autorizacion import AutorizadorWeb
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
 from rag.adaptadores.cuenta_telegram import CuentaTelegram
 from rag.adaptadores.cuentas_conectadas import CuentasConectadas
@@ -48,6 +49,7 @@ from rag.adaptadores.postgres.papelera import PapeleraPostgres
 from rag.adaptadores.postgres.pin import PinesPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.respaldo import exportar_con_marca
+from rag.adaptadores.postgres.retiro import RetiroPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
@@ -78,6 +80,7 @@ from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
 from rag.aplicacion.redactor import Redactor
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.aplicacion.significado import Significado
 from rag.aplicacion.sugerencias import Proponedor
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
@@ -144,7 +147,8 @@ async def cuentas_para_respaldo(
             ).cargar()
             yield cuentas
         else:
-            yield [*cuentas_rclone(almacen, almacen.rclone_config)]
+            semilla = almacen.rclone_config  # sin ella no hay cuentas de RAG_CUENTAS
+            yield [*cuentas_rclone(almacen, semilla)] if semilla else []
 
 
 @dataclass(frozen=True)
@@ -387,6 +391,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             reloj,
             datos.url_publica,
             _aviso_a_la_administracion(canal, datos.admin),
+            AutorizadorWeb(),
         )
         if datos.url_publica
         else None
@@ -403,6 +408,13 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     directorio = DirectorioPostgres(url)
     administracion = AdministracionPostgres(url)
+    retiro = RetiroDeCuentas(
+        cuentas,
+        almacen,
+        RetiroPostgres(url),
+        conectadas,
+        _aviso_a_la_administracion(canal, datos.admin),
+    )
     mantenimiento = TrabajadorDeMantenimiento(
         Mantenimiento(
             MantenimientoPostgres(url),
@@ -413,7 +425,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             PapeleraPostgres(url),
         ),
         reloj,
+        retiro,
     )
+    retiro.al_pedir = mantenimiento.despertar
     lectura = _analisis(
         datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
     )
@@ -478,6 +492,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             pines=PinesPostgres(url),
             conexion=conexion,
             usado=repositorio.usado,
+            retiro=retiro,
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)

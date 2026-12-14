@@ -1,0 +1,128 @@
+"""Las cuentas que la administración conecta desde el bot (ADR-049).
+
+Sus datos van cifrados en la tabla `credencial`; al arrancar se vuelven a poner en la configuración
+de rclone, aunque la de la persona (la semilla) haya cambiado.
+"""
+
+import asyncio
+import json
+import subprocess
+import tempfile
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from rag.adaptadores.cifrado import Boveda
+from rag.adaptadores.postgres import sistema
+from rag.adaptadores.rclone import CuentaRclone
+from rag.puertos.cuenta import ErrorDeCuenta
+
+NOMBRE = "cuentas"
+# Lo que rclone necesita de cada proveedor, además del usuario y la clave.
+SECCIONES = {"koofr": ("type = koofr", "provider = koofr")}
+CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9}
+LIMITE_S = 90
+
+Correr = Callable[[list[str], str], Awaitable[str]]
+
+
+async def correr_rclone(orden: list[str], entrada: str = "") -> str:
+    def ejecutar() -> str:
+        try:
+            hecho = subprocess.run(  # noqa: S603 - sin shell; los datos van por la entrada
+                orden, input=entrada, capture_output=True, text=True, timeout=LIMITE_S, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ErrorDeCuenta("rclone no terminó") from error
+        if hecho.returncode:  # su salida puede traer el correo: no se repite (RNF-32)
+            raise ErrorDeCuenta(f"rclone salió con {hecho.returncode}")
+        return hecho.stdout
+
+    return await asyncio.to_thread(ejecutar)
+
+
+def _seccion(datos: dict[str, Any]) -> str:
+    lineas = (
+        f"[{datos['nombre']}]",
+        *SECCIONES[datos["proveedor"]],
+        f"user = {datos['usuario']}",
+        f"password = {datos['clave']}",
+    )
+    return "\n".join(lineas) + "\n"
+
+
+class CuentasConectadas:
+    def __init__(
+        self,
+        database_url: str,
+        boveda: Boveda,
+        ejecutable: Path,
+        config: Path,
+        cuentas: list[CuentaRclone],
+        al_terminar: Callable[[], Awaitable[None]],
+        correr: Correr = correr_rclone,
+    ) -> None:
+        self._url = database_url
+        self._boveda = boveda
+        self._ejecutable = ejecutable
+        self._config = config
+        self._cuentas = cuentas  # la misma lista que usa todo el sistema
+        self._al_terminar = al_terminar
+        self._correr = correr
+
+    async def _leer(self) -> list[dict[str, Any]]:
+        fila = await sistema.leer_credencial(self._url, NOMBRE)
+        return json.loads(self._boveda.abrir(fila[0])) if fila else []
+
+    def _sumar(self, datos: dict[str, Any]) -> CuentaRclone:
+        nombre = datos["nombre"]
+        texto = self._config.read_text(encoding="utf-8")
+        if f"[{nombre}]" not in texto:
+            self._config.write_text(f"{texto.rstrip()}\n\n{_seccion(datos)}", encoding="utf-8")
+        cuenta = next((c for c in self._cuentas if c.proveedor == datos["proveedor"]), None)
+        if cuenta is None:
+            cuenta = CuentaRclone(
+                nombre,
+                datos["proveedor"],
+                nombre,
+                datos["capacidad"],
+                datos["capacidad"],
+                self._ejecutable,
+                self._config,
+                al_terminar=self._al_terminar,
+            )
+            self._cuentas.append(cuenta)
+        return cuenta
+
+    async def cargar(self) -> None:
+        for datos in await self._leer():
+            self._sumar(datos)
+        await self._al_terminar()
+
+    async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaRclone:
+        if proveedor not in SECCIONES or any(c.proveedor == proveedor for c in self._cuentas):
+            raise ErrorDeCuenta("ese proveedor no se puede sumar")
+        nombre = f"rag-{proveedor}"
+        oculta = await self._correr([str(self._ejecutable), "obscure", "-"], clave)
+        datos: dict[str, Any] = {
+            "nombre": nombre,
+            "proveedor": proveedor,
+            "usuario": usuario,
+            "clave": oculta.strip(),
+        }
+        with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
+            prueba = Path(carpeta) / "rclone.conf"
+            prueba.write_text(_seccion(datos), encoding="utf-8")
+            orden = [str(self._ejecutable), "about", f"{nombre}:", "--json"]
+            salida = await self._correr([*orden, "--config", str(prueba), "--retries=1"], "")
+        try:
+            total = int(json.loads(salida).get("total") or 0)
+        except ValueError:
+            total = 0
+        datos["capacidad"] = total or CAPACIDAD_POR_DEFECTO[proveedor]
+        otras = [c for c in await self._leer() if c["proveedor"] != proveedor]
+        sellado = self._boveda.sellar(json.dumps([*otras, datos]).encode())
+        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+        cuenta = self._sumar(datos)
+        await self._al_terminar()
+        return cuenta

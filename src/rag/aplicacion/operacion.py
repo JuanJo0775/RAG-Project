@@ -10,7 +10,7 @@ from pathlib import Path
 from rag.aplicacion.almacen import Almacen, SinCopias
 from rag.dominio.instantanea import nombre_de, sobrantes
 from rag.puertos.archivos import RepositorioDeArchivos
-from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta, por_nombre
 from rag.puertos.operacion import CopiaPorVerificar, RegistroDeInstantaneas, Verificaciones
 from rag.puertos.reloj import Reloj
 
@@ -31,7 +31,7 @@ class Instantaneas:
         reloj: Reloj,
     ) -> None:
         self._hechas = hechas
-        self._cuentas = {c.nombre: c for c in cuentas}
+        self._cuentas = cuentas
         self._exportar = exportar
         self._sellar = sellar
         self._reloj = reloj
@@ -46,7 +46,7 @@ class Instantaneas:
         with tempfile.TemporaryDirectory() as temporal:
             sellado = Path(temporal) / "instantanea"
             sellado.write_bytes(self._sellar(paquete))
-            for cuenta in self._cuentas.values():
+            for cuenta in self._cuentas:
                 if len(proveedores) >= PROVEEDORES:
                     break
                 if cuenta.proveedor in proveedores:
@@ -66,7 +66,7 @@ class Instantaneas:
         todas = await self._hechas.todas()
         viejas = set(sobrantes([n for n, _ in todas], self._reloj.ahora()))
         for nombre, donde in todas:
-            cuenta = self._cuentas.get(donde)
+            cuenta = por_nombre(self._cuentas, donde)
             if nombre not in viejas or cuenta is None:
                 continue
             try:
@@ -90,7 +90,7 @@ class Integridad:
         self._verificaciones = verificaciones
         self._almacen = almacen
         self._archivos = archivos
-        self._cuentas = {c.nombre: c for c in cuentas}
+        self._cuentas = cuentas
         self._reloj = reloj
         self._avisar = avisar
 
@@ -140,7 +140,8 @@ class Integridad:
         for otra in otras:
             if await self._almacen.estado_de_copia(otra) != "sana":
                 continue
-            cuenta = self._cuentas[mala.cuenta]
+            cuenta = por_nombre(self._cuentas, mala.cuenta)
+            assert cuenta is not None  # noqa: S101 - acaba de leer de ella
             try:
                 await cuenta.borrar(mala.objeto)
                 await self._verificaciones.quitar_copia(

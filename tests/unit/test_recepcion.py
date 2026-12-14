@@ -11,6 +11,7 @@ from rag.adaptadores.cifrado import CifradorAesGcm
 from rag.adaptadores.postgres.comunes import PERMISOS
 from rag.aplicacion import pantallas_conexion
 from rag.aplicacion.almacen import Almacen
+from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_pin import es_destructivo
@@ -43,7 +44,7 @@ _ids = itertools.count(1)
 
 
 class Escena:
-    def __init__(self, analiza: bool = False) -> None:
+    def __init__(self, analiza: bool = False, con_conexion: bool = False) -> None:
         self.canal = CanalFalso()
         self.directorio = DirectorioFalso()
         self.bandeja = BandejaDeEntradaFalsa()
@@ -91,6 +92,17 @@ class Escena:
                 self.administracion,
                 self.cuentas,
                 pines=self.pines,
+                conexion=(
+                    ConexionDeCuentas(
+                        None,  # type: ignore[arg-type]  # aquí solo se pide el enlace
+                        self.cuentas,
+                        self.reloj,
+                        "https://rag.test",
+                        None,  # type: ignore[arg-type]
+                    )
+                    if con_conexion
+                    else None
+                ),
             ),
         )
         pantallas.al_recibir = lambda: self.al_recibir.append("guardado")

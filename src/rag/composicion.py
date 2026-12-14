@@ -17,11 +17,13 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.cuentas_conectadas import CuentasConectadas
 from rag.adaptadores.documentos import Word
 from rag.adaptadores.extraccion import abrir_zip, extraer_texto
 from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
+from rag.adaptadores.pagina_de_cuentas import PaginaDeCuentas
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
@@ -56,6 +58,7 @@ from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
+from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.control import Control
 from rag.aplicacion.informador import Informador
 from rag.aplicacion.interprete import Interprete
@@ -121,7 +124,16 @@ async def cuentas_para_respaldo(
             Path(carpeta) / "rclone.conf",
         )
         if await configuracion.abrir_vigente():
-            yield cuentas_rclone(almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+            cuentas = cuentas_rclone(almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+            await CuentasConectadas(
+                database_url,
+                Boveda(almacen.clave_maestra),
+                almacen.rclone,
+                configuracion.ruta,
+                cuentas,
+                configuracion.guardar_si_cambio,
+            ).cargar()
+            yield cuentas
         else:
             yield cuentas_rclone(almacen, almacen.rclone_config)
 
@@ -333,6 +345,25 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
+    conectadas = CuentasConectadas(
+        url,
+        Boveda(datos.almacen.clave_maestra),
+        datos.almacen.rclone,
+        configuracion.ruta,
+        cuentas,
+        configuracion.guardar_si_cambio,
+    )
+    conexion = (
+        ConexionDeCuentas(
+            conectadas,
+            cuentas,
+            reloj,
+            datos.url_publica,
+            _aviso_a_la_administracion(canal, datos.admin),
+        )
+        if datos.url_publica
+        else None
+    )
     ventana = timedelta(minutes=datos.contexto_minutos)
     bandeja = BandejaPostgres(url, datos.almacen.copias, ventana)
     organizacion = OrganizacionPostgres(url, ventana)
@@ -418,6 +449,8 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             administracion,
             cuentas,
             pines=PinesPostgres(url),
+            conexion=conexion,
+            usado=repositorio.usado,
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
@@ -447,6 +480,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     async def ciclo_de_vida(_: Starlette) -> AsyncIterator[None]:
         try:
             await _preparar(configuracion, datos, url)
+            await conectadas.cargar()
         except Exception:
             registro.exception("credenciales_fallidas")
             raise ArranqueFallido("no se pudo preparar el almacén") from None
@@ -476,5 +510,5 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         comprobar_base,
         telegram=(secreto, atender),
         ciclo_de_vida=ciclo_de_vida,
-        externas=externas,
+        externas=[*externas, *(PaginaDeCuentas(conexion).rutas() if conexion else [])],
     )

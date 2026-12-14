@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from rag.aplicacion.almacen import Almacen, SinCopias
 from rag.puertos.archivos import RepositorioDeArchivos
-from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta, por_nombre
 from rag.puertos.mantenimiento import Ajuste, RepositorioDeMantenimiento
 from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.reloj import Reloj
@@ -30,7 +30,7 @@ class Mantenimiento:
         self._archivos = archivos
         self._papelera = papelera
         self._repositorio = repositorio
-        self._cuentas = {cuenta.nombre: cuenta for cuenta in cuentas}
+        self._cuentas = cuentas
         self._reloj = reloj
 
     async def depurar(self) -> int:
@@ -108,7 +108,7 @@ class Mantenimiento:
                 continue
             if not await self._repositorio.ajuste_vigente(ajuste.id):
                 return False
-            cuenta = self._cuentas.get(sobrante.cuenta)
+            cuenta = por_nombre(self._cuentas, sobrante.cuenta)
             if cuenta is None:
                 raise ErrorDeCuenta(f"cuenta desconocida: {sobrante.cuenta}")
             await cuenta.borrar(sobrante.objeto)  # primero la nube, después la fila
@@ -123,7 +123,7 @@ class Mantenimiento:
     async def _borrar_objetos(self, objetos: tuple[tuple[str, str], ...]) -> bool:
         completo = True
         for nombre, objeto in objetos:
-            cuenta = self._cuentas.get(nombre)
+            cuenta = por_nombre(self._cuentas, nombre)
             if cuenta is None:
                 registro.warning("depuracion_cuenta_desconocida", extra={"cuenta": nombre})
                 completo = False

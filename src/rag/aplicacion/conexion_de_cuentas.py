@@ -12,8 +12,15 @@ import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
-from rag.puertos.cuenta import Autorizador, Conector, CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.cuenta import (
+    Autorizador,
+    Conector,
+    CuentaDeAlmacen,
+    ErrorDeCuenta,
+    PermisoSinAplicacion,
+)
 from rag.puertos.reloj import Reloj
 
 # Una sola cuenta por proveedor: no se suman cupos con varias (soul, ADR-006).
@@ -29,6 +36,9 @@ VIGENCIA = timedelta(minutes=10)
 INTENTOS = 5
 LARGO = 200
 LARGO_DE_PERMISO = 8_000  # lo que imprime «rclone authorize»
+LARGO_DE_DIRECCION = 4_000
+# A donde vuelven las aplicaciones de escritorio: no carga, se copia de la barra (ADR-054).
+VUELTA_LOCAL = "http://127.0.0.1:53682/"
 
 
 @dataclass
@@ -41,6 +51,8 @@ class _Enlace:
     cliente: str = ""
     secreto: str = ""
     renueva: bool = False  # cambia las claves de una ya conectada
+    vuelta: str = ""
+    con_rclone: bool = False  # el permiso lo está esperando rclone
 
 
 def _huella(ficha: str) -> str:
@@ -81,7 +93,9 @@ class ConexionDeCuentas:
         base: str,
         avisar: Callable[[str], Awaitable[None]],
         autorizador: Autorizador | None = None,
+        sin_aplicacion: PermisoSinAplicacion | None = None,
     ) -> None:
+        self._sin_aplicacion = sin_aplicacion
         self._autorizador = autorizador
         self._conector = conector
         self._cuentas = cuentas
@@ -175,8 +189,73 @@ class ConexionDeCuentas:
         """La dirección que se registra en la aplicación de Google o Box."""
         return f"{self._base}/cuenta/autorizado"
 
-    def autorizar(self, ficha: str, cliente: str, secreto: str) -> str | None:
-        """A dónde mandar el navegador; None si el enlace o los datos no sirven."""
+    def admite_sin_aplicacion(self, ficha: str) -> bool:
+        # Google no: la aplicación que trae rclone se queda sin cuota.
+        return self._sin_aplicacion is not None and self.pendiente(ficha) == "box"
+
+    async def pedir_sin_aplicacion(self, ficha: str) -> str | None:
+        """Dónde conceder el acceso a Box sin haber creado nada; None si no se pudo."""
+        async with self._turno:
+            enlace = self._vivo(ficha)
+            if enlace is None or self._sin_aplicacion is None or enlace.proveedor != "box":
+                return None
+            try:
+                direccion = await self._sin_aplicacion.pedir()
+            except ErrorDeCuenta:
+                return None
+            enlace.con_rclone, enlace.estado = True, ""
+            return direccion
+
+    async def pegar_direccion(self, ficha: str, pegada: str) -> str:
+        """«lista», «no» (no sirve), «otra» (hay que volver a empezar) o «vencido»."""
+        async with self._turno:
+            enlace = self._vivo(ficha)
+            if enlace is None:
+                return "vencido"
+            pegada = pegada.strip()
+            if len(pegada) > LARGO_DE_DIRECCION:
+                return "no"
+            datos = parse_qs(urlsplit(pegada).query)
+            codigo, estado = datos.get("code", [""])[0], datos.get("state", [""])[0]
+            if not codigo or not estado:
+                return "no"
+            enlace.intentos -= 1
+            try:
+                if enlace.con_rclone:
+                    enlace.con_rclone = False  # rclone atiende una sola vuelta
+                    cuenta = await self._unir_de_rclone(enlace, codigo, estado)
+                elif self.esperado(estado) is not None and enlace.vuelta == VUELTA_LOCAL:
+                    cuenta = await self._unir_autorizada(enlace, codigo)
+                else:
+                    return "no"
+            except ErrorDeCuenta:
+                return "otra"
+            self._enlace = None
+        await self._anunciar(enlace, cuenta)
+        return "lista"
+
+    async def _unir_de_rclone(self, enlace: _Enlace, codigo: str, estado: str) -> CuentaDeAlmacen:
+        assert self._sin_aplicacion is not None  # noqa: S101 - lo comprobó quien pidió
+        token = _permiso(await self._sin_aplicacion.entregar(codigo, estado))
+        if token is None:
+            raise ErrorDeCuenta("rclone no entregó un permiso")
+        return await self._unir(enlace, "", json.dumps({"token": token}))
+
+    async def _unir_autorizada(self, enlace: _Enlace, codigo: str) -> CuentaDeAlmacen:
+        assert self._autorizador is not None  # noqa: S101 - lo comprobó quien autorizó
+        token = await self._autorizador.canjear(
+            enlace.proveedor, enlace.cliente, enlace.secreto, codigo, enlace.vuelta
+        )
+        clave = json.dumps({"secreto": enlace.secreto, "token": token})
+        return await self._unir(enlace, enlace.cliente, clave)
+
+    def autorizar(
+        self, ficha: str, cliente: str, secreto: str, pegando: bool = False
+    ) -> str | None:
+        """A dónde mandar el navegador; None si el enlace o los datos no sirven.
+
+        Con `pegando` (credencial de escritorio) la vuelta se copia a mano.
+        """
         enlace = self._vivo(ficha)
         cliente, secreto = cliente.strip(), secreto.strip()
         if enlace is None or self._autorizador is None or enlace.proveedor not in CON_PERMISO:
@@ -185,25 +264,9 @@ class ConexionDeCuentas:
             return None
         estado = secrets.token_urlsafe(32)
         enlace.estado, enlace.cliente, enlace.secreto = _huella(estado), cliente, secreto
-        return self._autorizador.direccion(enlace.proveedor, cliente, self.vuelta, estado)
-
-    async def pegar(self, ficha: str, pegado: str) -> str:
-        """Box sin aplicación propia: el permiso se saca con rclone y se pega (ADR-052)."""
-        async with self._turno:
-            enlace = self._vivo(ficha)
-            if enlace is None:
-                return "vencido"
-            token = _permiso(pegado)
-            if enlace.proveedor != "box" or token is None:
-                return "no"
-            enlace.intentos -= 1
-            try:
-                cuenta = await self._unir(enlace, "", json.dumps({"token": token}))
-            except ErrorDeCuenta:
-                return "no"
-            self._enlace = None
-        await self._anunciar(enlace, cuenta)
-        return "lista"
+        enlace.vuelta = VUELTA_LOCAL if pegando else self.vuelta
+        enlace.con_rclone = False
+        return self._autorizador.direccion(enlace.proveedor, cliente, enlace.vuelta, estado)
 
     def esperado(self, estado: str) -> str | None:
         """El proveedor que se está autorizando con ese estado."""
@@ -221,16 +284,12 @@ class ConexionDeCuentas:
     async def volver(self, estado: str, codigo: str) -> str:
         """«lista», «no» o «vencido», como `conectar`."""
         async with self._turno:
-            enlace, autorizador = self._enlace, self._autorizador
-            if enlace is None or autorizador is None or self.esperado(estado) is None:
+            enlace = self._enlace
+            if enlace is None or self._autorizador is None or self.esperado(estado) is None:
                 return "vencido"
             enlace.intentos -= 1
             try:
-                token = await autorizador.canjear(
-                    enlace.proveedor, enlace.cliente, enlace.secreto, codigo, self.vuelta
-                )
-                clave = json.dumps({"secreto": enlace.secreto, "token": token})
-                cuenta = await self._unir(enlace, enlace.cliente, clave)
+                cuenta = await self._unir_autorizada(enlace, codigo)
             except ErrorDeCuenta:
                 return "no"
             self._enlace = None

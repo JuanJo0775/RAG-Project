@@ -57,3 +57,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-051](ADR-051-desconectar-una-nube.md) | Desconectar una nube desde el bot mudando antes sus archivos | Aceptado |
 | [ADR-052](ADR-052-todas-las-nubes-desde-el-bot.md) | Todas las nubes se conectan desde el bot, también en una instalación nueva | Aceptado |
 | [ADR-053](ADR-053-archivos-grandes.md) | Archivos de más de 20 MB por MTProto, y cómo los entiende la IA | Aceptado |
+| [ADR-054](ADR-054-conectar-sin-computador.md) | Box y Google se conectan desde el celular | Aceptado |

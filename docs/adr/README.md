@@ -47,3 +47,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-041](ADR-041-preguntar-lo-que-se-corrige.md) | Lo que se corrige seguido se pregunta antes de aplicarlo | Aceptado |
 | [ADR-042](ADR-042-papelera-de-archivos.md) | Borrar un archivo, con papelera de 7 días | Aceptado |
 | [ADR-043](ADR-043-renombrar-y-unir-temas.md) | Renombrar un tema, y unirlo con otro | Aceptado |
+| [ADR-044](ADR-044-mover-un-archivo.md) | Mover un archivo entre espacios | Aceptado |

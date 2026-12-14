@@ -140,3 +140,17 @@ def test_rqf73_lo_marcado_sensible_no_se_ofrece_fuera(base: str) -> None:
         assert len(await fuentes(persona, [archivo])) == 1
 
     ejecutar(caso())
+
+
+def test_rqf74_el_original_sabe_como_volver_a_pedirse(base: str) -> None:
+    async def caso() -> None:
+        persona = await _persona(base)
+        await _envio(base, persona, "plan.docx", _dato("2026-08-15"))
+        catalogo = CatalogoPostgres(base)
+        [guardado] = await catalogo.listar(persona)
+        original = await catalogo.original(persona, guardado.archivo_id)
+        assert original is not None
+        adjunto, _ = original
+        assert (adjunto.tipo, adjunto.nombre) == ("documento", "plan.docx")
+
+    ejecutar(caso())

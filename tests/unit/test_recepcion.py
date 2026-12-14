@@ -57,6 +57,7 @@ class Escena:
         self.despertares: list[str] = []
         self.pines = PinesFalso()
         self.almacen = Almacen(self.cuentas, CifradorAesGcm(bytes(32)), self.repositorio)
+        self.al_recibir: list[str] = []
         self.papelera = PapeleraFalsa(self.catalogo)
         self.temas = TemasFalso(self.catalogo)
         pantallas = Pantallas(
@@ -72,6 +73,7 @@ class Escena:
             pines=self.pines,
             papelera=self.papelera,
             temas=self.temas,
+            bandeja=self.bandeja,
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -84,6 +86,7 @@ class Escena:
                 pines=self.pines,
             ),
         )
+        pantallas.al_recibir = lambda: self.al_recibir.append("guardado")
         self.recepcion = Recepcion(
             self.directorio,
             self.bandeja,
@@ -839,3 +842,49 @@ def test_rqf72_este_espacio_reune_todo_lo_suyo() -> None:
     suyos = escena.canal.botones["200"]
     assert "esp:salir" in suyos and "pape:ver" in suyos
     assert not {"prop", "copias", "esp:vaciar", "esp:renombrar"} & set(suyos)
+
+
+def _con_destino(escena: Escena) -> tuple[UUID, UUID]:
+    """El administrador con un segundo espacio, y un archivo en el activo."""
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    escena.tocar(ADMIN, "esp:n:1000000000")
+    escena.enviar(ADMIN, "Estudio")
+    escena.tocar(ADMIN, "esp:ok")
+    persona = escena.directorio.personas[ADMIN]
+    primero, nuevo = [r.espacio_id for r in escena.espacios.todos[persona.usuario_id]]
+    escena.tocar(ADMIN, f"esp:act:{primero.hex}")
+    archivo = _muchos(escena, 1)[0].archivo_id
+    escena.catalogo.originales[archivo] = (Adjunto("documento", "ref-7", "doc0.pdf", 10), "nota")
+    return archivo, nuevo
+
+
+def test_rqf74_un_archivo_se_mueve_a_otro_espacio_y_el_de_origen_queda_en_papelera() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.tocar(ADMIN, f"ver:{archivo.hex}")
+    assert f"mov:{archivo.hex}" in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, f"mov:{archivo.hex}")
+    boton = f"mv:{archivo.hex}:{destino.hex[-8:]}"
+    assert boton in escena.canal.botones[ADMIN] and escena.papelera.borrados == {}
+    escena.tocar(ADMIN, boton)
+    assert archivo in escena.papelera.borrados and "Estudio" in escena.ultimo(ADMIN)
+    [(mensaje, admitidos)] = [v for v in escena.bandeja.recibidos.values() if v[1]]
+    assert (admitidos[0].referencia, mensaje.texto) == ("ref-7", "nota")
+    assert escena.al_recibir == ["guardado"]
+
+
+def test_rqf74_si_el_destino_no_lo_admite_no_se_mueve() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.bandeja.limites = Limites(1, 1, None, 50 * 1024 * 1024)
+    escena.tocar(ADMIN, f"mv:{archivo.hex}:{destino.hex[-8:]}")
+    assert escena.papelera.borrados == {} and "No se pudo mover" in escena.ultimo(ADMIN)
+
+
+def test_rqf74_lo_sensible_no_se_mueve() -> None:
+    escena = Escena()
+    archivo, destino = _con_destino(escena)
+    escena.catalogo.contenido[archivo] = Detalle("x", "y", False, True)
+    escena.tocar(ADMIN, f"mv:{archivo.hex}:{destino.hex[-8:]}")
+    assert escena.papelera.borrados == {} and "sensible" in escena.ultimo(ADMIN)

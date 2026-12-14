@@ -6,6 +6,7 @@ from uuid import UUID
 
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.consulta_de_datos import Afirmacion
+from rag.dominio.mensaje import Adjunto
 from rag.dominio.persona import Persona
 
 
@@ -18,6 +19,10 @@ class Catalogo(Protocol):
 
     async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
         """Por cada original, las entidades con que está relacionado."""
+        ...
+
+    async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
+        """Con qué se puede volver a pedir ese original al canal, y el texto que lo acompañaba."""
         ...
 
     async def marcar_sensible(self, persona: Persona, archivo_id: UUID, sensible: bool) -> bool:

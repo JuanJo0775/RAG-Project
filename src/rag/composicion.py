@@ -382,6 +382,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         pines=PinesPostgres(url),
         papelera=PapeleraPostgres(url),
         temas=TemasPostgres(url),
+        bandeja=bandeja,
         accesos=acceso_externo,
         lectura_externa=accesos_en_base,
         url_publica=datos.url_publica,
@@ -403,6 +404,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
     trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
+    pantallas.al_recibir = trabajador.despertar  # mover deja algo nuevo que guardar
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()
 

@@ -112,7 +112,8 @@ class PantallasDeConexion:
         if desde is None:
             texto = (
                 f"{titulo}\nTu chat de IA (Claude, ChatGPT u otro) podrá buscar y leer lo de "
-                "este espacio, sin cambiar nada. Lo sensible no se comparte.\nLo que lea pasa "
+                "este espacio. Si le pides un cambio solo lo propone: se hace cuando tú tocas Sí.\n"
+                "Lo sensible no se comparte. Lo que lea pasa "
                 "a la empresa de ese chat."
             )
             botones = ((Boton("🔑 Crear clave", "ia:crear"),), (_VOLVER,))

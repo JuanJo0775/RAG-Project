@@ -74,7 +74,9 @@ permiso se puede retirar en cualquier momento desde
 <h2>Inteligencia artificial</h2>
 <p>Para que puedas encontrar las cosas por lo que dicen, el sistema envía a la inteligencia
 artificial de Google (API de Gemini) las fotos, documentos, audios y notas que se le mandan:
-de ellos obtiene una descripción, un resumen o la transcripción. En el nivel gratuito,
+de ellos obtiene una descripción, un resumen o la transcripción. Un audio o una imagen de más
+de 20 MB se sube a Google para que los lea y se borra al terminar (Google los borra solo a las
+48 horas si algo falla). En el nivel gratuito,
 <strong>Google puede hacer que personas revisen lo enviado y usarlo para mejorar sus
 productos</strong>. No envíes aquí
 lo que no quieras que ocurra así.</p>

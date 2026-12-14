@@ -14,6 +14,7 @@ from xml.parsers import expat
 
 import docx
 import openpyxl  # type: ignore[import-untyped]
+import pypdf
 
 MAXIMO_DE_TEXTO = 200_000  # caracteres por archivo: la base gratuita no es infinita
 # Un Word o un Excel es un ZIP: poco en disco puede ser enorme al abrirlo (hay 512 MB).
@@ -22,7 +23,9 @@ TROZO = 65_536
 MAXIMO_DE_PARTES = 2000
 MAXIMO_DE_FILAS = 20_000  # entre todas las hojas o tablas, también las vacías
 MAXIMO_DE_COLUMNAS = 100
-MAXIMO_EN_UN_ZIP = 60 * 1024 * 1024  # de un ZIP se escribe a disco, no a memoria
+MAXIMO_EN_UN_ZIP = 250 * 1024 * 1024  # de un ZIP se escribe a disco, no a memoria
+MAXIMO_DE_PAGINAS = 2000
+MAXIMO_DE_TRAMOS = 15  # de un PDF escaneado: cada uno es una llamada del cupo diario
 MAXIMO_DE_ARCHIVOS_EN_ZIP = 100
 # Solo el nombre canónico, sin ceros delante: cada diapositiva tiene una única forma de llamarse.
 _DIAPOSITIVA = re.compile(r"ppt/slides/slide([1-9][0-9]{0,3})\.xml")
@@ -64,7 +67,8 @@ def _peso_real(archivo: BinaryIO, parte: zipfile.ZipInfo, tope: int) -> int:
     return peso
 
 
-def _comprobar_tamano(ruta: Path, tope: int = MAXIMO_DESCOMPRIMIDO) -> None:
+def _comprobar_tamano(ruta: Path, tope: int = MAXIMO_DESCOMPRIMIDO, medios: bool = True) -> None:
+    """Sin `medios`, las imágenes y vídeos no cuentan: es para quien no los abre."""
     with zipfile.ZipFile(ruta) as paquete:
         partes = paquete.infolist()
     # Entradas que comparten octetos harían descomprimir lo mismo miles de veces.
@@ -76,6 +80,8 @@ def _comprobar_tamano(ruta: Path, tope: int = MAXIMO_DESCOMPRIMIDO) -> None:
         with ruta.open("rb") as archivo:
             for parte in partes:
                 if parte.flag_bits & 1:  # con contraseña: no se va a abrir
+                    continue
+                if not medios and "/media/" in parte.filename:
                     continue
                 peso = _peso_real(archivo, parte, tope - total)
                 total += peso
@@ -159,7 +165,7 @@ def _xml(paquete: zipfile.ZipFile, nombre: str) -> list[str]:
 
 
 def _diapositivas(ruta: Path) -> Iterator[str]:
-    _comprobar_tamano(ruta)
+    _comprobar_tamano(ruta, medios=False)
     with zipfile.ZipFile(ruta) as paquete:
         nombres = set(paquete.namelist())
         # ponytail: por el número del archivo; el orden real está en presentation.xml
@@ -173,7 +179,14 @@ def _diapositivas(ruta: Path) -> Iterator[str]:
 
 
 def _word(ruta: Path) -> Iterator[str]:
-    _comprobar_tamano(ruta)
+    try:
+        _comprobar_tamano(ruta)
+    except DocumentoExcesivo:
+        # Pesa por sus imágenes: se lee solo el texto, sin cargarlas en memoria.
+        _comprobar_tamano(ruta, medios=False)
+        with zipfile.ZipFile(ruta) as paquete:
+            yield from _Diapositiva().leer(paquete.read("word/document.xml"))
+        return
     documento = docx.Document(str(ruta))
     yield from (p.text for p in documento.paragraphs if p.text.strip())
     filas = (fila for tabla in documento.tables for fila in tabla.rows)
@@ -184,7 +197,7 @@ def _word(ruta: Path) -> Iterator[str]:
 
 
 def _hoja(ruta: Path) -> Iterator[str]:
-    _comprobar_tamano(ruta)
+    _comprobar_tamano(ruta, medios=False)
     libro = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     try:
         quedan = MAXIMO_DE_FILAS
@@ -210,7 +223,54 @@ def _texto(ruta: Path) -> Iterator[str]:
         yield crudo.decode("latin-1")
 
 
+def _abrir_pdf(archivo: BinaryIO) -> pypdf.PdfReader:
+    lector = pypdf.PdfReader(archivo)  # con el archivo abierto no lo copia entero a memoria
+    if lector.is_encrypted and not lector.decrypt(""):
+        raise DocumentoExcesivo()
+    return lector
+
+
+def _pdf(ruta: Path) -> Iterator[str]:
+    with ruta.open("rb") as archivo:
+        lector = _abrir_pdf(archivo)
+        for numero, pagina in enumerate(islice(lector.pages, MAXIMO_DE_PAGINAS), 1):
+            texto = pagina.extract_text().strip()
+            lector.resolved_objects.clear()  # lo leído no se acumula: hay 512 MB
+            if texto:
+                yield f"[página {numero}] {texto}"
+
+
+def trocear_pdf(ruta: Path, carpeta: Path, tope: int) -> list[tuple[str, Path]]:
+    """Un PDF escaneado, en tramos de páginas que quepan en un pedido (ADR-053)."""
+    tramos: list[tuple[str, Path]] = []
+    with ruta.open("rb") as archivo:
+        lector = _abrir_pdf(archivo)
+        paginas = lector.pages
+        total = min(len(paginas), MAXIMO_DE_PAGINAS)
+        por_tramo = max(1, int(total * tope * 0.8 / ruta.stat().st_size))
+        desde = 0
+        while desde < total and len(tramos) < MAXIMO_DE_TRAMOS:
+            cuantas = min(por_tramo, total - desde)
+            destino = carpeta / f"tramo{len(tramos)}.pdf"
+            while True:
+                escritor = pypdf.PdfWriter()
+                for numero in range(desde, desde + cuantas):
+                    escritor.add_page(paginas[numero])
+                escritor.write(destino)
+                if destino.stat().st_size <= tope:
+                    tramos.append((f"páginas {desde + 1}-{desde + cuantas}", destino))
+                    break
+                destino.unlink()
+                if cuantas == 1:
+                    break  # una página que no cabe sola se salta
+                cuantas //= 2
+            desde += cuantas
+            lector.resolved_objects.clear()  # las imágenes ya escritas no se guardan
+    return tramos
+
+
 LECTORES = {
+    "pdf": _pdf,
     "word": _word,
     "hoja": _hoja,
     "texto": _texto,

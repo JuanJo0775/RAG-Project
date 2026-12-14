@@ -8,6 +8,7 @@ from rag.dominio.mensaje import Adjunto
 from rag.dominio.tipos import declarada
 
 LIMITE_DEL_CANAL = 20 * 1024 * 1024  # lo que deja descargar el servicio público del canal
+LIMITE_GRANDE = 200 * 1024 * 1024  # por MTProto (ADR-053); cabe en el objeto más chico, 250 MB
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class Limites:
     tipos: frozenset[str] | None  # None: todos
     tamano_max: int
     vaciando: bool = False  # el dueño lo está vaciando: por ahora no entra nada
+    canal_max: int = LIMITE_DEL_CANAL  # hasta dónde sabe bajar el canal
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,7 @@ def _motivo(
     categoria = declarada(adjunto.tipo, adjunto.nombre)
     if categoria == "video":
         return "video"
-    if adjunto.tamano > min(limites.tamano_max, LIMITE_DEL_CANAL):
+    if adjunto.tamano > min(limites.tamano_max, limites.canal_max):
         return "tamano"
     if limites.tipos is not None and categoria not in limites.tipos:
         return "tipo"

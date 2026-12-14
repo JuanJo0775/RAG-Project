@@ -88,11 +88,16 @@ después de la depuración; las filas del espacio ya no existen en la base.
 
 - **Desconectar una nube** borra los respaldos de la base que haya en ella y no retira el permiso
   que se le dio: eso se hace en la web del proveedor.
-- **Archivos de hasta 20 MB:** es el máximo que Telegram deja bajar a un bot; por eso ningún
-  usuario puede tener un tope de archivo por encima de 20 MB, aunque Control ofrezca 50 MB.
+- **Archivos grandes:** sin más configuración el tope es 20 MB, lo que Telegram deja bajar a un
+  bot. Con `RAG_TELEGRAM_API_ID` y `RAG_TELEGRAM_API_HASH` sube a 200 MB (ADR-053). Se sacan una
+  sola vez en https://my.telegram.org → *API development tools*, con el número de cualquiera de
+  tus cuentas; se pegan en Render como secretas, nunca en un chat ni en el repositorio.
+- Las copias en el canal de Telegram siguen siendo de hasta 20 MB.
+- Cada archivo grande gasta tráfico de salida de Render (se sube a la nube) y ocupa su disco
+  temporal mientras se guarda.
 - Duerme tras 15 minutos sin tráfico y despierta en ~1 minuto: si hace falta, un monitor externo
   que consulte `/salud` cada 10 minutos lo mantiene despierto.
-- Si hacen falta archivos más grandes, OCR o transcripción local, se pasa a una máquina propia.
+- Si hacen falta archivos de más de 200 MB o transcripción local, se pasa a una máquina propia.
 
 **Koofr** se conecta desde el bot (Control → Nubes), sin tocar Render (ADR-049).
 **Telegram** se enlaza igual, con un canal privado y un código; solo guarda segundas copias (ADR-050).

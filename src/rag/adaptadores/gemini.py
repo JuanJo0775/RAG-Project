@@ -3,14 +3,19 @@
 import asyncio
 import base64
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 import httpx
 
-from rag.puertos.ia import ErrorDeIA, Respuesta
+from rag.puertos.ia import ErrorDeIA, Respuesta, Subido
 
-BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+API = "https://generativelanguage.googleapis.com/v1beta"
+BASE = f"{API}/models"
+SUBIDA = "https://generativelanguage.googleapis.com/upload/v1beta/files"
+CONSULTAS_DE_ESTADO = 120  # cuántas veces se mira si lo subido ya se puede leer
 ESPERA_S = 180.0
 LOTE_DE_VECTORES = 100  # lo que admite una llamada
 MODELO_DE_VECTORES = "gemini-embedding-001"
@@ -21,15 +26,23 @@ TEMPORALES = {401, 403, 404, 408, 409, 429}
 
 
 class IAGemini:
-    def __init__(self, clave: str, cliente: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        clave: str,
+        cliente: httpx.AsyncClient | None = None,
+        espera_de_estado_s: float = 5,
+    ) -> None:
+        self._espera = espera_de_estado_s
         self._clave = clave
         self._cliente = cliente or httpx.AsyncClient(timeout=ESPERA_S)
 
     async def generar(
-        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+        self, instruccion: str, modelo: str, datos: bytes | Subido = b"", mime: str = ""
     ) -> Respuesta:
         partes: list[dict[str, object]] = [{"text": instruccion}]
-        if datos:
+        if isinstance(datos, Subido):
+            partes.append({"file_data": {"mime_type": mime, "file_uri": datos.uri}})
+        elif datos:
             codificado = await asyncio.to_thread(lambda: base64.b64encode(datos).decode())
             partes.append({"inline_data": {"mime_type": mime, "data": codificado}})
         cuerpo: dict[str, object] = {
@@ -37,6 +50,45 @@ class IAGemini:
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
         }
         return _leer(await self._pedir(f"{modelo}:generateContent", cuerpo))
+
+    async def subir(self, ruta: Path, mime: str) -> Subido:
+        """Para lo que no cabe en el pedido: se sube por partes y se espera a que esté listo."""
+        tamano = ruta.stat().st_size
+        cabeceras = {
+            "X-Goog-Upload-Protocol": "resumable",
+            "X-Goog-Upload-Command": "start",
+            "X-Goog-Upload-Header-Content-Length": str(tamano),
+            "X-Goog-Upload-Header-Content-Type": mime,
+        }
+        try:
+            inicio = await self._llamar(
+                "POST", SUBIDA, headers=cabeceras, json={"file": {"display_name": "rag"}}
+            )
+            envio = {
+                "Content-Length": str(tamano),
+                "X-Goog-Upload-Offset": "0",
+                "X-Goog-Upload-Command": "upload, finalize",
+            }
+            destino = inicio.headers["x-goog-upload-url"]
+            fin = await self._llamar("POST", destino, headers=envio, content=_trozos(ruta))
+            ficha = fin.json()["file"]
+            for _ in range(CONSULTAS_DE_ESTADO):
+                if ficha["state"] != "PROCESSING":
+                    break
+                await asyncio.sleep(self._espera)
+                ficha = (await self._llamar("GET", f"{API}/{ficha['name']}")).json()
+            subido = Subido(str(ficha["name"]), str(ficha["uri"]))
+            estado = ficha["state"]
+        except LookupError, TypeError, ValueError:
+            raise ErrorDeIA("subida sin respuesta", temporal=False) from None
+        if estado != "ACTIVE":
+            with suppress(ErrorDeIA):
+                await self.olvidar(subido)
+            raise ErrorDeIA("el archivo subido no quedó listo", temporal=estado == "PROCESSING")
+        return subido
+
+    async def olvidar(self, subido: Subido) -> None:
+        await self._llamar("DELETE", f"{API}/{subido.nombre}")
 
     async def vectorizar(self, texto: str, tarea: str) -> list[float]:
         cuerpo = _pedido_de_vector(texto, tarea)
@@ -65,12 +117,18 @@ class IAGemini:
         return vectores
 
     async def _pedir(self, ruta: str, cuerpo: dict[str, object]) -> httpx.Response:
+        return await self._llamar("POST", f"{BASE}/{ruta}", json=cuerpo)
+
+    async def _llamar(
+        self, metodo: str, url: str, headers: dict[str, str] | None = None, **datos: Any
+    ) -> httpx.Response:
         try:
-            respuesta = await self._cliente.post(
-                f"{BASE}/{ruta}",
-                headers={"x-goog-api-key": self._clave},
-                json=cuerpo,
+            respuesta = await self._cliente.request(
+                metodo,
+                url,
+                headers={"x-goog-api-key": self._clave, **(headers or {})},
                 timeout=ESPERA_S,
+                **datos,
             )
         except httpx.HTTPError as error:
             raise ErrorDeIA(type(error).__name__, temporal=True) from None
@@ -82,6 +140,12 @@ class IAGemini:
 
     async def cerrar(self) -> None:
         await self._cliente.aclose()
+
+
+async def _trozos(ruta: Path) -> AsyncIterator[bytes]:
+    with ruta.open("rb") as archivo:
+        while trozo := await asyncio.to_thread(archivo.read, 1024 * 1024):
+            yield trozo
 
 
 def _leer(respuesta: httpx.Response) -> Respuesta:

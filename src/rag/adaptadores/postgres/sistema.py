@@ -113,7 +113,7 @@ async def tomar_tarea(url: str, ahora: datetime) -> tuple[Any, ...] | None:
         " WHERE t.id = elegida.id AND r.id = t.recepcion_id AND e.id = t.espacio_id"
         " RETURNING t.id, t.espacio_id, r.conversacion, r.usuario_id, t.adjunto, t.intentos,"
         " coalesce(t.tanda_id, t.id), t.copias,"
-        " least(coalesce(e.tamano_max, 52428800), coalesce(u.tamano_max, 52428800))",
+        " least(coalesce(e.tamano_max, 209715200), coalesce(u.tamano_max, 209715200))",
         (ahora, ahora, ahora + BLOQUEO_DE_TAREA),
     )
 

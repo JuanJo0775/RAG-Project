@@ -49,6 +49,8 @@ class AjustesRecepcion:
     url_publica: str | None
     ia: AjustesIA | None = None  # sin clave no se analiza nada
     contexto_minutos: int = 5  # sin envíos, se organiza lo recibido (AC-14)
+    # Para archivos de más de 20 MB (ADR-053): el api_id y el api_hash de my.telegram.org.
+    api_de_telegram: tuple[int, str] | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,18 @@ def _minutos(entorno: Mapping[str, str]) -> int:
     return int(texto)
 
 
+def _api_de_telegram(entorno: Mapping[str, str]) -> tuple[int, str] | None:
+    numero = (entorno.get("RAG_TELEGRAM_API_ID") or "").strip()
+    huella = (entorno.get("RAG_TELEGRAM_API_HASH") or "").strip()
+    if not numero and not huella:
+        return None
+    if not numero.isdecimal() or not huella:
+        raise ErrorDeConfiguracion(
+            "RAG_TELEGRAM_API_ID y RAG_TELEGRAM_API_HASH van juntas, como salen en my.telegram.org"
+        )
+    return int(numero), huella
+
+
 def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
     token = entorno.get("RAG_TELEGRAM_TOKEN")
     if not token:
@@ -176,6 +190,7 @@ def _recepcion(entorno: Mapping[str, str]) -> AjustesRecepcion | None:
         url_publica=url.rstrip("/") if url else None,
         ia=_ia(entorno),
         contexto_minutos=_minutos(entorno),
+        api_de_telegram=_api_de_telegram(entorno),
     )
 
 

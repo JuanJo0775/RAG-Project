@@ -47,6 +47,7 @@ class RelojFalso:
 
 class CanalFalso:
     def __init__(self) -> None:
+        self.maximo_de_entrada = 20 * 1024 * 1024
         self.enviados: list[tuple[str, str]] = []
         self.botones: dict[str, list[str]] = {}
         self.menus: dict[str, list[str]] = {}

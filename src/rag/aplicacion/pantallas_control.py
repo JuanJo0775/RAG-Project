@@ -9,7 +9,7 @@ from uuid import UUID
 from rag.aplicacion.conexion_de_cuentas import PROVEEDORES, ConexionDeCuentas
 from rag.aplicacion.respuesta import responder
 from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
-from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
+from rag.dominio.cuota import gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.formato import esc
 from rag.dominio.mensaje import Boton, Filas, Mensaje
@@ -31,7 +31,7 @@ LIMITES: dict[str, tuple[str, str, tuple[int, ...], Callable[[int], str]]] = {
     "m": (
         "tamano_max",
         "📎 Archivo más grande",
-        (5 * MB, 10 * MB, 20 * MB, 50 * MB),
+        (10 * MB, 20 * MB, 50 * MB, 200 * MB),
         lambda v: f"{v // MB} MB",
     ),
 }
@@ -238,7 +238,9 @@ class PantallasDeControl:
         if not valor:
             botones = tuple(Boton(mostrar(v), f"ctl:{letra}:{hexa}:{v}") for v in ofrecidos)
             nota = (
-                f" (Telegram solo deja pasar {LIMITE_DEL_CANAL // MB} MB)" if letra == "m" else ""
+                f" (hoy pueden llegar hasta {self._canal.maximo_de_entrada // MB} MB)"
+                if letra == "m"
+                else ""
             )
             await self._decir(
                 mensaje,

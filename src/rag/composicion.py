@@ -21,7 +21,7 @@ from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
 from rag.adaptadores.cuenta_telegram import CuentaTelegram
 from rag.adaptadores.cuentas_conectadas import CuentasConectadas
 from rag.adaptadores.documentos import Word
-from rag.adaptadores.extraccion import abrir_zip, extraer_texto
+from rag.adaptadores.extraccion import abrir_zip, extraer_texto, trocear_pdf
 from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
@@ -64,6 +64,7 @@ from rag.adaptadores.telegram import (
     secreto_de_webhook,
     traducir,
 )
+from rag.adaptadores.telegram_grande import TelegramGrande
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen
@@ -194,6 +195,7 @@ def _analisis(
         abrir_zip,
         datos.ia.modelo,
         datos.ia.verificador,
+        trocear_pdf,
     )
     propia = IAGemini(datos.ia.organizar, cliente)
     de_fondo = IAContada(propia, presupuesto, detiene=True)
@@ -354,6 +356,12 @@ def _al_conectar(
         conexion.al_conectar = al_conectar
 
 
+def _canal_de_telegram(datos: AjustesRecepcion, cliente: httpx.AsyncClient | None) -> CanalTelegram:
+    api = datos.api_de_telegram
+    grandes = TelegramGrande(datos.token, *api) if api else None
+    return CanalTelegram(datos.token, cliente, grandes)
+
+
 async def _del_enlace(
     conexion: ConexionDeCuentas | None,
     canal: CanalTelegram,
@@ -408,7 +416,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         *cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
     ]
     reloj = RelojSistema()
-    canal = CanalTelegram(datos.token, cliente)
+    canal = _canal_de_telegram(datos, cliente)
     conectadas = CuentasConectadas(
         url,
         Boveda(datos.almacen.clave_maestra),
@@ -434,7 +442,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         else None
     )
     ventana = timedelta(minutes=datos.contexto_minutos)
-    bandeja = BandejaPostgres(url, datos.almacen.copias, ventana)
+    bandeja = BandejaPostgres(url, datos.almacen.copias, ventana, canal.maximo_de_entrada)
     organizacion = OrganizacionPostgres(url, ventana)
     repositorio = RepositorioPostgres(url)
     almacen = Almacen(

@@ -7,10 +7,12 @@ import math
 import re
 import struct
 import wave
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from itertools import pairwise
+from mmap import ACCESS_READ, mmap
 from pathlib import Path
 
 from rag.dominio.archivo import categoria
@@ -51,16 +53,16 @@ def _wav(ruta: Path) -> float | None:
     return None
 
 
-def _ogg(datos: bytes) -> float | None:
+def _ogg(datos: mmap) -> float | None:
     """La última página dice cuántas muestras van; Opus siempre cuenta a 48 kHz."""
     ultima = datos.rfind(b"OggS")
-    if ultima < 0 or ultima + 14 > len(datos) or b"OpusHead" not in datos[:200]:
+    if ultima < 0 or ultima + 14 > len(datos) or datos[:200].find(b"OpusHead") < 0:
         return None
     muestras = struct.unpack_from("<q", datos, ultima + 6)[0]
     return muestras / 48000 if muestras > 0 else None
 
 
-def _m4a(datos: bytes) -> float | None:
+def _m4a(datos: mmap) -> float | None:
     inicio = datos.find(b"mvhd")
     if inicio < 0 or inicio + 36 > len(datos):
         return None
@@ -77,10 +79,16 @@ def duracion_de(ruta: Path) -> float | None:
     if cabecera[:4] == b"RIFF" and cabecera[8:12] == b"WAVE":
         return _wav(ruta)
     if cabecera[:4] == b"OggS":
-        return _ogg(ruta.read_bytes())
+        return _sin_copiar(ruta, _ogg)
     if cabecera[4:8] == b"ftyp":
-        return _m4a(ruta.read_bytes())
+        return _sin_copiar(ruta, _m4a)
     return None
+
+
+def _sin_copiar(ruta: Path, leer: Callable[[mmap], float | None]) -> float | None:
+    """Un audio largo no se carga entero en memoria."""
+    with ruta.open("rb") as archivo, mmap(archivo.fileno(), 0, access=ACCESS_READ) as datos:
+        return leer(datos)
 
 
 @dataclass(frozen=True)

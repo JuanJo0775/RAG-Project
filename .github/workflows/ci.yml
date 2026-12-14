@@ -45,7 +45,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
-      - run: uv sync --locked --no-build --no-install-project
+      # Nada se compila, salvo pyaes (de Telethon), que no publica paquete armado.
+      - run: |
+          uv sync --locked --no-build --no-install-project --no-install-package pyaes
+          uv sync --locked --no-install-project --inexact
       - name: rclone con huella fijada, para las pruebas del almacén
         run: |
           nombre=rclone-v1.76.0-linux-amd64

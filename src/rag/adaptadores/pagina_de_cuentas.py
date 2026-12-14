@@ -12,8 +12,8 @@ from rag.aplicacion.conexion_de_cuentas import CON_PERMISO, PROVEEDORES, Conexio
 # proveedor -> (ayuda, rótulo de la clave)
 FORMULARIOS = {
     "koofr": (
-        "Usa una <b>contraseña de aplicación</b>, no la de tu cuenta: en Koofr, "
-        "Preferences → Password → App passwords.",
+        "Usa una <b>contraseña de aplicación</b>, no la de tu cuenta: entra en app.koofr.net, "
+        "abre Preferences → Password y, en App passwords, genera una nueva.",
         "Contraseña de aplicación",
     ),
     "mega": (
@@ -24,13 +24,23 @@ FORMULARIOS = {
 }
 # Lo que la persona hace una vez en la web del proveedor
 APLICACIONES = {
-    "google": "En console.cloud.google.com: activa la API de Google Drive, crea un cliente OAuth "
-    "de tipo <b>Aplicación web</b> y publica la aplicación (en modo de prueba el permiso vence a "
-    "los 7 días).",
-    "box": "En app.box.com/developers/console: crea una aplicación con <b>OAuth 2.0</b> y permiso "
-    "para leer y escribir archivos.",
+    "google": "En console.cloud.google.com, en orden: 1) crea un proyecto y activa la "
+    "<b>Google Drive API</b>; 2) configura la pantalla de consentimiento (externa) y "
+    "<b>publícala</b>: en modo de prueba el permiso vence a los 7 días; 3) en Credenciales crea "
+    "un <b>ID de cliente de OAuth</b> de tipo <b>Aplicación web</b> y pega abajo, en «URI de "
+    "redireccionamiento autorizados», la dirección de vuelta; 4) copia aquí su ID y su secreto. "
+    "Si Google avisa que la aplicación no está verificada, es la tuya: entra en Configuración "
+    "avanzada y continúa.",
+    "box": "En app.box.com/developers/console, en orden: 1) crea una aplicación propia "
+    "(<i>Custom App</i>) con <b>autenticación de usuario (OAuth 2.0)</b>; 2) en la pestaña "
+    "<i>Configuration</i> pega la dirección de vuelta y marca el permiso de leer <b>y "
+    "escribir</b> archivos; 3) toca <b>Save Changes</b>; 4) copia aquí el Client ID y el Client "
+    "Secret (Box puede pedir verificación en dos pasos para mostrarlo).",
 }
-VENCIDO = "<p>El enlace venció o ya se usó. Pide otro en el bot: Control → Nubes.</p>"
+VENCIDO = (
+    "<p>El enlace venció o ya se usó. Si acabas de conectarla, ya quedó: míralo en el bot. "
+    "Si no, pide otro en Control → Nubes.</p>"
+)
 LISTA = "<p>Quedó conectada tu cuenta de {}. Puedes cerrar esta página.</p>"
 
 

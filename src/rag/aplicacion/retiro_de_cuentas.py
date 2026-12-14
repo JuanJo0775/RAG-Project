@@ -26,7 +26,8 @@ class RetiroDeCuentas:
         self._estado = estado
         self._avisar = avisar
         self._atascadas: set[str] = set()  # ya avisadas, para no repetir en cada ciclo
-        self._turno = asyncio.Lock()
+        self._turno = asyncio.Lock()  # una mudanza a la vez
+        self._marcando = asyncio.Lock()  # aparte: pedir o cancelar no esperan a que termine
         self.al_pedir: Callable[[], None] = lambda: None
 
     async def motivo(self, nombre: str) -> str | None:
@@ -36,13 +37,18 @@ class RetiroDeCuentas:
             return "Esa nube no está conectada."
         if cuenta.saliendo:
             return "Ya se está desconectando."
-        if not await self._repositorio.pendientes(nombre):
+        # La de solo respaldo nunca tiene la única copia: siempre se puede quitar.
+        if cuenta.solo_respaldo or not await self._repositorio.pendientes(nombre):
             return None
+        mayor = await self._repositorio.mayor(nombre)
         resto = [c for c in self._cuentas if c is not cuenta and not c.saliendo]
-        nubes = [c for c in resto if not c.solo_respaldo]
-        if not nubes:
+        utiles = [c for c in resto if c.maximo_objeto >= mayor]
+        nubes = [c for c in utiles if not c.solo_respaldo]
+        if not any(not c.solo_respaldo for c in resto):
             return "Es la única nube y tiene archivos. Conecta otra antes."
-        if len({c.proveedor for c in resto}) < await self._repositorio.copias_por_archivo():
+        if not nubes:
+            return "Sus archivos más grandes no caben en las otras nubes. Conecta otra antes."
+        if len({c.proveedor for c in utiles}) < await self._repositorio.copias_por_archivo():
             return "Hay archivos con doble copia: hacen falta dos nubes distintas además de esta."
         usado = await self._repositorio.usado()
         libre = sum(max(c.capacidad - usado.get(c.nombre, 0), 0) for c in nubes)
@@ -52,7 +58,7 @@ class RetiroDeCuentas:
 
     async def pedir(self, nombre: str) -> str | None:
         """La deja saliendo; devuelve el motivo si no se puede."""
-        async with self._turno:
+        async with self._marcando:
             if motivo := await self.motivo(nombre):
                 return motivo
             cuenta = por_nombre(self._cuentas, nombre)
@@ -61,6 +67,17 @@ class RetiroDeCuentas:
             cuenta.saliendo = True
         self.al_pedir()
         return None
+
+    async def cancelar(self, nombre: str) -> bool:
+        """Deja de salir: lo ya mudado se queda donde está y la nube vuelve a recibir."""
+        async with self._marcando:
+            cuenta = por_nombre(self._cuentas, nombre)
+            if cuenta is None or not cuenta.saliendo:
+                return False
+            await self._estado.cancelar(nombre)
+            cuenta.saliendo = False
+            self._atascadas.discard(nombre)
+        return True
 
     async def avanzar(self) -> bool:
         """Muda lo que pueda; True si alguna sigue esperando."""
@@ -71,24 +88,34 @@ class RetiroDeCuentas:
         return pendiente
 
     async def _vaciar(self, cuenta: CuentaDeAlmacen) -> bool:
+        ocupada = self._almacen.en_curso(cuenta.nombre)  # antes de leer lo anotado
         for espacio_id, archivo_id in await self._repositorio.pendientes(cuenta.nombre):
+            if not cuenta.saliendo:  # se canceló
+                return True
             try:
                 vieja = await self._almacen.mudar(espacio_id, archivo_id, cuenta.nombre)
             except SinCopias:
                 registro.warning("archivo_sin_mudar", exc_info=True)
-                continue
+                vieja = None
+                if cuenta.solo_respaldo:
+                    vieja = await self._almacen.sobrante(espacio_id, archivo_id, cuenta.nombre)
             if vieja is None:
                 continue
             # Ya está verificada en otra: primero la fila, para no repetir la mudanza.
             await self._repositorio.quitar_copia(espacio_id, archivo_id, cuenta.nombre)
             await self._borrar(cuenta, vieja.objeto)
         quedan = len(await self._repositorio.pendientes(cuenta.nombre))
+        if not cuenta.saliendo:
+            return True
+        if ocupada and not quedan:
+            return False  # se vuelve en el siguiente ciclo, ya con su fila anotada
         if quedan:
             if cuenta.nombre not in self._atascadas:
                 self._atascadas.add(cuenta.nombre)
                 await self._avisar(
                     f"⚠️ Aún no puedo desconectar {cuenta.nombre}: {quedan} archivo(s) no caben "
-                    "o no se dejan leer. No se borra nada; lo sigo intentando."
+                    "o no se dejan leer. No se borra nada; lo sigo intentando. "
+                    "Puedes cancelarlo en Control → Nubes."
                 )
             return False
         for objeto in await self._repositorio.instantaneas(cuenta.nombre):

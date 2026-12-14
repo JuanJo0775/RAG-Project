@@ -12,7 +12,7 @@ from rag.adaptadores.postgres import sistema
 from rag.adaptadores.postgres.conexion import en_espacio
 from rag.adaptadores.postgres.organizacion import VENTANA, unir_a_contexto
 from rag.dominio.analisis import clase_de
-from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites, decidir, fisico
+from rag.dominio.cuota import LIMITE_DEL_CANAL, LIMITE_GRANDE, Limites, decidir, fisico
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import Persona
 from rag.dominio.tarea import Tanda, Tarea
@@ -40,7 +40,7 @@ async def _tanda_abierta(c: psycopg.AsyncConnection, espacio_id: UUID, conversac
     return nueva
 
 
-MAXIMO_POR_DEFECTO = 50 * 1024 * 1024
+MAXIMO_POR_DEFECTO = LIMITE_GRANDE
 
 
 def _restringir(*listas: list[str] | None) -> frozenset[str] | None:
@@ -95,8 +95,13 @@ async def _olvidar_nota(c: psycopg.AsyncConnection, tarea: Tarea) -> None:
 
 class BandejaPostgres:
     def __init__(
-        self, database_url: str, copias_por_defecto: int = 1, ventana: timedelta = VENTANA
+        self,
+        database_url: str,
+        copias_por_defecto: int = 1,
+        ventana: timedelta = VENTANA,
+        maximo_del_canal: int = LIMITE_DEL_CANAL,
     ) -> None:
+        self._maximo_del_canal = maximo_del_canal
         self._url = database_url
         self._copias = copias_por_defecto
         self._ventana = ventana
@@ -153,7 +158,7 @@ class BandejaPostgres:
                         limites.copias,
                     ),
                 )
-        maximo = min(limites.tamano_max, LIMITE_DEL_CANAL)
+        maximo = min(limites.tamano_max, self._maximo_del_canal)
         return Admision(
             True, tuple(admitidos), tuple(rechazos), ocupado, limites.tamano_bytes, maximo
         )
@@ -175,7 +180,7 @@ class BandejaPostgres:
             copias = 1
         tipos = _restringir(tipos_e, tipos_u)
         maximo = min(x for x in (maximo_e, maximo_u, MAXIMO_POR_DEFECTO) if x is not None)
-        return Limites(tamano, copias, tipos, maximo, bool(vaciando))
+        return Limites(tamano, copias, tipos, maximo, bool(vaciando), self._maximo_del_canal)
 
     async def tomar(self, ahora: datetime) -> Tarea | None:
         fila = await sistema.tomar_tarea(self._url, ahora)
@@ -201,7 +206,7 @@ class BandejaPostgres:
             intentos,
             tanda_id,
             copias,
-            min(maximo, LIMITE_DEL_CANAL),
+            min(maximo, self._maximo_del_canal),
         )
 
     async def terminar(self, tarea: Tarea, archivo_id: UUID) -> None:

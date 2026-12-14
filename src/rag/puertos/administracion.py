@@ -33,7 +33,7 @@ class ResumenUsuario:
     espacios: tuple[ResumenEspacioAjeno, ...]
     max_espacios: int = 2
     max_personas: int = 3
-    tamano_max: int = 52428800
+    tamano_max: int = 209715200
     permite_2_copias: bool = True
 
 

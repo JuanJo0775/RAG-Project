@@ -62,6 +62,7 @@ class PantallasDeEspacios:
         despertar: Callable[[], None] | None = None,
     ) -> None:
         self.al_estrenar: Callable[[Persona, Mensaje], Awaitable[None]] | None = None
+        self.hay_nube: Callable[[], bool] = lambda: True
         self._espacios = espacios
         self._despertar = despertar
         self._canal = canal
@@ -481,8 +482,12 @@ class PantallasDeEspacios:
         await self._canal.enviar(
             mensaje.conversacion,
             f"✅ Tu primer espacio {negrita(nombre)} está listo y tiene toda tu nube.\n{uso}"
-            "Envíame una foto, un documento o un audio y lo guardo ahí. "
-            "Con 📂 Espacios puedes crear más.",
+            + (
+                "Envíame una foto, un documento o un audio y lo guardo ahí. "
+                "Con 📂 Espacios puedes crear más."
+                if self.hay_nube()
+                else "Antes de enviarme archivos falta conectar una nube: 🛠 Control → ☁️ Nubes."
+            ),
             menu=menu_de(persona),
         )
         if self.al_estrenar:

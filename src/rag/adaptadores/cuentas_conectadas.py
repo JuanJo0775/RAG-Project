@@ -40,13 +40,20 @@ LIMITE_S = 90
 
 Correr = Callable[[list[str], str], Awaitable[str]]
 Telegram = Callable[[str, str], CuentaDeAlmacen]  # (nombre, chat)
+Muestra = Callable[[str], Awaitable[str | None]]  # un objeto que la cuenta ya guarda
 
 
 async def correr_rclone(orden: list[str], entrada: str = "") -> str:
     def ejecutar() -> str:
         try:
             hecho = subprocess.run(  # noqa: S603 - sin shell; los datos van por la entrada
-                orden, input=entrada, capture_output=True, text=True, timeout=LIMITE_S, check=False
+                orden,
+                input=entrada,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",  # en Windows, sin esto una ñ de la clave se estropea
+                timeout=LIMITE_S,
+                check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ErrorDeCuenta("rclone no terminó") from error
@@ -94,6 +101,7 @@ class CuentasConectadas:
         al_terminar: Callable[[], Awaitable[None]],
         correr: Correr = correr_rclone,
         telegram: Telegram | None = None,
+        muestra: Muestra | None = None,
     ) -> None:
         self._url = database_url
         self._boveda = boveda
@@ -104,6 +112,9 @@ class CuentasConectadas:
         self._correr = correr
         self._telegram = telegram
         self._tokens: dict[str, str] = {}
+        self._muestra = muestra
+        # La lista y el retiro se leen, cambian y reescriben enteros: de a uno.
+        self._cerrojo = asyncio.Lock()
 
     async def _leer(self) -> list[dict[str, Any]]:
         fila = await sistema.leer_credencial(self._url, NOMBRE)
@@ -131,13 +142,13 @@ class CuentasConectadas:
             token = _token_en(self._config, nombre)
             if not token or self._tokens.get(nombre) == token:
                 return
-            guardadas = await self._leer()
-            for datos in guardadas:
-                if datos["nombre"] == nombre and "token" in datos:
-                    datos["token"] = token
-                    sellado = self._boveda.sellar(json.dumps(guardadas).encode())
-                    await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
-                    self._tokens[nombre] = token
+            async with self._cerrojo:
+                guardadas = await self._leer()
+                for datos in guardadas:
+                    if datos["nombre"] == nombre and "token" in datos:
+                        datos["token"] = token
+                        await self._guardar_lista(guardadas)
+                        self._tokens[nombre] = token
 
         return terminar
 
@@ -167,6 +178,8 @@ class CuentasConectadas:
         # Antes de sumar: una quitada no debe ocupar el sitio de la que se conectó después.
         self._cuentas[:] = [c for c in self._cuentas if c.nombre not in estado["retiradas"]]
         for datos in await self._leer():
+            if datos["nombre"] in estado["retiradas"]:
+                continue
             if datos["proveedor"] == "telegram":
                 self._sumar_canal(datos)
             else:
@@ -184,20 +197,38 @@ class CuentasConectadas:
         sellado = self._boveda.sellar(json.dumps(estado).encode())
         await sistema.guardar_credencial(self._url, RETIRO, sellado, "")
 
+    async def _guardar_lista(self, cuentas: list[dict[str, Any]]) -> None:
+        sellado = self._boveda.sellar(json.dumps(cuentas).encode())
+        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+
     async def marcar_saliente(self, nombre: str) -> None:
-        estado = await self._retiro()
-        estado["saliendo"] = sorted({*estado["saliendo"], nombre})
-        await self._guardar_retiro(estado)
+        async with self._cerrojo:
+            estado = await self._retiro()
+            estado["saliendo"] = sorted({*estado["saliendo"], nombre})
+            await self._guardar_retiro(estado)
+
+    async def cancelar(self, nombre: str) -> None:
+        async with self._cerrojo:
+            estado = await self._retiro()
+            estado["saliendo"] = [n for n in estado["saliendo"] if n != nombre]
+            await self._guardar_retiro(estado)
 
     async def retirar(self, nombre: str) -> None:
-        """No vuelve al reiniciar, venga de RAG_CUENTAS o del bot."""
-        otras = [c for c in await self._leer() if c["nombre"] != nombre]
-        sellado = self._boveda.sellar(json.dumps(otras).encode())
-        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
-        estado = await self._retiro()
-        estado["saliendo"] = [n for n in estado["saliendo"] if n != nombre]
-        estado["retiradas"] = sorted({*estado["retiradas"], nombre})
-        await self._guardar_retiro(estado)
+        """No vuelve al reiniciar, venga de RAG_CUENTAS o del bot; sus claves no se quedan."""
+        async with self._cerrojo:
+            await self._guardar_lista([c for c in await self._leer() if c["nombre"] != nombre])
+            estado = await self._retiro()
+            estado["saliendo"] = [n for n in estado["saliendo"] if n != nombre]
+            estado["retiradas"] = sorted({*estado["retiradas"], nombre})
+            await self._guardar_retiro(estado)
+        self._borrar_seccion(nombre)
+        await self._al_terminar()
+
+    def _borrar_seccion(self, nombre: str) -> None:
+        texto = self._config.read_text(encoding="utf-8")
+        if actual := _bloque(texto, nombre):
+            resto = texto[: actual.start()] + texto[actual.end() :]
+            self._config.write_text(resto, encoding="utf-8")
 
     async def _volver(self, nombre: str) -> None:
         """Se conecta otra vez una que se había quitado."""
@@ -207,9 +238,10 @@ class CuentasConectadas:
             await self._guardar_retiro(estado)
 
     async def _guardar(self, datos: dict[str, Any]) -> None:
-        otras = [c for c in await self._leer() if c["proveedor"] != datos["proveedor"]]
-        sellado = self._boveda.sellar(json.dumps([*otras, datos]).encode())
-        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+        async with self._cerrojo:
+            otras = [c for c in await self._leer() if c["proveedor"] != datos["proveedor"]]
+            await self._guardar_lista([*otras, datos])
+            await self._volver(datos["nombre"])
 
     async def _conectar_canal(self, chat: str) -> CuentaDeAlmacen:
         """Sube, baja, compara y borra un archivo de prueba antes de darlo por bueno."""
@@ -227,7 +259,6 @@ class CuentasConectadas:
         if not igual:
             raise ErrorDeCuenta("el canal devolvió algo distinto")
         await self._guardar({"nombre": cuenta.nombre, "proveedor": "telegram", "chat": chat})
-        await self._volver(cuenta.nombre)
         self._cuentas.append(cuenta)
         return cuenta
 
@@ -261,18 +292,51 @@ class CuentasConectadas:
         if proveedor == "telegram":
             return await self._conectar_canal(usuario)
         nombre = NOMBRES.get(proveedor, f"rag-{proveedor}")
+        datos = await self._datos(nombre, proveedor, usuario, clave)
+        total = await self._probar(datos)
+        datos["capacidad"] = total or CAPACIDAD_POR_DEFECTO[proveedor]
+        if maximo := MAXIMO_POR_OBJETO.get(proveedor):
+            datos["maximo"] = maximo
+        await self._guardar(datos)
+        cuenta = self._sumar(datos, nueva_clave=True)
+        await self._al_terminar()
+        return cuenta
+
+    async def _datos(self, nombre: str, proveedor: str, usuario: str, clave: str) -> dict[str, Any]:
         datos: dict[str, Any] = {"nombre": nombre, "proveedor": proveedor, "usuario": usuario}
         if proveedor in CON_PERMISO:
             datos.update(json.loads(clave))
         else:
             oculta = await self._correr([str(self._ejecutable), "obscure", "-"], clave)
             datos["clave"] = oculta.strip()
-        total = await self._probar(datos)
-        datos["capacidad"] = total or CAPACIDAD_POR_DEFECTO[proveedor]
-        if maximo := MAXIMO_POR_OBJETO.get(proveedor):
-            datos["maximo"] = maximo
+        return datos
+
+    async def renovar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        """Cambia las claves de una conectada; sus archivos y su nombre se quedan."""
+        cuenta = next((c for c in self._cuentas if c.proveedor == proveedor), None)
+        if cuenta is None or proveedor not in SECCIONES:
+            raise ErrorDeCuenta("no hay nada que renovar")
+        datos = await self._datos(cuenta.nombre, proveedor, usuario, clave)
+        await self._probar(datos)
+        await self._comprobar_que_es_la_misma(datos)
+        datos["capacidad"], datos["maximo"] = cuenta.capacidad, cuenta.maximo_objeto
+        self._tokens.pop(cuenta.nombre, None)
         await self._guardar(datos)
-        await self._volver(nombre)
         cuenta = self._sumar(datos, nueva_clave=True)
         await self._al_terminar()
         return cuenta
+
+    async def _comprobar_que_es_la_misma(self, datos: dict[str, Any]) -> None:
+        """Con otra cuenta del mismo proveedor, lo guardado dejaría de encontrarse."""
+        objeto = await self._muestra(datos["nombre"]) if self._muestra else None
+        if objeto is None:
+            return
+        with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
+            prueba = Path(carpeta) / "rclone.conf"
+            prueba.write_text(_seccion(datos), encoding="utf-8")
+            cuenta = self._cuenta_de_prueba(datos, prueba)
+            await cuenta.bajar(objeto, Path(carpeta) / "muestra")
+
+    def _cuenta_de_prueba(self, datos: dict[str, Any], config: Path) -> CuentaDeAlmacen:
+        nombre = datos["nombre"]
+        return CuentaRclone(nombre, datos["proveedor"], nombre, 0, 0, self._ejecutable, config)

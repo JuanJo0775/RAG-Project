@@ -45,3 +45,7 @@ class Conector(Protocol):
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         """Prueba las claves, guarda la cuenta y la suma al grupo; levanta ErrorDeCuenta."""
         ...
+
+    async def renovar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        """Cambia las claves de la ya conectada; levanta ErrorDeCuenta si es otra cuenta."""
+        ...

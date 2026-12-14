@@ -15,7 +15,7 @@ from rag.adaptadores.extraccion import abrir_zip
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.analisis import Analizador
 from rag.puertos.analisis import Trabajo
-from rag.puertos.ia import ErrorDeIA, Respuesta
+from rag.puertos.ia import ErrorDeIA, Respuesta, Subido
 from tests.unit.dobles import CuentaFalsa, RepositorioFalso
 from tests.unit.dobles_canal import CanalFalso, RelojFalso
 
@@ -100,9 +100,18 @@ class IAFalsa:
     def __init__(self, *respuestas: Respuesta | Exception) -> None:
         self.respuestas = list(respuestas)
         self.pedidos: list[tuple[str, str, str]] = []  # (modelo, mime, instrucción)
+        self.subidos: list[str] = []
+        self.olvidados = 0
+
+    async def subir(self, ruta: Path, mime: str) -> Subido:
+        self.subidos.append(mime)
+        return Subido("files/x", "https://g.test/files/x")
+
+    async def olvidar(self, subido: Subido) -> None:
+        self.olvidados += 1
 
     async def generar(
-        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+        self, instruccion: str, modelo: str, datos: bytes | Subido = b"", mime: str = ""
     ) -> Respuesta:
         self.pedidos.append((modelo, mime, instruccion))
         siguiente = self.respuestas.pop(0)
@@ -129,12 +138,26 @@ class Escena:
             self.ia,
             self.canal,
             self.reloj,
-            lambda clase, ruta: ruta.read_text(encoding="utf-8"),
+            self._extraer,
             abrir_zip,
             "ligero",
             "segundo",
+            self._trocear,
         )
+        self.leido: str | None = None  # lo que "lee" el lector; None: el archivo tal cual
+        self.tramos: list[tuple[str, bytes]] = []
         self.espacio = uuid7()
+
+    def _extraer(self, clase: str, ruta: Path) -> str:
+        return ruta.read_text(encoding="utf-8") if self.leido is None else self.leido
+
+    def _trocear(self, ruta: Path, carpeta: Path, tope: int) -> list[tuple[str, Path]]:
+        partes = []
+        for numero, (nombre, contenido) in enumerate(self.tramos):
+            parte = carpeta / f"tramo{numero}"
+            parte.write_bytes(contenido)
+            partes.append((nombre, parte))
+        return partes
 
     def poner(self, clase: str, nombre: str, contenido: bytes, tmp: Path, **cambios: Any) -> UUID:
         (tmp / "o").write_bytes(contenido)
@@ -349,3 +372,42 @@ def test_rqf07_un_texto_corto_es_su_propio_resumen_y_no_gasta_cupo(tmp_path: Pat
     escena.correr()
     assert escena.cola.guardados[corto][:2] == ("comprar tiza", "comprar tiza")
     assert escena.cola.guardados[largo][0] == "Largo" and len(escena.ia.pedidos) == 1
+
+
+def _grande(cabecera: bytes) -> bytes:
+    return cabecera + b"\0" * (21 * 1024 * 1024)
+
+
+def test_rqf84_un_audio_grande_se_sube_en_vez_de_omitirlo_y_luego_se_borra_alla(
+    tmp_path: Path,
+) -> None:
+    escena = Escena(_segmentos())
+    audio = escena.poner("audio", "largo.mp3", _grande(b"ID3"), tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[audio][1].startswith("[00:00] la reunión")
+    assert escena.ia.subidos == ["audio/mp3"] and escena.ia.olvidados == 1
+    assert not escena.cola.cerrados
+
+
+def test_rqf84_un_pdf_grande_con_texto_solo_pide_el_resumen(tmp_path: Path) -> None:
+    escena = Escena(Respuesta({"resumen": "un informe"}, True, 10))
+    escena.leido = "[página 1] " + "palabra " * 40
+    pdf = escena.poner("pdf", "informe.pdf", _grande(b"%PDF"), tmp_path)
+    escena.correr()
+    assert escena.cola.guardados[pdf][0] == "un informe"
+    assert escena.cola.guardados[pdf][1].startswith("[página 1] palabra")
+    assert [mime for _, mime, _ in escena.ia.pedidos] == [""] and not escena.ia.subidos
+
+
+def test_rqf84_un_pdf_grande_escaneado_se_lee_por_tramos(tmp_path: Path) -> None:
+    def tramo(n: int) -> Respuesta:
+        return Respuesta({"resumen": f"tramo {n}", "texto": f"texto {n}"}, True, 10)
+
+    escena = Escena(tramo(1), tramo(2))
+    escena.tramos = [("páginas 1-5", b"%PDF-uno"), ("páginas 6-9", b"%PDF-dos")]
+    escena.leido = ""
+    pdf = escena.poner("pdf", "escaneado.pdf", _grande(b"%PDF"), tmp_path)
+    escena.correr()
+    resumen, texto, _, _ = escena.cola.guardados[pdf]
+    assert resumen == "tramo 1" and "texto 1" in texto and "texto 2" in texto
+    assert "páginas 6-9" in texto

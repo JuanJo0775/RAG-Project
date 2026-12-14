@@ -7,11 +7,12 @@ en cola hasta el mes siguiente.
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from typing import Protocol
 
 from rag.dominio.gasto import microdolares, umbral
 from rag.puertos.gasto import RegistroDeGasto
-from rag.puertos.ia import IA, ErrorDeIA, Respuesta
+from rag.puertos.ia import ErrorDeIA, IAConArchivos, Respuesta, Subido
 from rag.puertos.reloj import Reloj
 from rag.puertos.significado import Vectorizador
 
@@ -57,7 +58,7 @@ class Presupuesto:
         return f"USD {gastado:.2f} de {self._tope / 10**6:.2f}, estimado".replace(".", ",")
 
 
-class _Modelos(IA, Vectorizador, Protocol):
+class _Modelos(IAConArchivos, Vectorizador, Protocol):
     pass
 
 
@@ -74,12 +75,19 @@ class IAContada:
             raise ErrorDeIA("tope de gasto", temporal=True)
 
     async def generar(
-        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+        self, instruccion: str, modelo: str, datos: bytes | Subido = b"", mime: str = ""
     ) -> Respuesta:
         await self._permiso()
         respuesta = await self._ia.generar(instruccion, modelo, datos, mime)
         await self._presupuesto.anotar(modelo, respuesta.fichas)
         return respuesta
+
+    async def subir(self, ruta: Path, mime: str) -> Subido:
+        await self._permiso()  # lo que cuesta se anota al leerlo
+        return await self._ia.subir(ruta, mime)
+
+    async def olvidar(self, subido: Subido) -> None:
+        await self._ia.olvidar(subido)
 
     async def vectorizar(self, texto: str, tarea: str) -> list[float]:
         await self._permiso()

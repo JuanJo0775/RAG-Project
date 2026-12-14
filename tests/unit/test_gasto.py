@@ -3,12 +3,13 @@
 import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.dominio.gasto import microdolares, umbral
-from rag.puertos.ia import ErrorDeIA, Respuesta
+from rag.puertos.ia import ErrorDeIA, Respuesta, Subido
 from rag.trabajadores.cola import TrabajadorDeCola
 from tests.unit.dobles_canal import RelojFalso
 
@@ -36,8 +37,14 @@ class IAFalsa:
     def __init__(self) -> None:
         self.llamadas = 0
 
+    async def subir(self, ruta: Path, mime: str) -> Subido:
+        return Subido("files/x", "u")
+
+    async def olvidar(self, subido: Subido) -> None:
+        return None
+
     async def generar(
-        self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
+        self, instruccion: str, modelo: str, datos: bytes | Subido = b"", mime: str = ""
     ) -> Respuesta:
         self.llamadas += 1
         return Respuesta({}, True, 200_000)

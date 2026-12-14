@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 
@@ -20,7 +21,25 @@ class Respuesta:
     fichas: int = 0
 
 
+@dataclass(frozen=True)
+class Subido:
+    """Un archivo grande que el proveedor guarda mientras lo lee; se borra al terminar."""
+
+    nombre: str
+    uri: str
+
+
 class IA(Protocol):
     async def generar(
         self, instruccion: str, modelo: str, datos: bytes = b"", mime: str = ""
     ) -> Respuesta: ...
+
+
+class IAConArchivos(IA, Protocol):
+    async def generar(
+        self, instruccion: str, modelo: str, datos: bytes | Subido = b"", mime: str = ""
+    ) -> Respuesta: ...
+
+    async def subir(self, ruta: Path, mime: str) -> Subido: ...
+
+    async def olvidar(self, subido: Subido) -> None: ...

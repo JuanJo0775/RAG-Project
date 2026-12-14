@@ -192,7 +192,7 @@ def test_un_zip_se_abre_sin_usar_sus_nombres_como_rutas(tmp_path: Path) -> None:
 def test_un_zip_que_al_abrirse_ocupa_demasiado_se_rechaza(tmp_path: Path) -> None:
     ruta = tmp_path / "bomba.zip"
     with zipfile.ZipFile(ruta, "w", zipfile.ZIP_DEFLATED) as paquete:
-        paquete.writestr("ceros.bin", bytes(61 * 1024 * 1024))
+        paquete.writestr("ceros.bin", bytes(251 * 1024 * 1024))
     with pytest.raises(DocumentoExcesivo):
         abrir_zip(ruta, tmp_path)
 

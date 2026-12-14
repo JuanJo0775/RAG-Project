@@ -80,7 +80,7 @@ class Control:
             await self._decir(
                 mensaje,
                 "Control todavía no está activado. En tu equipo corre "
-                "`uv run python -m rag totp-admin` y vuelve.",
+                "<code>uv run python -m rag totp-admin</code> y vuelve.",
             )
             return
         await self._sesiones.esperar_codigo(persona.usuario_id, True)

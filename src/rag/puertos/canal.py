@@ -12,6 +12,8 @@ class ErrorDeCanal(Exception):
 
 
 class Canal(Protocol):
+    maximo_de_entrada: int  # el archivo más grande que sabe bajar
+
     async def enviar(
         self, conversacion: str, texto: str, botones: Filas = (), menu: Menu = ()
     ) -> str:

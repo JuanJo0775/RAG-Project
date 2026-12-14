@@ -21,6 +21,10 @@ class Catalogo(Protocol):
         """Por cada original, las entidades con que está relacionado."""
         ...
 
+    async def elemento(self, persona: Persona, archivo_id: UUID) -> UUID | None:
+        """El elemento organizado de ese original."""
+        ...
+
     async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
         """Con qué se puede volver a pedir ese original al canal, y el texto que lo acompañaba."""
         ...

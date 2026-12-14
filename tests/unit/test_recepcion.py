@@ -12,6 +12,7 @@ from rag.adaptadores.postgres.comunes import PERMISOS
 from rag.aplicacion.almacen import Almacen
 from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
+from rag.aplicacion.pantallas_pin import es_destructivo
 from rag.aplicacion.recepcion import Recepcion
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
@@ -23,6 +24,7 @@ from tests.unit.dobles_canal import (
     BandejaDeEntradaFalsa,
     CanalFalso,
     CatalogoFalso,
+    CorreccionesDeSugerencias,
     DirectorioFalso,
     EspaciosFalso,
     PapeleraFalsa,
@@ -30,6 +32,7 @@ from tests.unit.dobles_canal import (
     RelojFalso,
     SegundoPasoFalso,
     SesionesFalso,
+    SugerenciasFalsas,
     TemasFalso,
 )
 
@@ -60,6 +63,8 @@ class Escena:
         self.al_recibir: list[str] = []
         self.papelera = PapeleraFalsa(self.catalogo)
         self.temas = TemasFalso(self.catalogo)
+        self.sugerencias = SugerenciasFalsas()
+        self.correcciones = CorreccionesDeSugerencias()
         pantallas = Pantallas(
             self.directorio,
             self.catalogo,
@@ -74,6 +79,7 @@ class Escena:
             papelera=self.papelera,
             temas=self.temas,
             bandeja=self.bandeja,
+            sugerencias=(self.sugerencias, self.correcciones),  # type: ignore[arg-type]
             despertar=lambda: self.despertares.append("mantenimiento"),
             control=Control(
                 self.segundo_paso,
@@ -888,3 +894,37 @@ def test_rqf74_lo_sensible_no_se_mueve() -> None:
     escena.catalogo.contenido[archivo] = Detalle("x", "y", False, True)
     escena.tocar(ADMIN, f"mv:{archivo.hex}:{destino.hex[-8:]}")
     assert escena.papelera.borrados == {} and "sensible" in escena.ultimo(ADMIN)
+
+
+def _propuesta(escena: Escena, tipo: str, objetivo: UUID, valor: str = "") -> str:
+    """Lo que deja un chat de IA para el administrador, y el final de sus botones."""
+    persona = escena.directorio.personas[ADMIN]
+    hecha = asyncio.run(escena.sugerencias.proponer(persona, tipo, objetivo, valor))
+    assert hecha is not None
+    return hecha.hex
+
+
+def test_rqf75_lo_que_propone_la_ia_solo_se_hace_al_confirmarlo() -> None:
+    escena = Escena()
+    escena.enviar(ADMIN, "/start")
+    escena.tocar(ADMIN, "prop_luego")
+    archivo = _muchos(escena, 1)[0].archivo_id
+    id_ = _propuesta(escena, "titulo", archivo, "Acta <final>")
+    assert escena.correcciones.hechas == []
+    escena.tocar(ADMIN, f"sug:si:{id_}")
+    [(elemento, correccion)] = escena.correcciones.hechas
+    assert (elemento, correccion.titulo) == (archivo, "Acta <final>")
+    assert "Acta &lt;final&gt;" in escena.ultimo(ADMIN)
+    escena.tocar(ADMIN, f"sug:si:{id_}")  # dos veces no se hace dos veces
+    assert len(escena.correcciones.hechas) == 1
+
+    escena.tocar(ADMIN, f"sug:si:{_propuesta(escena, 'fecha', archivo, '2026-07')}")
+    assert escena.correcciones.hechas[-1][1].precision == "mes"
+    escena.tocar(ADMIN, f"sug:no:{_propuesta(escena, 'borrar', archivo)}")
+    assert escena.papelera.borrados == {} and escena.sugerencias.guardadas == {}
+    escena.tocar(ADMIN, f"sug:b:{_propuesta(escena, 'borrar', archivo)}")
+    assert archivo in escena.papelera.borrados
+
+
+def test_rqf75_borrar_propuesto_pide_el_pin() -> None:
+    assert es_destructivo("sug:b:abc") and not es_destructivo("sug:si:abc")

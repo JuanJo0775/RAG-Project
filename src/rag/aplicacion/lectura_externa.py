@@ -101,6 +101,10 @@ class Lectura:
             if a.archivo_id in titulos and a.vigencia != "vigente"
         ]
 
+    async def fuente(self, persona: Persona, archivo: str) -> Fuente:
+        """Un original que se puede compartir; levanta NoEncontrado."""
+        return await self._una(persona, archivo)
+
     async def buscar(self, persona: Persona, consulta: str, limite: int = 10) -> dict[str, Any]:
         fuentes, anteriores, ocultos = await self._encontrados(persona, consulta)
         limite = max(1, min(limite, MAXIMO_DE_RESULTADOS))

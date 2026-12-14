@@ -58,6 +58,14 @@ class CatalogoPostgres:
             fila = await cursor.fetchone()
         return int(fila[0]) if fila else 0
 
+    async def elemento(self, persona: Persona, archivo_id: UUID) -> UUID | None:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "SELECT elemento_id FROM version WHERE archivo_id = %s", (archivo_id,)
+            )
+            fila = await cursor.fetchone()
+        return fila[0] if fila else None
+
     async def original(self, persona: Persona, archivo_id: UUID) -> tuple[Adjunto, str] | None:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(

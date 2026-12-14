@@ -34,6 +34,7 @@ TOQUES_DE_CONSULTA = {
     "sel",
     "mov",
     "mv",
+    "sug",
     "tem",
     "temsi",
     "temno",

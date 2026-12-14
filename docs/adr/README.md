@@ -48,3 +48,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-042](ADR-042-papelera-de-archivos.md) | Borrar un archivo, con papelera de 7 días | Aceptado |
 | [ADR-043](ADR-043-renombrar-y-unir-temas.md) | Renombrar un tema, y unirlo con otro | Aceptado |
 | [ADR-044](ADR-044-mover-un-archivo.md) | Mover un archivo entre espacios | Aceptado |
+| [ADR-045](ADR-045-la-ia-propone.md) | El chat de IA propone y la persona confirma en el bot | Aceptado |

@@ -41,6 +41,7 @@ from rag.aplicacion.pantallas_temas import PantallasDeTemas
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import Presupuesto
 from rag.aplicacion.respuesta import responder
+from rag.aplicacion.sugerencias import PantallasDeSugerencias
 from rag.dominio.archivo import Guardado
 from rag.dominio.busqueda import fecha_corta
 from rag.dominio.cuota import gb
@@ -52,6 +53,7 @@ from rag.puertos.archivos import RepositorioDeArchivos
 from rag.puertos.bandeja import BandejaDeEntrada
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.catalogo import Catalogo
+from rag.puertos.correccion import RepositorioDeCorrecciones
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.depuracion import Depuraciones
 from rag.puertos.directorio import Directorio
@@ -62,6 +64,7 @@ from rag.puertos.papelera import PapeleraDeArchivos
 from rag.puertos.pin import Pines
 from rag.puertos.preguntas import RepositorioDePreguntas
 from rag.puertos.reloj import Reloj
+from rag.puertos.sugerencias import Sugerencias
 from rag.puertos.temas import Temas
 
 registro = logging.getLogger(__name__)
@@ -140,6 +143,7 @@ class Pantallas:
         papelera: PapeleraDeArchivos | None = None,
         temas: Temas | None = None,
         bandeja: BandejaDeEntrada | None = None,
+        sugerencias: tuple[Sugerencias, RepositorioDeCorrecciones] | None = None,
         documentos: Documentos | None = None,
         accesos: AccesoExterno | None = None,
         lectura_externa: LecturaExterna | None = None,
@@ -233,6 +237,19 @@ class Pantallas:
             else None
         )
         self._archivos.puede_mover = self._mover.puede if self._mover else None
+        self._sugerencias = (
+            PantallasDeSugerencias(
+                *sugerencias,
+                catalogo,
+                espacios,
+                canal,
+                reloj,
+                papelera,
+                temas,
+            )
+            if sugerencias and espacios
+            else None
+        )
         self._guardado = (
             PantallasDeGuardado(espacios, canal, reloj, al_cerrar_envio) if espacios else None
         )
@@ -415,6 +432,8 @@ class Pantallas:
         if self._temas and await self._temas.toque(persona, mensaje, accion, resto):
             return True
         if self._mover and await self._mover.toque(persona, mensaje, accion, resto):
+            return True
+        if self._sugerencias and await self._sugerencias.toque(persona, mensaje, accion, resto):
             return True
         return bool(
             self._preguntas and await self._preguntas.toque(persona, mensaje, accion, resto)

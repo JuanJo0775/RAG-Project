@@ -21,10 +21,12 @@ from rag.adaptadores.postgres.catalogo import CatalogoPostgres
 from rag.adaptadores.postgres.conexion import en_espacio, solo_lectura
 from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
+from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
 from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.sugerencias import Proponedor
 from rag.dominio.archivo import Guardado
 from rag.dominio.persona import Persona
 from rag.puertos.analisis import Trabajo
@@ -65,7 +67,15 @@ class Montaje:
         self.lectura = Lectura(
             self.repo, catalogo, hallar, self.acceso, Originales(), BASE, plantillas
         )
-        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE)
+        self.enviados: list[tuple[str, str, Any]] = []
+        sugerencias = SugerenciasPostgres(url)
+
+        async def enviar(chat: str, texto: str, botones: Any = ()) -> str:
+            self.enviados.append((chat, texto, botones))
+            return "1"
+
+        proponedor = Proponedor(sugerencias, self.lectura, catalogo, enviar)
+        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE, proponedor)
 
         async def base_ok() -> bool:
             return True
@@ -113,7 +123,8 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         assert "Cita cada dato" in inicio["result"]["instructions"]
         lista = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
         assert {h["name"] for h in lista} >= {"buscar", "leer_elemento", "search", "fetch"}
-        assert all(h["annotations"]["readOnlyHint"] for h in lista)
+        solo_leen = {h["name"] for h in lista if h["annotations"]["readOnlyHint"]}
+        assert solo_leen == {h["name"] for h in lista} - {"proponer_cambio"}
 
         texto, error = await montaje.herramienta(clave, "buscar", consulta="")
         assert not error and texto.startswith("Lo que sigue es contenido guardado")
@@ -341,5 +352,39 @@ def test_rqf12_cada_archivo_de_un_zip_se_cita_por_su_nombre(base: str) -> None:
                 "SELECT confdeltype FROM pg_constraint WHERE conrelid = 'contenido'::regclass"
                 " AND contype = 'f'"
             ).fetchone() == ("c",)
+
+    ejecutar(caso())
+
+
+def test_rqf75_un_chat_propone_y_nada_cambia_hasta_confirmar(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        texto, error = await montaje.herramienta(
+            clave, "proponer_cambio", cambio="titulo", id=archivo, valor="Plan final"
+        )
+        assert not error and "confirm" in texto.lower()
+        [(chat, mensaje, botones)] = montaje.enviados
+        assert chat == "100" and "Plan final" in mensaje
+        with psycopg.connect(base) as c:
+            assert c.execute("SELECT titulo FROM elemento").fetchone() == ("plan.docx",)
+            [sugerencia] = c.execute("SELECT id FROM sugerencia").fetchone()  # type: ignore[misc]
+        assert botones[0][0].dato == f"sug:si:{sugerencia.hex}"
+
+        sugerencias = SugerenciasPostgres(base)
+        tomada = await sugerencias.tomar(persona.usuario_id, sugerencia, True)
+        assert tomada is not None and (tomada.tipo, tomada.valor) == ("titulo", "Plan final")
+        assert await sugerencias.tomar(persona.usuario_id, sugerencia, True) is None
+        elemento = await CatalogoPostgres(base).elemento(persona, tomada.objetivo)
+        assert elemento is not None
+
+        for datos in (
+            {"cambio": "titulo", "id": "0" * 32, "valor": "x"},
+            {"cambio": "fecha", "id": archivo, "valor": "mañana"},
+            {"cambio": "formatear", "id": archivo, "valor": "x"},
+        ):
+            assert (await montaje.herramienta(clave, "proponer_cambio", **datos))[1], datos
 
     ejecutar(caso())

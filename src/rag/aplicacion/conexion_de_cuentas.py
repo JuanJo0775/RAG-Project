@@ -1,0 +1,102 @@
+"""La administración conecta otra nube con un enlace de un solo uso (RQF-78, ADR-049).
+
+La clave se escribe en una página del sistema, nunca en el chat.
+"""
+
+import asyncio
+import hashlib
+import secrets
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from rag.puertos.cuenta import Conector, CuentaDeAlmacen, ErrorDeCuenta
+from rag.puertos.reloj import Reloj
+
+# Una sola cuenta por proveedor: no se suman cupos con varias (soul, ADR-006).
+PROVEEDORES = {"koofr": "Koofr"}
+VIGENCIA = timedelta(minutes=10)
+INTENTOS = 5
+LARGO = 200
+
+
+@dataclass
+class _Enlace:
+    huella: str
+    proveedor: str
+    vence: datetime
+    intentos: int = INTENTOS
+
+
+def _huella(ficha: str) -> str:
+    return hashlib.sha256(ficha.encode()).hexdigest()
+
+
+def _sirve(valor: str) -> bool:
+    """Nada vacío ni con saltos de línea: va a un archivo de configuración."""
+    return 0 < len(valor) <= LARGO and valor.isprintable()
+
+
+class ConexionDeCuentas:
+    def __init__(
+        self,
+        conector: Conector,
+        cuentas: Sequence[CuentaDeAlmacen],
+        reloj: Reloj,
+        base: str,
+        avisar: Callable[[str], Awaitable[None]],
+    ) -> None:
+        self._conector = conector
+        self._cuentas = cuentas
+        self._reloj = reloj
+        self._base = base
+        self._avisar = avisar
+        self._enlace: _Enlace | None = None  # uno a la vez; se pierde al reiniciar y se pide otro
+        self._turno = asyncio.Lock()
+
+    def disponibles(self) -> list[tuple[str, str]]:
+        puestos = {c.proveedor for c in self._cuentas}
+        return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave not in puestos]
+
+    def enlace(self, proveedor: str) -> str | None:
+        if proveedor not in dict(self.disponibles()):
+            return None
+        ficha = secrets.token_urlsafe(32)
+        self._enlace = _Enlace(_huella(ficha), proveedor, self._reloj.ahora() + VIGENCIA)
+        return f"{self._base}/cuenta/{ficha}"
+
+    def _vivo(self, ficha: str) -> _Enlace | None:
+        enlace = self._enlace
+        if (
+            enlace is None
+            or enlace.intentos <= 0
+            or self._reloj.ahora() > enlace.vence
+            or not secrets.compare_digest(enlace.huella, _huella(ficha))
+        ):
+            return None
+        return enlace
+
+    def pendiente(self, ficha: str) -> str | None:
+        enlace = self._vivo(ficha)
+        return enlace.proveedor if enlace else None
+
+    async def conectar(self, ficha: str, usuario: str, clave: str) -> str:
+        """«lista», «no» (se puede reintentar) o «vencido»."""
+        async with self._turno:
+            enlace = self._vivo(ficha)
+            if enlace is None:
+                return "vencido"
+            usuario, clave = usuario.strip(), clave.strip()
+            if not (_sirve(usuario) and _sirve(clave)):
+                return "no"
+            enlace.intentos -= 1
+            try:
+                cuenta = await self._conector.conectar(enlace.proveedor, usuario, clave)
+            except ErrorDeCuenta:
+                return "no"
+            self._enlace = None
+        await self._avisar(
+            f"☁️ {PROVEEDORES[enlace.proveedor]} quedó conectada: "
+            f"{cuenta.capacidad / 10**9:.0f} GB más."
+        )
+        return "lista"

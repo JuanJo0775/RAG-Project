@@ -29,7 +29,7 @@ from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import MAXIMO_DE_CLAVES, AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
-from rag.aplicacion.pantallas_conexion import PantallasDeConexion
+from rag.aplicacion.pantallas_conexion import PantallasDeConexion, marca_de
 from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.redactor import Redactor
 from rag.aplicacion.sugerencias import Proponedor
@@ -492,6 +492,54 @@ def test_rqf76_el_bot_avisa_antes_de_renovar_o_quitar(base: str) -> None:
         [renovada] = await montaje.acceso.claves(persona)
         await tocar(f"quisi:{renovada.id.hex}")
         assert await montaje.acceso.claves(persona) == []
+
+    ejecutar(caso())
+
+
+def test_rqf79_cada_chat_se_desconecta_desde_el_bot_sin_tocar_los_demas(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        acceso = montaje.acceso
+        una = await acceso.crear_clave(persona)
+        otra = await acceso.crear_clave(persona)
+        assert una is not None and otra is not None
+
+        async def entrar(clave: str, nombre: str) -> str:
+            cliente = acceso.registrar_cliente([DESTINO], nombre)
+            assert cliente is not None
+            codigo = await acceso.autorizar(clave, cliente, DESTINO, RETO.decode())
+            assert codigo is not None
+            dados = await acceso.canjear(codigo, cliente, DESTINO, VERIFICADOR)
+            assert dados is not None
+            return str(dados["access_token"])
+
+        chats = [await entrar(una, "ChatGPT"), await entrar(otra, "ChatGPT")]
+        claude, sin_nombre = await entrar(una, "Claude"), await entrar(una, "")
+
+        canal = CanalFalso()
+        pantallas = PantallasDeConexion(acceso, montaje.lectura, canal, BASE)
+
+        async def tocar(resto: str) -> str:
+            mensaje = Mensaje("telegram", "100", "1", "100", "Ana", True, "", datetime.now(UTC))
+            await pantallas.toque(persona, mensaje, "ia", resto)
+            return canal.enviados[-1][1]
+
+        def boton(nombre: str) -> str:
+            return f"ia:des:{marca_de(nombre)}"
+
+        assert "Chats conectados: App sin nombre, ChatGPT, Claude" in await tocar("ver")
+        assert {boton("ChatGPT"), boton("Claude")} <= set(canal.botones["100"])
+        assert "ChatGPT" in await tocar(f"des:{marca_de('ChatGPT')}")  # pregunta antes
+        assert (await montaje.mcp(chats[0], "ping")).status_code == 200
+        assert "Chats conectados: App sin nombre, Claude" in await tocar(
+            f"dessi:{marca_de('ChatGPT')}"
+        )
+        for muerto in chats:
+            assert (await montaje.mcp(muerto, "ping")).status_code == 401
+        for vivo in (claude, sin_nombre, una, otra):
+            assert (await montaje.mcp(vivo, "ping")).status_code == 200
+        assert not await acceso.desconectar(persona, "ChatGPT")
 
     ejecutar(caso())
 

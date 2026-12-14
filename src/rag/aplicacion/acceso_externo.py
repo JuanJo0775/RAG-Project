@@ -108,6 +108,9 @@ class AccesoExterno:
     async def revocar(self, persona: Persona, clave_id: UUID | None = None) -> bool:
         return await self._accesos.revocar(persona, clave_id)
 
+    async def desconectar(self, persona: Persona, ia: str) -> bool:
+        return await self._accesos.desconectar(persona, ia)
+
     async def puede_compartir(self, persona: Persona) -> bool:
         return await self._accesos.puede_compartir(persona.espacio_id)
 
@@ -168,7 +171,7 @@ class AccesoExterno:
             "cliente": huella(cliente),
             "destino": destino,
             "reto": reto,
-            "ia": nombre,
+            "ia": nombre or "App sin nombre",
         }
         vence = self._reloj.ahora() + VIDA_DEL_CODIGO
         await self._accesos.guardar(secreto.persona, CODIGO, huella(codigo), datos, vence)

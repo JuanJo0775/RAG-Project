@@ -1,5 +1,6 @@
 """Conectar un chat de IA desde el bot, o llevarle las fuentes en un archivo (RQF-37)."""
 
+import hashlib
 import re
 import tempfile
 from pathlib import Path
@@ -38,6 +39,11 @@ _COMO = (
     + negrita("Chats sin conectores (Kimi, DeepSeek, Qwen…)")
     + "\nEscríbeme «el informe de julio para mi IA» y sube el archivo que te envío."
 )
+
+
+def marca_de(nombre: str) -> str:
+    """El nombre de un chat no cabe siempre en los datos de un botón."""
+    return hashlib.sha256(nombre.encode()).hexdigest()[:12]
 
 
 def tema_para_ia(escrito: str) -> str | None:
@@ -101,6 +107,8 @@ class PantallasDeConexion:
             await responder(self._canal, mensaje, texto, ((_VOLVER,),))
         elif que in ("ren", "qui", "rensi", "quisi"):
             await self._cambiar(persona, mensaje, que, hexa)
+        elif que in ("des", "dessi"):
+            await self._desconectar(persona, mensaje, que, hexa)
         else:
             await self._estado(persona, mensaje)
         return True
@@ -124,6 +132,21 @@ class PantallasDeConexion:
             )
             botones = ((Boton(f"Sí, {verbo}", f"ia:{que}si:{hexa}"), Boton("✖ No", "ia:ver")),)
             await responder(self._canal, mensaje, texto, botones)
+
+    async def _desconectar(self, persona: Persona, mensaje: Mensaje, que: str, marca: str) -> None:
+        claves = await self._acceso.claves(persona)
+        nombre = next((ia for c in claves for ia in c.ias if marca_de(ia) == marca), None)
+        if nombre is None or que == "dessi":
+            if nombre is not None:
+                await self._acceso.desconectar(persona, nombre)
+            await self._estado(persona, mensaje)
+            return
+        texto = (
+            f"Al desconectar {esc(nombre)} deja de leer este espacio. Las claves siguen: si ahí "
+            "conservan una, pueden volver a conectarlo; para impedirlo, renuévala. ¿Seguro?"
+        )
+        botones = ((Boton("Sí, desconectar", f"ia:dessi:{marca}"), Boton("✖ No", "ia:ver")),)
+        await responder(self._canal, mensaje, texto, botones)
 
     async def _estado(self, persona: Persona, mensaje: Mensaje) -> None:
         titulo = negrita("🔌 Conectar una IA")
@@ -151,6 +174,12 @@ class PantallasDeConexion:
                         Boton(f"🔁 Renovar {clave.numero}", f"ia:ren:{hexa}"),
                         Boton(f"⛔ Quitar {clave.numero}", f"ia:qui:{hexa}"),
                     )
+                )
+            chats = sorted({ia for c in claves for ia in c.ias})
+            if chats:
+                lineas.append(f"Chats conectados: {esc(', '.join(chats))}")
+                botones.extend(
+                    (Boton(f"⛔ Desconectar {ia[:30]}", f"ia:des:{marca_de(ia)}"),) for ia in chats
                 )
             texto = (
                 f"{titulo}\n" + "\n".join(lineas) + "\nUna misma clave sirve en varias IA. Si "

@@ -1,0 +1,97 @@
+"""RQF-78, ADR-049: la cuenta conectada queda cifrada en la base y vuelve tras reiniciar."""
+
+import json
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from rag.adaptadores.cifrado import Boveda
+from rag.adaptadores.cuentas_conectadas import CuentasConectadas
+from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
+from rag.adaptadores.rclone import CuentaRclone
+from rag.puertos.cuenta import ErrorDeCuenta
+from tests.integracion.conftest import ejecutar
+
+CLAVE = bytes(range(32))
+
+
+class RcloneFalso:
+    def __init__(self) -> None:
+        self.ordenes: list[list[str]] = []
+        self.falla = False
+
+    async def __call__(self, orden: list[str], entrada: str = "") -> str:
+        self.ordenes.append(orden)
+        assert "secreta" not in " ".join(orden)  # la clave no va en la línea de órdenes
+        if "obscure" in orden:
+            return "OCULTA\n"
+        if self.falla:
+            raise ErrorDeCuenta("no entró")
+        return json.dumps({"total": 10_737_418_240})
+
+
+def _montar(
+    base: str, carpeta: Path, semilla: bytes, rclone: RcloneFalso
+) -> tuple[ConfiguracionDeCuentas, CuentasConectadas, list[CuentaRclone]]:
+    (carpeta / "semilla.conf").write_bytes(semilla)
+    boveda = Boveda(CLAVE)
+    configuracion = ConfiguracionDeCuentas(
+        base, boveda, carpeta / "semilla.conf", carpeta / "rclone.conf"
+    )
+    cuentas: list[CuentaRclone] = []
+    conectadas = CuentasConectadas(
+        base,
+        boveda,
+        Path("rclone"),
+        configuracion.ruta,
+        cuentas,
+        configuracion.guardar_si_cambio,
+        rclone,
+    )
+    return configuracion, conectadas, cuentas
+
+
+def test_rqf78_la_cuenta_sobrevive_a_un_reinicio_y_a_una_semilla_nueva(
+    base: str, tmp_path: Path
+) -> None:
+    async def caso() -> None:
+        rclone = RcloneFalso()
+        configuracion, conectadas, cuentas = _montar(
+            base, tmp_path, b"[uno]\ntype = local\n", rclone
+        )
+        await configuracion.preparar()
+        await conectadas.cargar()
+        assert cuentas == []
+
+        rclone.falla = True
+        with pytest.raises(ErrorDeCuenta):
+            await conectadas.conectar("koofr", "yo@correo.test", "secreta")
+        assert cuentas == [] and "rag-koofr" not in configuracion.ruta.read_text()
+
+        rclone.falla = False
+        nueva = await conectadas.conectar("koofr", "yo@correo.test", "secreta")
+        assert (nueva.nombre, nueva.proveedor, nueva.capacidad) == (
+            "rag-koofr",
+            "koofr",
+            10_737_418_240,
+        )
+        assert cuentas == [nueva]
+        seccion = configuracion.ruta.read_text()
+        assert "[rag-koofr]" in seccion and "password = OCULTA" in seccion
+        with pytest.raises(ErrorDeCuenta):  # una cuenta por proveedor
+            await conectadas.conectar("koofr", "otro@correo.test", "secreta")
+        with psycopg.connect(base) as c:
+            guardado = b"".join(bytes(f[0]) for f in c.execute("SELECT contenido FROM credencial"))
+        assert b"correo.test" not in guardado and b"OCULTA" not in guardado
+
+        otra = tmp_path / "despues"
+        otra.mkdir()
+        configuracion, conectadas, cuentas = _montar(base, otra, b"[dos]\ntype = local\n", rclone)
+        await configuracion.preparar()  # la semilla cambió: manda la nueva
+        await conectadas.cargar()
+        texto = configuracion.ruta.read_text()
+        assert "[dos]" in texto and texto.count("[rag-koofr]") == 1
+        assert [c.nombre for c in cuentas] == ["rag-koofr"]
+
+    ejecutar(caso())

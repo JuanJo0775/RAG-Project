@@ -19,6 +19,7 @@ class CuentaFalsa:
         self.caida = False
         self.corrompe = False
         self.subidas = 0
+        self.solo_respaldo = False
 
     def _comprobar(self) -> None:
         if self.caida:

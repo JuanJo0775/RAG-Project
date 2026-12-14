@@ -77,6 +77,7 @@ después de la depuración; las filas del espacio ya no existen en la base.
 - Si hacen falta archivos más grandes, OCR o transcripción local, se pasa a una máquina propia.
 
 **Koofr** se conecta desde el bot (Control → Nubes), sin tocar Render (ADR-049).
+**Telegram** se enlaza igual, con un canal privado y un código; solo guarda segundas copias (ADR-050).
 
 La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
 conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner

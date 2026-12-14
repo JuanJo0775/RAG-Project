@@ -89,11 +89,8 @@ class Almacen:
             # Un objeto por cada cifrado: dos envíos a la vez no se pisan ni se borran.
             objeto = f"{self._cifrador.nombre_de_objeto(contexto)}-{huella[:16]}"
             copia = Copia("", objeto, huella, cifrado.stat().st_size)
-            for cuenta in await self._candidatas(copia.tamano):
-                if len(proveedores) >= pedidas:
-                    break
-                if cuenta.proveedor in proveedores:
-                    continue
+            pendientes = await self._candidatas(copia.tamano)
+            while len(proveedores) < pedidas and (cuenta := self._turno(pendientes, proveedores)):
                 if await self._subir_y_verificar(cuenta, cifrado, copia):
                     await self._repositorio.anotar_copia(
                         espacio_id, archivo.id, replace(copia, cuenta=cuenta.nombre)
@@ -110,6 +107,27 @@ class Almacen:
         ]
         libres.sort(key=lambda par: par[0], reverse=True)
         return [c for libre, c in libres if tamano <= libre and tamano <= c.maximo_objeto]
+
+    def _turno(
+        self, pendientes: list[CuentaDeAlmacen], proveedores: set[str]
+    ) -> CuentaDeAlmacen | None:
+        """Saca la siguiente. La de solo respaldo va de segunda y nunca queda sola (ADR-050)."""
+        principales = {c.proveedor for c in self._cuentas if not c.solo_respaldo}
+        hay_principal = bool(principales & proveedores)
+        libres = [
+            c
+            for c in pendientes
+            if c.proveedor not in proveedores and (hay_principal or not c.solo_respaldo)
+        ]
+        if not libres:
+            return None
+        elegida = next((c for c in libres if c.solo_respaldo), libres[0])
+        pendientes.remove(elegida)
+        return elegida
+
+    def es_respaldo(self, copia: Copia) -> bool:
+        cuenta = por_nombre(self._cuentas, copia.cuenta)
+        return bool(cuenta and cuenta.solo_respaldo)
 
     async def _subir_y_verificar(
         self, cuenta: CuentaDeAlmacen, cifrado: Path, copia: Copia
@@ -167,9 +185,8 @@ class Almacen:
                 if await _huella(cifrado) != origen.huella_cifrada:
                     continue  # esa copia está dañada: no se copia lo dañado
                 molde = Copia("", origen.objeto, origen.huella_cifrada, origen.tamano)
-                for destino in await self._candidatas(molde.tamano):
-                    if destino.proveedor in proveedores:
-                        continue
+                pendientes = await self._candidatas(molde.tamano)
+                while destino := self._turno(pendientes, proveedores):
                     if await self._subir_y_verificar(destino, cifrado, molde):
                         await self._repositorio.anotar_copia(
                             espacio_id, archivo_id, replace(molde, cuenta=destino.nombre)

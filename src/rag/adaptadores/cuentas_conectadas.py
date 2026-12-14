@@ -6,6 +6,7 @@ de rclone, aunque la de la persona (la semilla) haya cambiado.
 
 import asyncio
 import json
+import secrets
 import subprocess
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -15,7 +16,7 @@ from typing import Any
 from rag.adaptadores.cifrado import Boveda
 from rag.adaptadores.postgres import sistema
 from rag.adaptadores.rclone import CuentaRclone
-from rag.puertos.cuenta import ErrorDeCuenta
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
 
 NOMBRE = "cuentas"
 # Lo que rclone necesita de cada proveedor, además del usuario y la clave.
@@ -24,6 +25,7 @@ CAPACIDAD_POR_DEFECTO = {"koofr": 10 * 10**9}
 LIMITE_S = 90
 
 Correr = Callable[[list[str], str], Awaitable[str]]
+Telegram = Callable[[str, str], CuentaDeAlmacen]  # (nombre, chat)
 
 
 async def correr_rclone(orden: list[str], entrada: str = "") -> str:
@@ -58,9 +60,10 @@ class CuentasConectadas:
         boveda: Boveda,
         ejecutable: Path,
         config: Path,
-        cuentas: list[CuentaRclone],
+        cuentas: list[CuentaDeAlmacen],
         al_terminar: Callable[[], Awaitable[None]],
         correr: Correr = correr_rclone,
+        telegram: Telegram | None = None,
     ) -> None:
         self._url = database_url
         self._boveda = boveda
@@ -69,19 +72,25 @@ class CuentasConectadas:
         self._cuentas = cuentas  # la misma lista que usa todo el sistema
         self._al_terminar = al_terminar
         self._correr = correr
+        self._telegram = telegram
 
     async def _leer(self) -> list[dict[str, Any]]:
         fila = await sistema.leer_credencial(self._url, NOMBRE)
         return json.loads(self._boveda.abrir(fila[0])) if fila else []
 
-    def _sumar(self, datos: dict[str, Any]) -> CuentaRclone:
+    def _sumar_canal(self, datos: dict[str, Any]) -> None:
+        # Fuera del servicio no hay bot: el archivo se toma de su copia en una nube.
+        if self._telegram and not any(c.proveedor == "telegram" for c in self._cuentas):
+            self._cuentas.append(self._telegram(datos["nombre"], datos["chat"]))
+
+    def _sumar(self, datos: dict[str, Any]) -> CuentaDeAlmacen:
         nombre = datos["nombre"]
         texto = self._config.read_text(encoding="utf-8")
         if f"[{nombre}]" not in texto:
             self._config.write_text(f"{texto.rstrip()}\n\n{_seccion(datos)}", encoding="utf-8")
         cuenta = next((c for c in self._cuentas if c.proveedor == datos["proveedor"]), None)
         if cuenta is None:
-            cuenta = CuentaRclone(
+            nueva = CuentaRclone(
                 nombre,
                 datos["proveedor"],
                 nombre,
@@ -91,17 +100,48 @@ class CuentasConectadas:
                 self._config,
                 al_terminar=self._al_terminar,
             )
-            self._cuentas.append(cuenta)
+            self._cuentas.append(nueva)
+            return nueva
         return cuenta
 
     async def cargar(self) -> None:
         for datos in await self._leer():
-            self._sumar(datos)
+            if datos["proveedor"] == "telegram":
+                self._sumar_canal(datos)
+            else:
+                self._sumar(datos)
         await self._al_terminar()
 
-    async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaRclone:
-        if proveedor not in SECCIONES or any(c.proveedor == proveedor for c in self._cuentas):
+    async def _guardar(self, datos: dict[str, Any]) -> None:
+        otras = [c for c in await self._leer() if c["proveedor"] != datos["proveedor"]]
+        sellado = self._boveda.sellar(json.dumps([*otras, datos]).encode())
+        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+
+    async def _conectar_canal(self, chat: str) -> CuentaDeAlmacen:
+        """Sube, baja, compara y borra un archivo de prueba antes de darlo por bueno."""
+        if self._telegram is None:
+            raise ErrorDeCuenta("aquí no hay bot")
+        cuenta = self._telegram("rag-telegram", chat)
+        objeto = f"prueba-{secrets.token_hex(8)}"
+        with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
+            origen, vuelta = Path(carpeta) / "origen", Path(carpeta) / "vuelta"
+            origen.write_bytes(secrets.token_bytes(1024))
+            await cuenta.subir(origen, objeto)
+            await cuenta.bajar(objeto, vuelta)
+            igual = vuelta.read_bytes() == origen.read_bytes()
+            await cuenta.borrar(objeto)
+        if not igual:
+            raise ErrorDeCuenta("el canal devolvió algo distinto")
+        await self._guardar({"nombre": cuenta.nombre, "proveedor": "telegram", "chat": chat})
+        self._cuentas.append(cuenta)
+        return cuenta
+
+    async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        puesto = any(c.proveedor == proveedor for c in self._cuentas)
+        if puesto or proveedor not in (*SECCIONES, "telegram"):
             raise ErrorDeCuenta("ese proveedor no se puede sumar")
+        if proveedor == "telegram":
+            return await self._conectar_canal(usuario)
         nombre = f"rag-{proveedor}"
         oculta = await self._correr([str(self._ejecutable), "obscure", "-"], clave)
         datos: dict[str, Any] = {
@@ -120,9 +160,7 @@ class CuentasConectadas:
         except ValueError:
             total = 0
         datos["capacidad"] = total or CAPACIDAD_POR_DEFECTO[proveedor]
-        otras = [c for c in await self._leer() if c["proveedor"] != proveedor]
-        sellado = self._boveda.sellar(json.dumps([*otras, datos]).encode())
-        await sistema.guardar_credencial(self._url, NOMBRE, sellado, "")
+        await self._guardar(datos)
         cuenta = self._sumar(datos)
         await self._al_terminar()
         return cuenta

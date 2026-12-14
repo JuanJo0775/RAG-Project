@@ -9,8 +9,8 @@ import pytest
 from rag.adaptadores.cifrado import Boveda
 from rag.adaptadores.cuentas_conectadas import CuentasConectadas
 from rag.adaptadores.postgres.credenciales import ConfiguracionDeCuentas
-from rag.adaptadores.rclone import CuentaRclone
-from rag.puertos.cuenta import ErrorDeCuenta
+from rag.adaptadores.postgres.objetos_telegram import ObjetosTelegramPostgres
+from rag.puertos.cuenta import CuentaDeAlmacen, ErrorDeCuenta
 from tests.integracion.conftest import ejecutar
 
 CLAVE = bytes(range(32))
@@ -33,13 +33,13 @@ class RcloneFalso:
 
 def _montar(
     base: str, carpeta: Path, semilla: bytes, rclone: RcloneFalso
-) -> tuple[ConfiguracionDeCuentas, CuentasConectadas, list[CuentaRclone]]:
+) -> tuple[ConfiguracionDeCuentas, CuentasConectadas, list[CuentaDeAlmacen]]:
     (carpeta / "semilla.conf").write_bytes(semilla)
     boveda = Boveda(CLAVE)
     configuracion = ConfiguracionDeCuentas(
         base, boveda, carpeta / "semilla.conf", carpeta / "rclone.conf"
     )
-    cuentas: list[CuentaRclone] = []
+    cuentas: list[CuentaDeAlmacen] = []
     conectadas = CuentasConectadas(
         base,
         boveda,
@@ -93,5 +93,74 @@ def test_rqf78_la_cuenta_sobrevive_a_un_reinicio_y_a_una_semilla_nueva(
         texto = configuracion.ruta.read_text()
         assert "[dos]" in texto and texto.count("[rag-koofr]") == 1
         assert [c.nombre for c in cuentas] == ["rag-koofr"]
+
+    ejecutar(caso())
+
+
+class CanalEnMemoria:
+    """Como la cuenta de Telegram: objetos en memoria, con la opción de no dejar borrar."""
+
+    proveedor, solo_respaldo = "telegram", True
+    capacidad = maximo_objeto = 10**6
+
+    def __init__(self, nombre: str, chat: str) -> None:
+        self.nombre, self.chat = nombre, chat
+        self.objetos: dict[str, bytes] = {}
+
+    async def subir(self, origen: Path, objeto: str) -> None:
+        self.objetos[objeto] = origen.read_bytes()
+
+    async def bajar(self, objeto: str, destino: Path) -> None:
+        destino.write_bytes(self.objetos[objeto])
+
+    async def borrar(self, objeto: str) -> None:
+        if self.chat == "-sin-permiso":
+            raise ErrorDeCuenta("no borra")
+        del self.objetos[objeto]
+
+
+def test_rqf80_el_canal_se_prueba_se_guarda_y_vuelve_tras_reiniciar(
+    base: str, tmp_path: Path
+) -> None:
+    async def caso() -> None:
+        (tmp_path / "semilla.conf").write_bytes(b"[uno]\ntype = local\n")
+        configuracion = ConfiguracionDeCuentas(
+            base, Boveda(CLAVE), tmp_path / "semilla.conf", tmp_path / "rclone.conf"
+        )
+        await configuracion.preparar()
+
+        def montar(telegram: type[CanalEnMemoria] | None) -> tuple[CuentasConectadas, list]:  # type: ignore[type-arg]
+            cuentas: list[CuentaDeAlmacen] = []
+            return CuentasConectadas(
+                base,
+                Boveda(CLAVE),
+                Path("rclone"),
+                configuracion.ruta,
+                cuentas,
+                configuracion.guardar_si_cambio,
+                RcloneFalso(),
+                telegram,
+            ), cuentas
+
+        conectadas, cuentas = montar(CanalEnMemoria)
+        with pytest.raises(ErrorDeCuenta):
+            await conectadas.conectar("telegram", "-sin-permiso", "")
+        assert cuentas == []
+        await conectadas.conectar("telegram", "-100", "")
+        assert [c.nombre for c in cuentas] == ["rag-telegram"]
+        assert not cuentas[0].objetos  # la prueba se borró
+
+        otra, vuelta = montar(CanalEnMemoria)
+        await otra.cargar()
+        assert [c.chat for c in vuelta] == ["-100"]
+        sin_bot, ninguna = montar(None)  # el respaldo a disco corre sin bot
+        await sin_bot.cargar()
+        assert ninguna == []
+
+        objetos = ObjetosTelegramPostgres(base)
+        await objetos.anotar("o", "-100", "7", "ficha")
+        assert await objetos.buscar("o") == ("-100", "7", "ficha")
+        await objetos.olvidar("o")
+        assert await objetos.buscar("o") is None
 
     ejecutar(caso())

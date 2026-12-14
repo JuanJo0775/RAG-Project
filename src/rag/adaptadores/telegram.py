@@ -122,6 +122,23 @@ ORDENES_ADMIN = [
 DESCRIPCION = "Tu archivo en la nube: guardo cifradas tus fotos, documentos y audios, en espacios."
 
 
+def publicacion_de_canal(actualizacion: object) -> tuple[str, str, str] | None:
+    """(chat, mensaje, texto) de una publicación en un canal privado; para enlazarlo (ADR-050)."""
+    try:
+        publicada = actualizacion["channel_post"]  # type: ignore[index]
+        chat = publicada["chat"]
+        if chat.get("username"):
+            return None  # un canal público no sirve de almacén
+        texto = str(publicada.get("text", ""))
+        return str(int(chat["id"])), str(int(publicada["message_id"])), texto
+    except KeyError, TypeError, ValueError, AttributeError:
+        return None
+
+
+class YaNoEsta(ErrorDeCanal):
+    """El mensaje que se quería tocar ya no existe."""
+
+
 class ErrorDeFormato(ErrorDeCanal):
     """Telegram no pudo leer las etiquetas del texto."""
 
@@ -151,9 +168,11 @@ class CanalTelegram:
                 return None  # editar sin cambios no es un fallo
             if respuesta.status_code == 400 and "parse entities" in respuesta.text:
                 raise ErrorDeFormato(metodo)
+            if respuesta.status_code == 400 and "to delete not found" in respuesta.text:
+                raise YaNoEsta(metodo)
             respuesta.raise_for_status()
             return respuesta.json()["result"]
-        except ErrorDeFormato:
+        except ErrorDeFormato, YaNoEsta:
             raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
             raise ErrorDeCanal(f"{metodo}: {type(error).__name__}") from None
@@ -239,8 +258,35 @@ class CanalTelegram:
         except (httpx.HTTPError, KeyError, TypeError) as error:
             raise ErrorDeCanal(f"descarga: {type(error).__name__}") from None
 
+    async def guardar_documento(self, chat: str, ruta: Path, nombre: str) -> tuple[str, str]:
+        contenido = await asyncio.to_thread(ruta.read_bytes)
+        datos: dict[str, object] = {"chat_id": chat, "disable_notification": True}
+        resultado = await self._llamar("sendDocument", datos, {"document": (nombre, contenido)})
+        try:
+            return str(resultado["message_id"]), str(resultado["document"]["file_id"])
+        except (KeyError, TypeError) as error:
+            raise ErrorDeCanal(f"sendDocument: {type(error).__name__}") from None
+
+    async def descargar_referencia(self, referencia: str, destino: Path) -> None:
+        await self.descargar(Adjunto("documento", referencia, destino.name, 0), destino)
+
+    async def retirar_documento(self, chat: str, mensaje: str) -> None:
+        """Borra; si Telegram ya no deja borrarlo, le cambia el contenido por uno vacío."""
+        try:
+            await self.borrar(chat, mensaje)
+        except YaNoEsta:
+            return
+        except ErrorDeCanal:
+            medio = json.dumps({"type": "document", "media": "attach://vacio"})
+            datos: dict[str, object] = {"chat_id": chat, "message_id": mensaje, "media": medio}
+            await self._llamar("editMessageMedia", datos, {"vacio": ("borrado", b"-")})
+
     async def registrar_webhook(self, url: str, secreto: str) -> None:
         await self._llamar(
             "setWebhook",
-            {"url": url, "secret_token": secreto, "allowed_updates": ["message", "callback_query"]},
+            {
+                "url": url,
+                "secret_token": secreto,
+                "allowed_updates": ["message", "callback_query", "channel_post"],
+            },
         )

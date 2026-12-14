@@ -1,6 +1,7 @@
-"""La administración conecta otra nube con un enlace de un solo uso (RQF-78, ADR-049).
+"""La administración conecta otra nube desde el bot (RQF-78, RQF-80).
 
-La clave se escribe en una página del sistema, nunca en el chat.
+Una nube con clave usa un enlace de un solo uso y la clave se escribe en una página del sistema,
+nunca en el chat (ADR-049). Un canal de Telegram se enlaza publicando en él un código (ADR-050).
 """
 
 import asyncio
@@ -14,7 +15,7 @@ from rag.puertos.cuenta import Conector, CuentaDeAlmacen, ErrorDeCuenta
 from rag.puertos.reloj import Reloj
 
 # Una sola cuenta por proveedor: no se suman cupos con varias (soul, ADR-006).
-PROVEEDORES = {"koofr": "Koofr"}
+PROVEEDORES = {"koofr": "Koofr", "telegram": "Telegram"}
 VIGENCIA = timedelta(minutes=10)
 INTENTOS = 5
 LARGO = 200
@@ -52,6 +53,7 @@ class ConexionDeCuentas:
         self._base = base
         self._avisar = avisar
         self._enlace: _Enlace | None = None  # uno a la vez; se pierde al reiniciar y se pide otro
+        self._codigo: _Enlace | None = None
         self._turno = asyncio.Lock()
 
     def disponibles(self) -> list[tuple[str, str]]:
@@ -59,14 +61,42 @@ class ConexionDeCuentas:
         return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave not in puestos]
 
     def enlace(self, proveedor: str) -> str | None:
-        if proveedor not in dict(self.disponibles()):
+        if proveedor == "telegram" or proveedor not in dict(self.disponibles()):
             return None
         ficha = secrets.token_urlsafe(32)
         self._enlace = _Enlace(_huella(ficha), proveedor, self._reloj.ahora() + VIGENCIA)
         return f"{self._base}/cuenta/{ficha}"
 
+    def codigo(self) -> str | None:
+        """El que se publica en el canal de Telegram para enlazarlo."""
+        if "telegram" not in dict(self.disponibles()):
+            return None
+        codigo = f"RAG-{secrets.token_hex(6).upper()}"
+        self._codigo = _Enlace(_huella(codigo), "telegram", self._reloj.ahora() + VIGENCIA)
+        return codigo
+
+    async def canal_recibido(self, chat: str, texto: str) -> bool:
+        """Verdadero si el texto era el código, haya salido bien o no la conexión."""
+        async with self._turno:
+            if self._valido(self._codigo, texto.strip()) is None:
+                return False
+            self._codigo = None
+            try:
+                await self._conector.conectar("telegram", chat, "")
+            except ErrorDeCuenta:
+                aviso = (
+                    "No pude usar ese canal: el bot debe ser administrador y poder publicar y "
+                    "borrar mensajes. Pide otro código en Control → Nubes."
+                )
+            else:
+                aviso = "✈️ Telegram quedó conectado: guardará segundas copias de hasta 20 MB."
+        await self._avisar(aviso)
+        return True
+
     def _vivo(self, ficha: str) -> _Enlace | None:
-        enlace = self._enlace
+        return self._valido(self._enlace, ficha)
+
+    def _valido(self, enlace: _Enlace | None, ficha: str) -> _Enlace | None:
         if (
             enlace is None
             or enlace.intentos <= 0

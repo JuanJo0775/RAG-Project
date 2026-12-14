@@ -17,6 +17,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 
 from rag.adaptadores.cifrado import Boveda, CifradorAesGcm
+from rag.adaptadores.cuenta_telegram import CuentaTelegram
 from rag.adaptadores.cuentas_conectadas import CuentasConectadas
 from rag.adaptadores.documentos import Word
 from rag.adaptadores.extraccion import abrir_zip, extraer_texto
@@ -40,6 +41,7 @@ from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.gasto import GastoPostgres, fijar_tope_de_ia
 from rag.adaptadores.postgres.informes import InformesPostgres
 from rag.adaptadores.postgres.mantenimiento import MantenimientoPostgres
+from rag.adaptadores.postgres.objetos_telegram import ObjetosTelegramPostgres
 from rag.adaptadores.postgres.operacion import InstantaneasPostgres, VerificacionesPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.papelera import PapeleraPostgres
@@ -53,7 +55,12 @@ from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.postgres.temas import TemasPostgres
 from rag.adaptadores.rclone import CuentaRclone
 from rag.adaptadores.reloj import RelojSistema
-from rag.adaptadores.telegram import CanalTelegram, secreto_de_webhook, traducir
+from rag.adaptadores.telegram import (
+    CanalTelegram,
+    publicacion_de_canal,
+    secreto_de_webhook,
+    traducir,
+)
 from rag.adaptadores.web import crear_app
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.almacen import Almacen
@@ -114,7 +121,7 @@ def cuentas_rclone(
 @asynccontextmanager
 async def cuentas_para_respaldo(
     database_url: str, almacen: AjustesAlmacen
-) -> AsyncIterator[list[CuentaRclone]]:
+) -> AsyncIterator[list[CuentaDeAlmacen]]:
     """Con la configuración que usa el servicio; si nunca se activó, con la del equipo."""
     with tempfile.TemporaryDirectory(prefix="rag-") as carpeta:
         configuracion = ConfiguracionDeCuentas(
@@ -124,7 +131,9 @@ async def cuentas_para_respaldo(
             Path(carpeta) / "rclone.conf",
         )
         if await configuracion.abrir_vigente():
-            cuentas = cuentas_rclone(almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+            cuentas: list[CuentaDeAlmacen] = [
+                *cuentas_rclone(almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+            ]
             await CuentasConectadas(
                 database_url,
                 Boveda(almacen.clave_maestra),
@@ -135,7 +144,7 @@ async def cuentas_para_respaldo(
             ).cargar()
             yield cuentas
         else:
-            yield cuentas_rclone(almacen, almacen.rclone_config)
+            yield [*cuentas_rclone(almacen, almacen.rclone_config)]
 
 
 @dataclass(frozen=True)
@@ -325,6 +334,19 @@ async def _preparar(
         await fijar_tope_de_ia(url, round(datos.ia.tope_usd * 10**6))
 
 
+async def _enlazar_canal(
+    conexion: ConexionDeCuentas | None, canal: CanalTelegram, actualizacion: object
+) -> None:
+    """El código publicado en un canal lo enlaza; después se borra esa publicación."""
+    publicada = publicacion_de_canal(actualizacion)
+    if conexion is None or publicada is None:
+        return
+    chat, numero, texto = publicada
+    if await conexion.canal_recibido(chat, texto):
+        with suppress(ErrorDeCanal):
+            await canal.borrar(chat, numero)
+
+
 def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None) -> Starlette:
     url = ajustes.database_url
 
@@ -342,7 +364,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         datos.almacen.rclone_config,
         Path(carpeta.name) / "rclone.conf",
     )
-    cuentas = cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+    cuentas: list[CuentaDeAlmacen] = [
+        *cuentas_rclone(datos.almacen, configuracion.ruta, configuracion.guardar_si_cambio)
+    ]
     reloj = RelojSistema()
     canal = CanalTelegram(datos.token, cliente)
     conectadas = CuentasConectadas(
@@ -352,6 +376,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         configuracion.ruta,
         cuentas,
         configuracion.guardar_si_cambio,
+        telegram=lambda nombre, chat: CuentaTelegram(
+            nombre, chat, canal, ObjetosTelegramPostgres(url)
+        ),
     )
     conexion = (
         ConexionDeCuentas(
@@ -466,7 +493,8 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
 
     async def atender(actualizacion: object) -> None:
         mensaje = traducir(actualizacion)
-        if mensaje is None:
+        if mensaje is None:  # quizá es el código publicado en un canal
+            await _enlazar_canal(conexion, canal, actualizacion)
             return
         if mensaje.toque:
             # Recuperar un archivo tarda; si Telegram espera, repite el toque.

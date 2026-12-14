@@ -132,6 +132,7 @@ RQF-51, RQF-52 y RQF-58 quedan reemplazados por los siguientes.
 | RQF-76 | Varias claves para chats de IA, cada una para uno o varios, que se renuevan y quitan por separado | P2 | E, S | ADR-046 |
 | RQF-77 | Un chat conectado pide un documento Word o PDF con tablas y las fotos guardadas pegadas, y lo descarga desde el mismo chat | P2 | E, S | ADR-048 |
 | RQF-78 | La administración ve cuánto ocupa cada nube y conecta otra desde el bot, escribiendo la clave en una página de un solo uso | P2 | E, S | ADR-049 |
+| RQF-79 | En el bot se ven los chats conectados a un espacio y se desconecta uno sin afectar a los demás ni a las claves | P2 | E, S | ADR-046 |
 
 ## 3. Requisitos no funcionales (ISO/IEC 25010), todos P1
 

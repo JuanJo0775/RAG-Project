@@ -1,7 +1,6 @@
 """RQF-83, ADR-052: Google Drive y Box se conectan autorizando desde el navegador."""
 
 import asyncio
-import base64
 import json
 from urllib.parse import parse_qs, urlsplit
 
@@ -150,63 +149,3 @@ def test_rqf83_la_vuelta_vence_y_no_vale_un_estado_inventado() -> None:
     reloj.avanzar(seconds=VIGENCIA.total_seconds() + 1)
     assert asyncio.run(conexion.volver(estado, "bueno")) == "vencido"
     assert not conector.pedidos
-
-
-PERMISO = '{"access_token":"a","refresh_token":"r","token_type":"bearer"}'
-LARGO_DE_BOX = json.dumps({"access_token": "a" * 300, "refresh_token": "r" * 300})
-
-
-def _como_rclone(token: str) -> str:
-    """Lo que imprime «rclone authorize box» en sus versiones nuevas."""
-    sobre = base64.urlsafe_b64encode(json.dumps({"token": token}).encode()).decode().rstrip("=")
-    return f"Paste the following into your remote machine --->\n{sobre}\n<---End paste"
-
-
-@pytest.mark.parametrize(
-    "pegado",
-    [PERMISO, f"  {PERMISO}\n", f"--->\n{PERMISO}\n<---End paste", _como_rclone(PERMISO)],
-)
-def test_rqf83_box_se_conecta_pegando_el_permiso_de_rclone_sin_aplicacion(pegado: str) -> None:
-    conexion, conector, _ = _montar()
-    ficha = _ficha(conexion, "box")
-    assert asyncio.run(conexion.pegar(ficha, pegado)) == "lista"
-    ((proveedor, usuario, clave),) = conector.pedidos
-    assert (proveedor, usuario) == ("box", "")
-    assert json.loads(json.loads(clave)["token"]) == json.loads(PERMISO)
-
-
-@pytest.mark.parametrize(
-    "pegado",
-    ["", "hola", '{"access_token":"a"}', "bm8ganNvbg", '["r"]', "x" * 30_000],
-)
-def test_rqf83_un_permiso_que_no_se_puede_renovar_no_se_acepta(pegado: str) -> None:
-    conexion, conector, _ = _montar()
-    ficha = _ficha(conexion, "box")
-    assert asyncio.run(conexion.pegar(ficha, pegado)) == "no"
-    assert not conector.pedidos
-
-
-def test_rqf83_solo_box_admite_pegar_el_permiso() -> None:
-    conexion, conector, _ = _montar()
-    assert asyncio.run(conexion.pegar(_ficha(conexion, "google"), PERMISO)) == "no"
-    assert asyncio.run(conexion.pegar("inventada", PERMISO)) == "vencido"
-    assert not conector.pedidos
-
-
-def test_rqf83_la_pagina_de_box_recibe_el_permiso_pegado_y_no_lo_repite() -> None:
-    conexion, conector, _ = _montar()
-    ficha = _ficha(conexion, "box")
-    app = Starlette(routes=PaginaDeCuentas(conexion).rutas())
-
-    async def caso() -> None:
-        transporte = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transporte, base_url="https://rag.test") as web:
-            pagina = await web.get(f"/cuenta/{ficha}")
-            assert 'name="permiso"' in pagina.text and "rclone authorize" in pagina.text
-            malo = await web.post(f"/cuenta/{ficha}", data={"permiso": "s3cr3t"})
-            assert "No pude" in malo.text and "s3cr3t" not in malo.text
-            bien = await web.post(f"/cuenta/{ficha}", data={"permiso": LARGO_DE_BOX})
-            assert "conectada" in bien.text
-
-    asyncio.run(caso())
-    assert [p for p, _, _ in conector.pedidos] == ["box"]

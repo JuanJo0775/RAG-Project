@@ -26,6 +26,7 @@ from rag.adaptadores.gemini import IAGemini
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
 from rag.adaptadores.pagina_de_cuentas import PaginaDeCuentas
+from rag.adaptadores.permiso_rclone import PermisoDeRclone
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
 from rag.adaptadores.postgres.administracion import AdministracionPostgres
 from rag.adaptadores.postgres.analisis import AnalisisPostgres
@@ -437,6 +438,16 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             datos.url_publica,
             _aviso_a_la_administracion(canal, datos.admin),
             AutorizadorWeb(),
+            PermisoDeRclone(
+                [
+                    str(datos.almacen.rclone),
+                    "authorize",
+                    "box",
+                    "--auth-no-open-browser",
+                    "--config",
+                    "",
+                ]
+            ),
         )
         if datos.url_publica
         else None

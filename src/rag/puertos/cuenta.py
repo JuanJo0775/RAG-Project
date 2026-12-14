@@ -29,6 +29,18 @@ def por_nombre(cuentas: Sequence[CuentaDeAlmacen], nombre: str) -> CuentaDeAlmac
     return next((c for c in cuentas if c.nombre == nombre), None)
 
 
+class PermisoSinAplicacion(Protocol):
+    """Pide el permiso con una aplicación que ya existe (ADR-054)."""
+
+    async def pedir(self) -> str:
+        """Dónde conceder el acceso; levanta ErrorDeCuenta."""
+        ...
+
+    async def entregar(self, codigo: str, estado: str) -> str:
+        """Lo que devolvió la vuelta, canjeado por el permiso; levanta ErrorDeCuenta."""
+        ...
+
+
 class Autorizador(Protocol):
     """El permiso por la página del proveedor (ADR-052)."""
 

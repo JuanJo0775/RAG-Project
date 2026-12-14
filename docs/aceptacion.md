@@ -59,6 +59,7 @@ Marque cada paso con ✅ o ❌. De un ❌ anote qué hizo, qué esperaba y qué 
 | 25 | A: en el chat de IA, "cámbiale el título a …" | Llega al bot la propuesta; solo cambia al tocar Sí | RQF-75 |
 | 26 | A: crea otra clave, la usa en un chat y luego la renueva | El bot avisa; solo ese chat pierde el acceso | RQF-76 |
 | 27 | A: en el chat de IA pide un informe en PDF con la evidencia fotográfica | El chat da el enlace y el PDF trae la foto pegada, aunque su nombre no diga nada | RQF-77 |
+| 28 | A: en el chat de IA adjunta su guía o su skill, pide el informe en Word y el archivo de donde salió una cifra | Sigue la guía en contenido y diseño (sin guía, el estilo por defecto) y da el enlace del original | RQF-32, RQF-77 |
 
 ## 2. Piloto (4 semanas)
 

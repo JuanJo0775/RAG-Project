@@ -51,3 +51,4 @@ Un archivo por decisión. Formato: estado, fecha, fuente, contexto, decisión, a
 | [ADR-045](ADR-045-la-ia-propone.md) | El chat de IA propone y la persona confirma en el bot | Aceptado |
 | [ADR-046](ADR-046-varias-claves.md) | Varias claves para conectar chats de IA | Aceptado |
 | [ADR-047](ADR-047-estilo-por-defecto.md) | El chat externo recibe un estilo de documento por defecto | Aceptado |
+| [ADR-048](ADR-048-documentos-desde-el-chat.md) | El sistema arma el documento que pide un chat | Aceptado |

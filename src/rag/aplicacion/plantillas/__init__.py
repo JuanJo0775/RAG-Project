@@ -50,9 +50,10 @@ PASOS = (
     "que pida (tablas, secciones, periodo, formato), tienen prioridad sobre el estilo y los "
     "formatos de aquí; las plantillas guardadas se piden con plantillas. 2) Reúne todo el "
     "material con buscar, listar_entidades, leer_elemento e historial; no uses datos que no "
-    "salgan de ahí o de lo que ella te dé. 3) Para fotos o anexos usa enlace_original (como "
-    "mucho 3 fotos por actividad); si no puedes abrir o insertar una imagen, dilo y deja su "
-    "enlace. 4) Cita cada afirmación. 5) Antes de entregar verifica que las citas existan y "
+    "salgan de ahí o de lo que ella te dé. 3) Si el documento lleva fotos de lo guardado, "
+    "ármalo con crear_documento, que las pega (como mucho 3 por actividad); para pasarle un "
+    "original usa enlace_original. 4) Cita cada afirmación. 5) Antes de entregar verifica "
+    "que las citas existan y "
     "digan lo que afirmas, que nada superado o en contradicción vaya como vigente, y di lo que "
     "faltó."
 )

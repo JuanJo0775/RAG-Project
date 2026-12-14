@@ -206,6 +206,14 @@ class Lectura:
             return None
         return destino, nombre
 
+    async def traer(self, persona: Persona, archivo_id: UUID, destino: Path) -> bool:
+        """El original en `destino`; falso si no se pudo."""
+        try:
+            await self._originales.recuperar(persona.espacio_id, archivo_id, destino)
+        except NoRecuperable:
+            return False
+        return True
+
     async def formatos(self, persona: Persona, nombre: str = "") -> dict[str, Any]:
         """Sin nombre, las que hay; con nombre, lo que pide esa plantilla."""
         if not nombre:

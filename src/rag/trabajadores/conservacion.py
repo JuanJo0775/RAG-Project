@@ -57,6 +57,7 @@ class Trabajador:
         self._canal = canal
         self._reloj = reloj
         self._aviso = asyncio.Event()
+        self._dicho_sin_nube = False
 
     def despertar(self) -> None:
         self._aviso.set()
@@ -100,9 +101,11 @@ class Trabajador:
                         await self._avisar(tarea, hecha=False)
                     return
                 antes = (await self._cola.uso(tarea)).confirmado
+                copias = await self._copias_posibles(tarea, original.stat().st_size)
                 archivo = await self._almacen.conservar(
-                    tarea.espacio_id, original, tarea.actor, tarea.copias
+                    tarea.espacio_id, original, tarea.actor, copias
                 )
+            self._dicho_sin_nube = False
             # Si no se puede confirmar, la tarea se repite: la persona debe enterarse.
             await self._avisar(tarea, hecha=True)
             await self._cola.terminar(tarea, archivo.id)
@@ -116,6 +119,31 @@ class Trabajador:
             await self._cola.reintentar(tarea, self._reloj.ahora() + espera, type(error).__name__)
             with suppress(ErrorDeCanal):
                 await self._avisar(tarea, hecha=False)
+                await self._avisar_sin_nube(tarea)
+
+    async def _copias_posibles(self, tarea: Tarea, tamano: int) -> int | None:
+        """Pedir dos sin dónde poner la segunda dejaría el archivo sin guardar para siempre."""
+        if tarea.copias != 2 or not self._almacen.hay_nube():
+            return tarea.copias
+        if self._almacen.proveedores_para(tamano) >= 2:
+            return tarea.copias
+        with suppress(ErrorDeCanal):
+            await self._canal.enviar(
+                tarea.conversacion,
+                "⚠️ Guardo una sola copia: no hay una segunda nube donde quepa. "
+                "La completo cuando conectes otra.",
+            )
+        return 1
+
+    async def _avisar_sin_nube(self, tarea: Tarea) -> None:
+        if self._dicho_sin_nube or self._almacen.hay_nube():
+            return
+        self._dicho_sin_nube = True
+        await self._canal.enviar(
+            tarea.conversacion,
+            "Todavía no hay ninguna nube conectada. Lo tengo pendiente y lo guardo apenas "
+            "conectes una: 🛠 Control → ☁️ Nubes.",
+        )
 
     async def _avisar_cuota(self, tarea: Tarea, antes: int) -> None:
         """Un solo aviso al cruzar el 80 % y otro al cruzar el 95 % (RQF-57)."""

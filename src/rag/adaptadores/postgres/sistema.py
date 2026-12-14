@@ -1516,3 +1516,19 @@ async def cerrar_sugerencia(
 async def conversacion_de(url: str, usuario_id: UUID) -> str | None:
     fila = await _una(url, "SELECT id_en_canal FROM usuario WHERE id = %s", (usuario_id,))
     return str(fila[0]) if fila and fila[0] else None
+
+
+async def al_conectar_nube(url: str, copias: int) -> None:
+    """Lo que esperaba una nube: se reintenta ya y se completan las segundas copias (ADR-052)."""
+    async with await psycopg.AsyncConnection.connect(url) as c:
+        await c.execute("UPDATE tarea SET no_antes_de = now() WHERE estado = 'reintentar'")
+        await c.execute(
+            "INSERT INTO ajuste_copia (id, espacio_id, archivo_id, accion)"
+            " SELECT gen_random_uuid(), a.espacio_id, a.id, 'reponer' FROM archivo a"
+            " JOIN espacio e ON e.id = a.espacio_id"
+            " WHERE coalesce(e.copias, %s) = 2"
+            " AND (SELECT count(*) FROM copia k WHERE k.archivo_id = a.id) = 1"
+            " ON CONFLICT (archivo_id, accion) DO UPDATE SET estado = 'pendiente', intentos = 0,"
+            " error = NULL, no_antes_de = now()",
+            (copias,),
+        )

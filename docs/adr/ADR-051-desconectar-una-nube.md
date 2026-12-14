@@ -27,3 +27,10 @@ y no quedan dos proveedores distintos.
 - Si un archivo no se puede mudar, nada se borra, se avisa una vez y se reintenta.
 - Los respaldos de la base guardados en esa cuenta se borran; los siguientes van a las demás.
 - Los permisos en la web del proveedor no se revocan: eso se hace en la cuenta.
+
+## Adición del 14-dic-2026
+
+Tras la [revisión](../revision-2026-12-14.md): la salida se puede cancelar; una nube no se quita
+mientras haya subidas en curso hacia ella; sus claves se borran al retirarla; y una cuenta con la
+contraseña o el permiso vencidos vuelve a entrar sin desconectarse, comprobando que sea la misma
+bajando un objeto que ya guarda.

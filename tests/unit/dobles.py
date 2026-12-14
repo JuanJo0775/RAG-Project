@@ -106,6 +106,15 @@ class RetiroFalso:
     async def usado(self) -> dict[str, int]:
         return await self.repo.usado()
 
+    async def mayor(self, cuenta: str) -> int:
+        return max(
+            (c.tamano for cs in self.repo._copias.values() for c in cs if c.cuenta == cuenta),
+            default=0,
+        )
+
+    async def cancelar(self, nombre: str) -> None:
+        self.salientes.remove(nombre)
+
     async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
         self.repo._copias[archivo_id] = [
             c for c in self.repo._copias[archivo_id] if c.cuenta != cuenta

@@ -4,8 +4,9 @@ import asyncio
 import hashlib
 import logging
 import tempfile
-from collections.abc import Sequence
-from contextlib import suppress
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -51,6 +52,27 @@ class Almacen:
         self._cifrador = cifrador
         self._repositorio = repositorio
         self._copias = copias
+        self._en_curso: Counter[str] = Counter()  # subidas aún sin anotar, por cuenta
+
+    def hay_nube(self) -> bool:
+        return any(not (c.solo_respaldo or c.saliendo) for c in self._cuentas)
+
+    def proveedores_para(self, tamano: int) -> int:
+        """En cuántos proveedores distintos podría quedar un archivo de ese tamaño."""
+        utiles = (c for c in self._cuentas if not c.saliendo and tamano <= c.maximo_objeto)
+        return len({c.proveedor for c in utiles})
+
+    def en_curso(self, nombre: str) -> bool:
+        """Mientras sea así, la cuenta no se puede quitar: faltan filas por escribir."""
+        return self._en_curso[nombre] > 0
+
+    @contextmanager
+    def _ocupando(self, nombre: str) -> Iterator[None]:
+        self._en_curso[nombre] += 1
+        try:
+            yield
+        finally:
+            self._en_curso[nombre] -= 1
 
     async def conservar(
         self, espacio_id: UUID, origen: Path, actor: str, copias: int | None = None
@@ -91,10 +113,7 @@ class Almacen:
             copia = Copia("", objeto, huella, cifrado.stat().st_size)
             pendientes = await self._candidatas(copia.tamano)
             while len(proveedores) < pedidas and (cuenta := self._turno(pendientes, proveedores)):
-                if await self._subir_y_verificar(cuenta, cifrado, copia):
-                    await self._repositorio.anotar_copia(
-                        espacio_id, archivo.id, replace(copia, cuenta=cuenta.nombre)
-                    )
+                if await self._poner(espacio_id, archivo.id, cuenta, cifrado, copia):
                     proveedores.add(cuenta.proveedor)
         if len(proveedores) < pedidas:
             raise SinCopias(f"{len(proveedores)} de {pedidas} copias")
@@ -192,10 +211,7 @@ class Almacen:
                 molde = Copia("", origen.objeto, origen.huella_cifrada, origen.tamano)
                 pendientes = await self._candidatas(molde.tamano)
                 while destino := self._turno(pendientes, proveedores):
-                    if await self._subir_y_verificar(destino, cifrado, molde):
-                        await self._repositorio.anotar_copia(
-                            espacio_id, archivo_id, replace(molde, cuenta=destino.nombre)
-                        )
+                    if await self._poner(espacio_id, archivo_id, destino, cifrado, molde):
                         return
         raise SinCopias("no se pudo reponer la segunda copia")
 
@@ -218,12 +234,34 @@ class Almacen:
             molde = Copia("", origen.objeto, origen.huella_cifrada, origen.tamano)
             pendientes = await self._candidatas(molde.tamano)
             while destino := self._turno(pendientes, proveedores):
-                if await self._subir_y_verificar(destino, cifrado, molde):
-                    await self._repositorio.anotar_copia(
-                        espacio_id, archivo_id, replace(molde, cuenta=destino.nombre)
-                    )
+                if await self._poner(espacio_id, archivo_id, destino, cifrado, molde):
                     return vieja
         raise SinCopias("no cabe en otra nube")
+
+    async def _poner(
+        self,
+        espacio_id: UUID,
+        archivo_id: UUID,
+        cuenta: CuentaDeAlmacen,
+        cifrado: Path,
+        molde: Copia,
+    ) -> bool:
+        """Sube, verifica y anota como una sola cosa a ojos de quien quiera quitar la cuenta."""
+        with self._ocupando(cuenta.nombre):
+            if not await self._subir_y_verificar(cuenta, cifrado, molde):
+                return False
+            copia = replace(molde, cuenta=cuenta.nombre)
+            await self._repositorio.anotar_copia(espacio_id, archivo_id, copia)
+        return True
+
+    async def sobrante(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> Copia | None:
+        """La copia en `cuenta`, solo si queda otra sana en otro sitio."""
+        hechas = await self._repositorio.copias(espacio_id, archivo_id)
+        suya = next((c for c in hechas if c.cuenta == cuenta), None)
+        for otra in hechas:
+            if suya is not None and otra is not suya and await self.copia_sana(otra):
+                return suya
+        return None
 
     async def _bajar_una(self, copias: list[Copia], destino: Path) -> Copia:
         for copia in copias:

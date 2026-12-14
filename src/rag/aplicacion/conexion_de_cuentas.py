@@ -38,6 +38,7 @@ class _Enlace:
     estado: str = ""  # huella de lo que viaja al proveedor
     cliente: str = ""
     secreto: str = ""
+    renueva: bool = False  # cambia las claves de una ya conectada
 
 
 def _huella(ficha: str) -> str:
@@ -68,17 +69,26 @@ class ConexionDeCuentas:
         self._enlace: _Enlace | None = None  # uno a la vez; se pierde al reiniciar y se pide otro
         self._codigo: _Enlace | None = None
         self._turno = asyncio.Lock()
+        self.al_conectar: Callable[[], Awaitable[None]] | None = None
+
+    def renovables(self) -> list[tuple[str, str]]:
+        """Las conectadas cuyas claves se pueden cambiar sin desconectarlas."""
+        puestos = {c.proveedor for c in self._cuentas if not c.saliendo}
+        puestos -= {"telegram"} if self._autorizador else {"telegram", *CON_PERMISO}
+        return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave in puestos]
 
     def disponibles(self) -> list[tuple[str, str]]:
         puestos = {c.proveedor for c in self._cuentas}
         fuera = puestos if self._autorizador else puestos | CON_PERMISO
         return [(clave, nombre) for clave, nombre in PROVEEDORES.items() if clave not in fuera]
 
-    def enlace(self, proveedor: str) -> str | None:
-        if proveedor == "telegram" or proveedor not in dict(self.disponibles()):
+    def enlace(self, proveedor: str, renueva: bool = False) -> str | None:
+        posibles = self.renovables() if renueva else self.disponibles()
+        if proveedor == "telegram" or proveedor not in dict(posibles):
             return None
         ficha = secrets.token_urlsafe(32)
-        self._enlace = _Enlace(_huella(ficha), proveedor, self._reloj.ahora() + VIGENCIA)
+        vence = self._reloj.ahora() + VIGENCIA
+        self._enlace = _Enlace(_huella(ficha), proveedor, vence, renueva=renueva)
         return f"{self._base}/cuenta/{ficha}"
 
     def codigo(self) -> str | None:
@@ -89,10 +99,19 @@ class ConexionDeCuentas:
         self._codigo = _Enlace(_huella(codigo), "telegram", self._reloj.ahora() + VIGENCIA)
         return codigo
 
-    async def canal_recibido(self, chat: str, texto: str) -> bool:
+    def es_codigo(self, texto: str) -> bool:
+        return self._valido(self._codigo, texto.strip()) is not None
+
+    async def canal_recibido(self, chat: str, texto: str, publico: bool = False) -> bool:
         """Verdadero si el texto era el código, haya salido bien o no la conexión."""
         async with self._turno:
-            if self._valido(self._codigo, texto.strip()) is None:
+            if not self.es_codigo(texto):
+                return False
+            if publico:  # el código sigue sirviendo
+                await self._avisar(
+                    "Ese canal es público: lo guardado quedaría a la vista. Hazlo privado y "
+                    "publica el código otra vez."
+                )
                 return False
             self._codigo = None
             try:
@@ -104,8 +123,13 @@ class ConexionDeCuentas:
                 )
             else:
                 aviso = "✈️ Telegram quedó conectado: guardará segundas copias de hasta 20 MB."
+                await self._despertar()
         await self._avisar(aviso)
         return True
+
+    async def _despertar(self) -> None:
+        if self.al_conectar:
+            await self.al_conectar()
 
     def _vivo(self, ficha: str) -> _Enlace | None:
         return self._valido(self._enlace, ficha)
@@ -166,17 +190,24 @@ class ConexionDeCuentas:
                     enlace.proveedor, enlace.cliente, enlace.secreto, codigo, self.vuelta
                 )
                 clave = json.dumps({"secreto": enlace.secreto, "token": token})
-                cuenta = await self._conector.conectar(enlace.proveedor, enlace.cliente, clave)
+                cuenta = await self._unir(enlace, enlace.cliente, clave)
             except ErrorDeCuenta:
                 return "no"
             self._enlace = None
-        await self._anunciar(enlace.proveedor, cuenta)
+        await self._anunciar(enlace, cuenta)
         return "lista"
 
-    async def _anunciar(self, proveedor: str, cuenta: CuentaDeAlmacen) -> None:
-        await self._avisar(
-            f"☁️ {PROVEEDORES[proveedor]} quedó conectada: {cuenta.capacidad / 10**9:.0f} GB más."
-        )
+    async def _unir(self, enlace: _Enlace, usuario: str, clave: str) -> CuentaDeAlmacen:
+        accion = self._conector.renovar if enlace.renueva else self._conector.conectar
+        return await accion(enlace.proveedor, usuario, clave)
+
+    async def _anunciar(self, enlace: _Enlace, cuenta: CuentaDeAlmacen) -> None:
+        await self._despertar()
+        nombre = PROVEEDORES[enlace.proveedor]
+        if enlace.renueva:
+            await self._avisar(f"🔑 {nombre} volvió a quedar conectada.")
+            return
+        await self._avisar(f"☁️ {nombre} quedó conectada: {cuenta.capacidad / 10**9:.0f} GB más.")
 
     async def conectar(self, ficha: str, usuario: str, clave: str) -> str:
         """«lista», «no» (se puede reintentar) o «vencido»."""
@@ -189,9 +220,9 @@ class ConexionDeCuentas:
                 return "no"
             enlace.intentos -= 1
             try:
-                cuenta = await self._conector.conectar(enlace.proveedor, usuario, clave)
+                cuenta = await self._unir(enlace, usuario, clave)
             except ErrorDeCuenta:
                 return "no"
             self._enlace = None
-        await self._anunciar(enlace.proveedor, cuenta)
+        await self._anunciar(enlace, cuenta)
         return "lista"

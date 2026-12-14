@@ -221,6 +221,9 @@ class Pantallas:
             self._espacios.conecta = self._conexion is not None
             self._espacios.al_estrenar = self._pedir_proposito  # RQF-15: cada espacio nuevo
             self._espacios.borra_archivos = papelera is not None
+            self._espacios.hay_nube = lambda: any(
+                not (c.solo_respaldo or c.saliendo) for c in cuentas
+            )
         self.al_recibir: Callable[[], None] = lambda: None  # hay algo nuevo que guardar
         self._mover = (
             PantallasDeMover(
@@ -720,8 +723,8 @@ class Pantallas:
             cuantos = f"{pendientes} archivo{'' if pendientes == 1 else 's'}"
             if nuevas == 2:
                 texto = (
-                    f"Para dejar {cuantos} con doble copia se usa el doble de espacio de tu "
-                    "espacio en esos archivos. Se copian en segundo plano."
+                    f"Para dejar {cuantos} con doble copia, cada uno ocupará el doble de espacio. "
+                    "Se copian en segundo plano."
                 )
             else:
                 texto = (
@@ -769,6 +772,8 @@ class Pantallas:
             f"{doble_marca} Doble: dos nubes distintas. Más seguro (unos {gb(doble)}).\n\n"
             "El cambio se aplica también a lo que ya guardaste, poco a poco."
         )
+        if len({c.proveedor for c in self._cuentas if not c.saliendo}) < 2:
+            texto += "\n\nAhora solo hay una nube: la segunda copia empieza cuando conectes otra."
         botones = (Boton("Simple", "copias:1"), Boton("Doble", "copias:2"))
         await self._decir(
             mensaje, texto, (botones[:2] if permitida else botones[:1], (Boton("⬅️ Ajustes", "aj"),))

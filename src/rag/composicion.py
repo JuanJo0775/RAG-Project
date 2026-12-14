@@ -53,6 +53,7 @@ from rag.adaptadores.postgres.retiro import RetiroPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
+from rag.adaptadores.postgres.sistema import al_conectar_nube
 from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.postgres.temas import TemasPostgres
 from rag.adaptadores.rclone import CuentaRclone
@@ -84,6 +85,7 @@ from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.aplicacion.significado import Significado
 from rag.aplicacion.sugerencias import Proponedor
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
+from rag.dominio.mensaje import Mensaje
 from rag.puertos.canal import Canal, ErrorDeCanal
 from rag.puertos.cuenta import CuentaDeAlmacen
 from rag.puertos.ia import IA
@@ -338,6 +340,40 @@ async def _preparar(
         await fijar_tope_de_ia(url, round(datos.ia.tope_usd * 10**6))
 
 
+def _al_conectar(
+    conexion: ConexionDeCuentas | None, url: str, copias: int, *despertar: Callable[[], None]
+) -> None:
+    """Al conectar una nube se despierta lo que la esperaba (ADR-052)."""
+
+    async def al_conectar() -> None:
+        await al_conectar_nube(url, copias)
+        for uno in despertar:
+            uno()
+
+    if conexion:
+        conexion.al_conectar = al_conectar
+
+
+async def _del_enlace(
+    conexion: ConexionDeCuentas | None,
+    canal: CanalTelegram,
+    admin: str,
+    actualizacion: object,
+    mensaje: Mensaje | None,
+) -> bool:
+    """Lo que es para enlazar el canal no llega a la conversación (ADR-050)."""
+    if mensaje is None:  # quizá es el código publicado en un canal
+        await _enlazar_canal(conexion, canal, actualizacion)
+        return True
+    texto = mensaje.texto or ""
+    if conexion is None or mensaje.remitente != admin or not conexion.es_codigo(texto):
+        return False
+    await canal.enviar(
+        mensaje.conversacion, "Ese código va publicado en el canal, no aquí en el chat."
+    )
+    return True
+
+
 async def _enlazar_canal(
     conexion: ConexionDeCuentas | None, canal: CanalTelegram, actualizacion: object
 ) -> None:
@@ -345,8 +381,8 @@ async def _enlazar_canal(
     publicada = publicacion_de_canal(actualizacion)
     if conexion is None or publicada is None:
         return
-    chat, numero, texto = publicada
-    if await conexion.canal_recibido(chat, texto):
+    chat, numero, texto, publico = publicada
+    if await conexion.canal_recibido(chat, texto, publico):
         with suppress(ErrorDeCanal):
             await canal.borrar(chat, numero)
 
@@ -383,6 +419,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
         telegram=lambda nombre, chat: CuentaTelegram(
             nombre, chat, canal, ObjetosTelegramPostgres(url)
         ),
+        muestra=RetiroPostgres(url).muestra,
     )
     conexion = (
         ConexionDeCuentas(
@@ -498,6 +535,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)
     trabajador = Trabajador(bandeja, almacen, canal, reloj, lectura.despertar)
     pantallas.al_recibir = trabajador.despertar  # mover deja algo nuevo que guardar
+    _al_conectar(conexion, url, datos.almacen.copias, trabajador.despertar, mantenimiento.despertar)
     secreto = secreto_de_webhook(datos.token)
     toques: set[asyncio.Task[bool]] = set()
 
@@ -508,9 +546,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
 
     async def atender(actualizacion: object) -> None:
         mensaje = traducir(actualizacion)
-        if mensaje is None:  # quizá es el código publicado en un canal
-            await _enlazar_canal(conexion, canal, actualizacion)
+        if await _del_enlace(conexion, canal, datos.admin, actualizacion, mensaje):
             return
+        assert mensaje is not None  # noqa: S101 - sin mensaje ya se atendió
         if mensaje.toque:
             # Recuperar un archivo tarda; si Telegram espera, repite el toque.
             tarea = asyncio.create_task(recepcion.atender(mensaje))

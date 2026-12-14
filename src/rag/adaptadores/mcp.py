@@ -113,7 +113,8 @@ CREAR = {
     "description": "El sistema arma el Word o PDF con las fotos guardadas PEGADAS (tú no puedes "
     "descargarlas) y devuelve un enlace de descarga: dáselo a la persona. Úsalo cuando el "
     "documento lleve fotos o imágenes de lo guardado, o ella quiera el estilo por defecto. "
-    "Primero lee las fuentes; en los textos cita con [n] según el orden de 'fuentes'. 'estilo' "
+    "Primero lee las fuentes; en los textos cita con [n] según el orden de 'fuentes'. No "
+    "numeres títulos ni pies ni escribas la sección de fuentes: las pone el sistema. 'estilo' "
     "solo si ella pide otro y 'enviar_al_bot' solo si lo quiere también en su bot. Una imagen "
     "dentro de un ZIP o Word se elige con 'dentro' (nombre o número).",
     "inputSchema": {

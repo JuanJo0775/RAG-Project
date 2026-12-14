@@ -15,6 +15,10 @@ MAXIMO_DE_FILAS = 300
 LARGO_DE_TEXTO = 20_000
 LARGO_DE_CELDA = 2_000
 TIPOS = ("seccion", "parrafo", "lista", "tabla", "imagen")
+# Los chats suelen numerar ellos: el sistema ya lo hace y saldría dos veces.
+_NUMERO_DE_SECCION = re.compile(r"^(\d{1,2}(\.\d{1,2})*[.)]|\d{1,2}(\.\d{1,2})+)\s+")
+_ROTULO = re.compile(r"^(tabla|figura|imagen)\s+\d+\s*([.:–-]\s*|$)", re.IGNORECASE)
+_DE_FUENTES = ("fuentes", "fuentes consultadas", "referencias")
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,22 @@ def _estilo(datos: object) -> Estilo:
     )
 
 
+def _sin_repetir(bloques: tuple[Bloque, ...], estilo: Estilo, con_fuentes: bool) -> list[Bloque]:
+    """Sin los números, rótulos y lista de fuentes que el sistema pone por su cuenta."""
+    limpios: list[Bloque] = []
+    sobra = False
+    for bloque in bloques:
+        if bloque.tipo == "seccion":
+            titulo = _NUMERO_DE_SECCION.sub("", bloque.texto)
+            sobra = con_fuentes and titulo.lower() in _DE_FUENTES
+            if estilo.numerar:
+                bloque = replace(bloque, texto=titulo)
+        if sobra and bloque.tipo in ("seccion", "parrafo", "lista"):
+            continue
+        limpios.append(replace(bloque, leyenda=_ROTULO.sub("", bloque.leyenda)))
+    return limpios
+
+
 def leer_documento(datos: Mapping[str, Any]) -> Documento:
     """Levanta ValueError si no hay con qué armarlo."""
     titulo = _texto(datos.get("titulo"), 200)
@@ -137,4 +157,5 @@ def leer_documento(datos: Mapping[str, Any]) -> Documento:
     fuentes = tuple(_texto(f, 64) for f in _lista(datos.get("fuentes"))[:100])
     estilo = _estilo(datos.get("estilo"))
     al_bot = datos.get("enviar_al_bot") is True
-    return Documento(titulo, formato, leidos, fuentes, estilo, al_bot)
+    limpios = tuple(_sin_repetir(leidos, estilo, bool(fuentes)))
+    return Documento(titulo, formato, limpios, fuentes, estilo, al_bot)

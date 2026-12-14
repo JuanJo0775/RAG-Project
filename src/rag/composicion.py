@@ -48,6 +48,7 @@ from rag.adaptadores.postgres.papelera import PapeleraPostgres
 from rag.adaptadores.postgres.pin import PinesPostgres
 from rag.adaptadores.postgres.preguntas import PreguntasPostgres
 from rag.adaptadores.postgres.respaldo import exportar_con_marca
+from rag.adaptadores.postgres.retiro import RetiroPostgres
 from rag.adaptadores.postgres.segundo_paso import SegundoPasoPostgres
 from rag.adaptadores.postgres.sesiones import SesionesPostgres
 from rag.adaptadores.postgres.significado import SignificadoPostgres
@@ -78,6 +79,7 @@ from rag.aplicacion.plantillas import Plantillas
 from rag.aplicacion.presupuesto import IAContada, Presupuesto
 from rag.aplicacion.recepcion import Recepcion
 from rag.aplicacion.redactor import Redactor
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.aplicacion.significado import Significado
 from rag.aplicacion.sugerencias import Proponedor
 from rag.config.ajustes import Ajustes, AjustesAlmacen, AjustesRecepcion
@@ -403,6 +405,13 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
     )
     directorio = DirectorioPostgres(url)
     administracion = AdministracionPostgres(url)
+    retiro = RetiroDeCuentas(
+        cuentas,
+        almacen,
+        RetiroPostgres(url),
+        conectadas,
+        _aviso_a_la_administracion(canal, datos.admin),
+    )
     mantenimiento = TrabajadorDeMantenimiento(
         Mantenimiento(
             MantenimientoPostgres(url),
@@ -413,7 +422,9 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             PapeleraPostgres(url),
         ),
         reloj,
+        retiro,
     )
+    retiro.al_pedir = mantenimiento.despertar
     lectura = _analisis(
         datos, url, cliente, almacen, repositorio, cuentas, canal, reloj, organizacion
     )
@@ -478,6 +489,7 @@ def crear_aplicacion(ajustes: Ajustes, cliente: httpx.AsyncClient | None = None)
             pines=PinesPostgres(url),
             conexion=conexion,
             usado=repositorio.usado,
+            retiro=retiro,
         ),
     )
     recepcion = Recepcion(directorio, bandeja, canal, reloj, datos.admin, pantallas, administracion)

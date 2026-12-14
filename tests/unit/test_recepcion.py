@@ -16,11 +16,12 @@ from rag.aplicacion.control import Control
 from rag.aplicacion.pantallas import Pantallas
 from rag.aplicacion.pantallas_pin import es_destructivo
 from rag.aplicacion.recepcion import Recepcion
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.dominio.archivo import Detalle, Guardado
 from rag.dominio.cuota import LIMITE_DEL_CANAL, Limites
 from rag.dominio.mensaje import Adjunto, Mensaje
 from rag.dominio.persona import ADMINISTRADOR, MIEMBRO, Persona
-from tests.unit.dobles import CuentaFalsa, RepositorioFalso
+from tests.unit.dobles import CuentaFalsa, RepositorioFalso, RetiroFalso
 from tests.unit.dobles_canal import (
     AdministracionFalsa,
     BandejaDeEntradaFalsa,
@@ -92,6 +93,17 @@ class Escena:
                 self.administracion,
                 self.cuentas,
                 pines=self.pines,
+                retiro=(
+                    RetiroDeCuentas(
+                        self.cuentas,  # type: ignore[arg-type]
+                        self.almacen,
+                        RetiroFalso(self.repositorio),
+                        RetiroFalso(self.repositorio),
+                        None,  # type: ignore[arg-type]  # aquí solo se pide salir
+                    )
+                    if con_conexion
+                    else None
+                ),
                 conexion=(
                     ConexionDeCuentas(
                         None,  # type: ignore[arg-type]  # aquí solo se pide el enlace

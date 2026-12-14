@@ -29,6 +29,7 @@ class CuentaRclone:
     limite_s: float = 600
     al_terminar: Callable[[], Awaitable[None]] | None = None  # rclone pudo renovar un permiso
     solo_respaldo: bool = False
+    saliendo: bool = False
 
     def _ruta(self, objeto: str) -> str:
         return f"{self.remoto}:objetos/{objeto}"

@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.menus import menu_de
 from rag.aplicacion.pantallas_control import PantallasDeControl
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.dominio import totp
 from rag.dominio.mensaje import Boton, Filas, Mensaje
 from rag.dominio.persona import Persona
@@ -40,6 +41,7 @@ class Control:
         pines: Pines | None = None,
         conexion: ConexionDeCuentas | None = None,
         usado: Callable[[], Awaitable[Mapping[str, int]]] | None = None,
+        retiro: RetiroDeCuentas | None = None,
     ) -> None:
         self._segundo_paso = segundo_paso
         self._sesiones = sesiones
@@ -47,7 +49,9 @@ class Control:
         self._reloj = reloj
         self._clave = clave
         self._pantallas = (
-            PantallasDeControl(administracion, canal, reloj, cuentas, pines, conexion, usado)
+            PantallasDeControl(
+                administracion, canal, reloj, cuentas, pines, conexion, usado, retiro
+            )
             if administracion
             else None
         )

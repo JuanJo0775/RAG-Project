@@ -36,6 +36,7 @@ class RegistroDeObjetos(Protocol):
 class CuentaTelegram:
     proveedor = "telegram"
     solo_respaldo = True
+    saliendo = False
     capacidad = SIN_TOPE
     maximo_objeto = MAXIMO
 

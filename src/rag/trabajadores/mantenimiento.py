@@ -5,6 +5,7 @@ import logging
 from contextlib import suppress
 
 from rag.aplicacion.mantenimiento import Mantenimiento
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.puertos.reloj import Reloj
 
 registro = logging.getLogger(__name__)
@@ -14,8 +15,11 @@ ESPERA_MAXIMA_S = 86400  # se despierta al menos una vez al día
 
 
 class TrabajadorDeMantenimiento:
-    def __init__(self, servicio: Mantenimiento, reloj: Reloj) -> None:
+    def __init__(
+        self, servicio: Mantenimiento, reloj: Reloj, retiro: RetiroDeCuentas | None = None
+    ) -> None:
         self._servicio = servicio
+        self._retiro = retiro
         self._reloj = reloj
         self._aviso = asyncio.Event()
 
@@ -39,6 +43,8 @@ class TrabajadorDeMantenimiento:
                     falta = (proxima - self._reloj.ahora()).total_seconds()
                     # Si ya venció y sigue ahí, algo falló: se reintenta en un rato.
                     espera = ESPERA_TRAS_FALLO_S if falta <= 0 else min(falta, ESPERA_MAXIMA_S)
+                if self._retiro and await self._retiro.avanzar():
+                    espera = min(espera, ESPERA_TRAS_FALLO_S)
             except Exception:
                 registro.exception("mantenimiento_fallido")
             with suppress(TimeoutError):

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
 from rag.aplicacion.respuesta import responder
+from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
 from rag.dominio.espacios import huella_de_codigo
 from rag.dominio.formato import esc
@@ -64,6 +65,7 @@ class PantallasDeControl:
         pines: Pines | None = None,
         conexion: ConexionDeCuentas | None = None,
         usado: Callable[[], Awaitable[Mapping[str, int]]] | None = None,
+        retiro: RetiroDeCuentas | None = None,
     ) -> None:
         self._administracion = administracion
         self._canal = canal
@@ -72,6 +74,7 @@ class PantallasDeControl:
         self._pines = pines
         self._conexion = conexion
         self._usado = usado
+        self._retiro = retiro
 
     async def _decir(self, mensaje: Mensaje, texto: str, botones: Filas = ()) -> None:
         await responder(self._canal, mensaje, texto, botones)
@@ -96,8 +99,8 @@ class PantallasDeControl:
             await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
             await self._nubes(mensaje)
-        elif accion == "cta":
-            await self._conectar_cuenta(mensaje, dato)
+        elif accion in ("cta", "des", "desok"):
+            await self._nube(mensaje, accion, dato)
         elif accion == "inv":
             botones = (Boton("Sí, invitar", "ctl:si:inv"), Boton("No", "ctl:inicio"))
             await self._decir(
@@ -332,7 +335,7 @@ class PantallasDeControl:
         )
 
     async def _nubes(self, mensaje: Mensaje) -> None:
-        capacidad = sum(c.capacidad for c in self._cuentas if not c.solo_respaldo)
+        capacidad = sum(c.capacidad for c in self._cuentas if not (c.solo_respaldo or c.saliendo))
         nube = await self._administracion.nube(capacidad)
         usado = await self._usado() if self._usado else {}
         lineas = [
@@ -340,6 +343,7 @@ class PantallasDeControl:
             *(
                 f"• {esc(c.nombre)}: {gb(usado.get(c.nombre, 0))} "
                 + ("en segundas copias" if c.solo_respaldo else f"de {gb(c.capacidad)}")
+                + (" · saliendo" if c.saliendo else "")
                 for c in self._cuentas
             ),
             f"Asignado a usuarios: {gb(nube.asignado)}",
@@ -354,8 +358,40 @@ class PantallasDeControl:
             (Boton(f"➕ Conectar {nombre}", f"ctl:cta:{clave}"),)
             for clave, nombre in (self._conexion.disponibles() if self._conexion else ())
         ]
+        filas += [
+            (Boton(f"⛔ Desconectar {c.nombre}", f"ctl:des:{c.nombre}"),)
+            for c in self._cuentas
+            if self._retiro and not c.saliendo
+        ]
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
+
+    async def _nube(self, mensaje: Mensaje, accion: str, dato: str) -> None:
+        if accion == "cta":
+            await self._conectar_cuenta(mensaje, dato)
+            return
+        if self._retiro is None:
+            return
+        volver = (Boton("⬅️ Nubes", "ctl:nub"),)
+        si = accion == "desok"
+        motivo = await (self._retiro.pedir(dato) if si else self._retiro.motivo(dato))
+        if motivo:
+            await self._decir(mensaje, motivo, (volver,))
+        elif si:
+            await self._decir(
+                mensaje,
+                f"{esc(dato)} está saliendo: ya no recibe archivos y voy mudando los suyos. "
+                "Te aviso cuando quede desconectada.",
+                (volver,),
+            )
+        else:
+            boton = Boton("Sí, desconectar", f"ctl:desok:{dato}")
+            await self._decir(
+                mensaje,
+                f"¿Desconectar {esc(dato)}? Primero paso sus archivos a otra nube y compruebo "
+                "cada uno; solo entonces la quito.",
+                ((boton,), volver),
+            )
 
     async def _conectar_canal(self, mensaje: Mensaje) -> None:
         codigo = self._conexion.codigo() if self._conexion else None

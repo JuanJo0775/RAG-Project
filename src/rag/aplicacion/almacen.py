@@ -106,13 +106,17 @@ class Almacen:
             (cuenta.capacidad - usado.get(cuenta.nombre, 0), cuenta) for cuenta in self._cuentas
         ]
         libres.sort(key=lambda par: par[0], reverse=True)
-        return [c for libre, c in libres if tamano <= libre and tamano <= c.maximo_objeto]
+        return [
+            c
+            for libre, c in libres
+            if not c.saliendo and tamano <= libre and tamano <= c.maximo_objeto
+        ]
 
     def _turno(
         self, pendientes: list[CuentaDeAlmacen], proveedores: set[str]
     ) -> CuentaDeAlmacen | None:
         """Saca la siguiente. La de solo respaldo va de segunda y nunca queda sola (ADR-050)."""
-        principales = {c.proveedor for c in self._cuentas if not c.solo_respaldo}
+        principales = {c.proveedor for c in self._cuentas if not (c.solo_respaldo or c.saliendo)}
         hay_principal = bool(principales & proveedores)
         libres = [
             c
@@ -136,9 +140,10 @@ class Almacen:
         try:
             await cuenta.subir(cifrado, copia.objeto)
             await cuenta.bajar(copia.objeto, vuelta)
-            if await _huella(vuelta) == copia.huella_cifrada:
+            igual = await _huella(vuelta) == copia.huella_cifrada
+            if igual and not cuenta.saliendo:  # pudo pedirse salir mientras subía
                 return True
-            registro.warning("copia_distinta")
+            registro.warning("copia_no_aceptada")
             with suppress(ErrorDeCuenta):
                 await cuenta.borrar(copia.objeto)
         except ErrorDeCuenta:
@@ -193,6 +198,45 @@ class Almacen:
                         )
                         return
         raise SinCopias("no se pudo reponer la segunda copia")
+
+    async def mudar(self, espacio_id: UUID, archivo_id: UUID, saliente: str) -> Copia | None:
+        """Deja en otra nube lo que está en `saliente` y devuelve la copia vieja (ADR-051).
+
+        None si no tiene nada ahí; SinCopias si no hay una copia legible o ningún otro sitio.
+        """
+        hechas = await self._repositorio.copias(espacio_id, archivo_id)
+        vieja = next((c for c in hechas if c.cuenta == saliente), None)
+        if vieja is None:
+            return None
+        otras = [c for c in hechas if c.cuenta != saliente]
+        proveedores = {
+            cuenta.proveedor for c in otras if (cuenta := por_nombre(self._cuentas, c.cuenta))
+        }
+        with tempfile.TemporaryDirectory() as temporal:
+            cifrado = Path(temporal) / "cifrado"
+            origen = await self._bajar_una([vieja, *otras], cifrado)
+            molde = Copia("", origen.objeto, origen.huella_cifrada, origen.tamano)
+            pendientes = await self._candidatas(molde.tamano)
+            while destino := self._turno(pendientes, proveedores):
+                if await self._subir_y_verificar(destino, cifrado, molde):
+                    await self._repositorio.anotar_copia(
+                        espacio_id, archivo_id, replace(molde, cuenta=destino.nombre)
+                    )
+                    return vieja
+        raise SinCopias("no cabe en otra nube")
+
+    async def _bajar_una(self, copias: list[Copia], destino: Path) -> Copia:
+        for copia in copias:
+            cuenta = por_nombre(self._cuentas, copia.cuenta)
+            if cuenta is None:
+                continue
+            try:
+                await cuenta.bajar(copia.objeto, destino)
+            except ErrorDeCuenta:
+                continue
+            if await _huella(destino) == copia.huella_cifrada:
+                return copia
+        raise SinCopias("no hay una copia legible")
 
     async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
         archivo = await self._repositorio.buscar(espacio_id, archivo_id)

@@ -20,6 +20,7 @@ class CuentaFalsa:
         self.corrompe = False
         self.subidas = 0
         self.solo_respaldo = False
+        self.saliendo = False
 
     def _comprobar(self) -> None:
         if self.caida:
@@ -78,3 +79,46 @@ class RepositorioFalso:
             if archivo.id == archivo_id and not archivo.conservado:
                 self.archivos[clave] = replace(archivo, conservado=True)
                 self.conservados.append((archivo_id, actor))
+
+
+class RetiroFalso:
+    """Lo que la base sabe de las copias, sobre el mismo repositorio en memoria."""
+
+    def __init__(self, repositorio: RepositorioFalso) -> None:
+        self.repo = repositorio
+        self.instantaneas_de: dict[str, list[str]] = {}
+        self.salientes: list[str] = []
+        self.retiradas: list[str] = []
+
+    def _todas(self) -> list[tuple[UUID, UUID, str]]:
+        return [
+            (espacio, a.id, c.cuenta)
+            for (espacio, _), a in self.repo.archivos.items()
+            for c in self.repo._copias.get(a.id, [])
+        ]
+
+    async def pendientes(self, cuenta: str) -> list[tuple[UUID, UUID]]:
+        return [(e, a) for e, a, c in self._todas() if c == cuenta]
+
+    async def copias_por_archivo(self) -> int:
+        return max((len(c) for c in self.repo._copias.values()), default=0)
+
+    async def usado(self) -> dict[str, int]:
+        return await self.repo.usado()
+
+    async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
+        self.repo._copias[archivo_id] = [
+            c for c in self.repo._copias[archivo_id] if c.cuenta != cuenta
+        ]
+
+    async def instantaneas(self, cuenta: str) -> list[str]:
+        return list(self.instantaneas_de.get(cuenta, []))
+
+    async def olvidar_instantanea(self, nombre: str, cuenta: str) -> None:
+        self.instantaneas_de[cuenta].remove(nombre)
+
+    async def marcar_saliente(self, nombre: str) -> None:
+        self.salientes.append(nombre)
+
+    async def retirar(self, nombre: str) -> None:
+        self.retiradas.append(nombre)

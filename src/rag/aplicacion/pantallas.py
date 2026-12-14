@@ -759,7 +759,7 @@ class Pantallas:
         actual = (await self._directorio.espacio(persona)).copias or self._copias
         suyo = await self._espacios.actual(persona) if self._espacios else None
         # Lo que cabe es el tamaño de SU espacio, no la suma de las nubes de todo el sistema.
-        nubes = sum(c.capacidad for c in self._cuentas if not c.solo_respaldo)
+        nubes = sum(c.capacidad for c in self._cuentas if not (c.solo_respaldo or c.saliendo))
         total = suyo.tamano_bytes if suyo else nubes
         doble = total // 2
         simple_marca, doble_marca = ("●", "○") if actual == 1 else ("○", "●")

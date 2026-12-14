@@ -4,14 +4,25 @@ Sistema genérico de gestión y aprovechamiento de información (SGI). Recibe po
 mensajería fotos, documentos, notas y audios, conserva los originales, los organiza en dimensiones
 que surgen de la propia información, responde citando las fuentes y genera Word, PDF, Excel y ZIP.
 
-**Estado:** proyecto naciente. Están los cimientos (iteración I0 del plan): configuración, base con
-aislamiento por espacio, registro e imagen. El sistema todavía no hace nada de lo anterior.
+**Estado:** en producción; falta la prueba piloto de 4 semanas.
+
+## Cómo se usa
+
+1. **Guardar:** por el bot de Telegram se envían fotos, documentos, ZIP, notas y audios. El sistema
+   los cifra, los lee (también lo que se ve en una foto), les pone título, fecha y temas, y los
+   indexa por significado.
+2. **Pedir informes:** se conecta un chat propio (Claude, ChatGPT u otro con MCP) desde
+   *Ajustes → Conectar una IA*. El chat busca, lee, calcula y redacta, con la guía que se le adjunte
+   o con el estilo por defecto. El sistema arma el Word o PDF con las fotos pegadas y da el enlace
+   en el mismo chat.
+3. **Revisar:** en el bot se consulta, se corrige, se borra (con papelera) y se confirma lo que un
+   chat propone cambiar. El chat no cambia nada por sí solo ni ve lo marcado como sensible.
 
 ## Requisitos
 
 - Python 3.14 o posterior
 - [uv](https://docs.astral.sh/uv/)
-- PostgreSQL 16 o posterior (pgvector desde la iteración I4)
+- PostgreSQL 16 o posterior; con pgvector, búsqueda por significado (sin él, solo por palabras)
 
 ## Instalar, probar y ejecutar
 

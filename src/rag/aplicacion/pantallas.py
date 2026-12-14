@@ -200,7 +200,7 @@ class Pantallas:
             Lectura(
                 lectura_externa,
                 catalogo,
-                self._archivos.hallar,
+                self._archivos.hallar_amplio,
                 accesos,
                 almacen,
                 url_publica or "",

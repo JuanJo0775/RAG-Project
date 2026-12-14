@@ -9,7 +9,7 @@ import hmac
 import json
 import secrets
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -21,6 +21,7 @@ from rag.puertos.acceso_externo import (
     CODIGO,
     RENOVACION,
     AccesosExternos,
+    Clave,
     Secreto,
 )
 from rag.puertos.reloj import Reloj
@@ -30,6 +31,7 @@ VIDA_DEL_CODIGO = timedelta(minutes=5)
 VIDA_DEL_ACCESO = timedelta(hours=1)
 VIDA_DE_RENOVACION = timedelta(days=90)
 VIDA_DEL_ENLACE = timedelta(minutes=30)
+MAXIMO_DE_CLAVES = 5
 MAXIMO_DE_DESTINOS = 5
 LARGO_DE_DESTINO = 400
 LOCALES = ("localhost", "127.0.0.1", "::1")
@@ -81,23 +83,36 @@ class AccesoExterno:
         self._reloj = reloj
         self._secreto = secreto
 
-    async def crear_clave(self, persona: Persona) -> str | None:
-        """None si el espacio no se puede compartir. La anterior deja de valer."""
+    async def crear_clave(self, persona: Persona, renovar: UUID | None = None) -> str | None:
+        """Una clave más, o la nueva de `renovar`, que deja de valer con lo conectado a ella.
+
+        None si el espacio no se puede compartir, ya hay demasiadas o `renovar` ya no existe.
+        """
         if not await self._accesos.puede_compartir(persona.espacio_id):
             return None
-        await self._accesos.revocar(persona)
+        claves = await self._accesos.claves(persona)
+        if renovar is None:
+            usados = {c.numero for c in claves}
+            libres = (n for n in range(1, MAXIMO_DE_CLAVES + 1) if n not in usados)
+            numero = next(libres, None)
+        else:
+            numero = next((c.numero for c in claves if c.id == renovar), None)
+            if numero is not None:
+                await self._accesos.revocar(persona, renovar)
+        if numero is None:
+            return None
         clave = PREFIJO + secrets.token_urlsafe(32)
-        await self._accesos.guardar(persona, CLAVE, huella(clave), {}, None)
+        await self._accesos.guardar(persona, CLAVE, huella(clave), {"numero": str(numero)}, None)
         return clave
 
-    async def revocar(self, persona: Persona) -> bool:
-        return await self._accesos.revocar(persona)
+    async def revocar(self, persona: Persona, clave_id: UUID | None = None) -> bool:
+        return await self._accesos.revocar(persona, clave_id)
 
     async def puede_compartir(self, persona: Persona) -> bool:
         return await self._accesos.puede_compartir(persona.espacio_id)
 
-    async def clave_desde(self, persona: Persona) -> datetime | None:
-        return await self._accesos.clave_desde(persona)
+    async def claves(self, persona: Persona) -> list[Clave]:
+        return await self._accesos.claves(persona)
 
     async def quien(self, token: str) -> Secreto | None:
         secreto = await self._accesos.resolver(huella(token), (CLAVE, ACCESO))
@@ -144,7 +159,8 @@ class AccesoExterno:
     async def autorizar(self, clave: str, cliente: str, destino: str, reto: str) -> str | None:
         """El código para canjear, si la clave vale."""
         secreto = await self._accesos.resolver(huella(clave.strip()), (CLAVE,))
-        if secreto is None or self.destino_valido(cliente, destino) is None or not reto:
+        nombre = self.destino_valido(cliente, destino)
+        if secreto is None or nombre is None or not reto:
             return None
         codigo = secrets.token_urlsafe(32)
         datos = {
@@ -152,6 +168,7 @@ class AccesoExterno:
             "cliente": huella(cliente),
             "destino": destino,
             "reto": reto,
+            "ia": nombre,
         }
         vence = self._reloj.ahora() + VIDA_DEL_CODIGO
         await self._accesos.guardar(secreto.persona, CODIGO, huella(codigo), datos, vence)
@@ -171,17 +188,22 @@ class AccesoExterno:
             or not hmac.compare_digest(reto.encode(), datos.get("reto", "").encode())
         ):
             return None
-        return await self._emitir(secreto.persona, datos["clave"], datos["cliente"])
+        return await self._emitir(
+            secreto.persona, datos["clave"], datos["cliente"], datos.get("ia", "")
+        )
 
     async def renovar(self, token: str, cliente: str) -> dict[str, Any] | None:
         secreto = await self._accesos.gastar(huella(token), (RENOVACION,))
         if secreto is None or secreto.datos.get("cliente") != huella(cliente):
             return None
-        return await self._emitir(secreto.persona, secreto.datos["clave"], huella(cliente))
+        datos = secreto.datos
+        return await self._emitir(
+            secreto.persona, datos["clave"], huella(cliente), datos.get("ia", "")
+        )
 
-    async def _emitir(self, persona: Persona, clave: str, cliente: str) -> dict[str, Any]:
+    async def _emitir(self, persona: Persona, clave: str, cliente: str, ia: str) -> dict[str, Any]:
         acceso, renovacion = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        datos, ahora = {"clave": clave, "cliente": cliente}, self._reloj.ahora()
+        datos, ahora = {"clave": clave, "cliente": cliente, "ia": ia}, self._reloj.ahora()
         await self._accesos.guardar(persona, ACCESO, huella(acceso), datos, ahora + VIDA_DEL_ACCESO)
         await self._accesos.guardar(
             persona, RENOVACION, huella(renovacion), datos, ahora + VIDA_DE_RENOVACION
@@ -193,6 +215,9 @@ class AccesoExterno:
             "refresh_token": renovacion,
             "scope": "leer",
         }
+
+    async def vigente(self, huella_de_la_clave: str) -> bool:
+        return await self._accesos.resolver(huella_de_la_clave, (CLAVE,)) is not None
 
     def firmar_enlace(self, secreto: Secreto, archivo_id: UUID) -> str:
         vence = int((self._reloj.ahora() + VIDA_DEL_ENLACE).timestamp())

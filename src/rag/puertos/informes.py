@@ -8,6 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from rag.dominio.consulta_de_datos import Afirmacion
+from rag.dominio.documento import Documento
 from rag.dominio.informe import Fuente, Informe
 from rag.dominio.persona import Persona
 
@@ -72,6 +73,20 @@ Hoja = tuple[str, Sequence[str], Sequence[Sequence[str]]]  # nombre, encabezados
 
 class Documentos(Protocol):
     def excel(self, hojas: Sequence[Hoja], destino: Path) -> None: ...
+
+    def imagen(self, origen: Path, dentro: str, destino: Path) -> bool:
+        """Deja en `destino` un JPEG de esa imagen, o de una de las que trae un ZIP o Word."""
+        ...
+
+    def libre(
+        self,
+        documento: Documento,
+        fuentes: Sequence[Fuente],
+        imagenes: Mapping[int, Path],
+        destino: Path,
+    ) -> None:
+        """El documento pedido por un chat; `imagenes`: por posición de su bloque."""
+        ...
 
     def word(
         self,

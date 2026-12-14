@@ -23,6 +23,16 @@ class Secreto:
     datos: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Clave:
+    """Una de las claves de una persona en un espacio, y las IA que entraron con ella."""
+
+    id: UUID
+    numero: int
+    creada: datetime
+    ias: tuple[str, ...] = ()  # el nombre que cada una dice tener
+
+
 class AccesosExternos(Protocol):
     async def puede_compartir(self, espacio_id: UUID) -> bool:
         """Activo y no sensible."""
@@ -45,11 +55,13 @@ class AccesosExternos(Protocol):
         """Como resolver, y lo borra: sirve una sola vez."""
         ...
 
-    async def revocar(self, persona: Persona) -> bool:
-        """Quita la clave y todo lo conectado con ella."""
+    async def revocar(self, persona: Persona, clave_id: UUID | None = None) -> bool:
+        """Quita esa clave, o todas, con todo lo conectado con ellas."""
         ...
 
-    async def clave_desde(self, persona: Persona) -> datetime | None: ...
+    async def claves(self, persona: Persona) -> list[Clave]:
+        """De la más antigua a la más nueva."""
+        ...
 
 
 class LecturaExterna(Protocol):

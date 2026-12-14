@@ -18,7 +18,8 @@ from starlette.routing import Route
 from rag.adaptadores.postgres.conexion import solo_lectura
 from rag.aplicacion.acceso_externo import AccesoExterno
 from rag.aplicacion.lectura_externa import REGLAS, Lectura, NoEncontrado
-from rag.aplicacion.plantillas import enmarcar
+from rag.aplicacion.plantillas import ESTILO, PASOS, enmarcar
+from rag.aplicacion.redactor import Redactor
 from rag.aplicacion.sugerencias import Proponedor
 from rag.puertos.acceso_externo import Secreto
 
@@ -51,7 +52,8 @@ HERRAMIENTAS = [
     _herramienta(
         "buscar",
         "Busca en lo guardado por la persona. La consulta va en español natural, con tema, "
-        "tipo o fechas ('fotos de castellano de julio'); vacía trae lo más reciente. Devuelve "
+        "tipo o fechas ('fotos de castellano de julio'); encuentra por tema y por "
+        "lo que se ve en las fotos; vacía trae lo más reciente. Devuelve "
         "fragmentos con su lugar para citarlos.",
         {"consulta": _TEXTO, "limite": {"type": "integer", "minimum": 1, "maximum": 30}},
     ),
@@ -77,8 +79,9 @@ HERRAMIENTAS = [
     ),
     _herramienta(
         "plantillas",
-        "Los formatos de informe que hay; con 'nombre', lo que pide ese formato. Úsalo antes de "
-        "redactar un informe si la persona nombra una plantilla o formato.",
+        "Las plantillas de informe, los pasos para hacerlo y el estilo por defecto; con "
+        "'nombre', lo que pide esa plantilla. Úsalo siempre antes de redactar un informe o "
+        "crear un Word o PDF.",
         {"nombre": _TEXTO},
     ),
     _herramienta("search", "Search the person's saved material.", {"query": _TEXTO}, ("query",)),
@@ -105,6 +108,62 @@ PROPONER = {
 }
 
 
+CREAR = {
+    "name": "crear_documento",
+    "description": "El sistema arma el Word o PDF con las fotos guardadas PEGADAS (tú no puedes "
+    "descargarlas) y devuelve un enlace de descarga: dáselo a la persona. Úsalo cuando el "
+    "documento lleve fotos o imágenes de lo guardado, o ella quiera el estilo por defecto. "
+    "Primero lee las fuentes; en los textos cita con [n] según el orden de 'fuentes'. 'estilo' "
+    "solo si ella pide otro y 'enviar_al_bot' solo si lo quiere también en su bot. Una imagen "
+    "dentro de un ZIP o Word se elige con 'dentro' (nombre o número).",
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "titulo": _TEXTO,
+            "formato": {"type": "string", "enum": ["pdf", "word"]},
+            "bloques": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tipo": {
+                            "type": "string",
+                            "enum": ["seccion", "parrafo", "lista", "tabla", "imagen"],
+                        },
+                        "texto": _TEXTO,
+                        "nivel": {"type": "integer", "minimum": 1, "maximum": 3},
+                        "elementos": {"type": "array", "items": _TEXTO},
+                        "columnas": {"type": "array", "items": _TEXTO},
+                        "filas": {"type": "array", "items": {"type": "array", "items": _TEXTO}},
+                        "id": _ID,
+                        "dentro": _TEXTO,
+                        "leyenda": _TEXTO,
+                    },
+                    "required": ["tipo"],
+                },
+            },
+            "fuentes": {"type": "array", "items": _ID},
+            "enviar_al_bot": {"type": "boolean"},
+            "estilo": {
+                "type": "object",
+                "properties": {
+                    "letra": _TEXTO,
+                    "tamano": {"type": "integer"},
+                    "interlineado": {"type": "number"},
+                    "margen_cm": {"type": "number"},
+                    "sangria_cm": {"type": "number"},
+                    "justificado": {"type": "boolean"},
+                    "color_titulos": _TEXTO,
+                    "numerar_secciones": {"type": "boolean"},
+                },
+            },
+        },
+        "required": ["titulo", "bloques"],
+    },
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+}
+
+
 class ServidorMCP:
     def __init__(
         self,
@@ -113,19 +172,40 @@ class ServidorMCP:
         anotar: Callable[[Any, str], Awaitable[None]],
         base: str,
         proponedor: Proponedor | None = None,
+        redactor: Redactor | None = None,
     ) -> None:
         self._lectura = lectura
         self._acceso = acceso
         self._anotar = anotar
         self._base = base
         self._proponedor = proponedor
-        self._herramientas = [*HERRAMIENTAS, *([PROPONER] if proponedor else [])]
+        self._redactor = redactor
+        self._herramientas = [
+            *HERRAMIENTAS,
+            *([PROPONER] if proponedor else []),
+            *([CREAR] if redactor else []),
+        ]
 
     def rutas(self) -> list[Route]:
         return [
             Route("/mcp", self._entrada, methods=["POST"]),
             Route("/original/{firma}", self._original),
+            Route("/documento/{ficha}", self._documento),
         ]
+
+    async def _documento(self, pedido: Request) -> Response:
+        hecho = None
+        if self._redactor:
+            with solo_lectura():
+                hecho = await self._redactor.abrir(pedido.path_params["ficha"])
+        if hecho is None:
+            return Response("El enlace venció o ya no vale.", status_code=404)
+        contenido, nombre = hecho
+        return Response(
+            contenido,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+        )
 
     async def _original(self, pedido: Request) -> Response:
         temporal = tempfile.TemporaryDirectory(prefix="rag-")
@@ -179,7 +259,7 @@ class ServidorMCP:
                     "protocolVersion": pedida if pedida in VERSIONES else VERSIONES[0],
                     "capabilities": {"tools": {}, "prompts": {}},
                     "serverInfo": {"name": "rag-project", "version": "1"},
-                    "instructions": REGLAS,
+                    "instructions": f"{REGLAS}\n\n{PASOS}\n\n{ESTILO}",
                 },
             )
         if metodo == "ping":
@@ -219,6 +299,7 @@ class ServidorMCP:
         texto = (
             f"Redacta un informe sobre «{tema_pedido or 'lo más reciente'}». Primero usa buscar y "
             f"leer_elemento para reunir las fuentes.\n{REGLAS}\n\n{enmarcar(plantilla)}"
+            f"\n\n{PASOS}\n\n{ESTILO}"
         )
         mensaje = {"role": "user", "content": {"type": "text", "text": texto}}
         await self._anotar(persona, "pedido")
@@ -260,6 +341,8 @@ class ServidorMCP:
                     "metadata": {"fecha": leido["fecha"], "archivo": leido["archivo"]},
                 }
             )
+        if nombre == "crear_documento" and self._redactor:
+            return await self._redactor.crear(secreto, datos)
         if nombre == "proponer_cambio" and self._proponedor:
             return await self._proponedor.proponer(
                 persona, str(datos["cambio"]), str(datos["id"]), str(datos.get("valor", ""))

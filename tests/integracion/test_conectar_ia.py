@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -12,7 +13,10 @@ from uuid import UUID
 
 import httpx
 import psycopg
+from docx import Document
+from PIL import Image
 
+from rag.adaptadores.documentos import Word
 from rag.adaptadores.mcp import ServidorMCP
 from rag.adaptadores.oauth import OAuth
 from rag.adaptadores.postgres.acceso_externo import AccesoExternoPostgres
@@ -23,16 +27,20 @@ from rag.adaptadores.postgres.exportacion import ExportacionPostgres
 from rag.adaptadores.postgres.organizacion import OrganizacionPostgres
 from rag.adaptadores.postgres.sugerencias import SugerenciasPostgres
 from rag.adaptadores.web import crear_app
-from rag.aplicacion.acceso_externo import AccesoExterno
+from rag.aplicacion.acceso_externo import MAXIMO_DE_CLAVES, AccesoExterno
 from rag.aplicacion.lectura_externa import Lectura
+from rag.aplicacion.pantallas_conexion import PantallasDeConexion
 from rag.aplicacion.plantillas import Plantillas
+from rag.aplicacion.redactor import Redactor
 from rag.aplicacion.sugerencias import Proponedor
 from rag.dominio.archivo import Guardado
+from rag.dominio.mensaje import Mensaje
 from rag.dominio.persona import Persona
 from rag.puertos.analisis import Trabajo
 from tests.integracion.conftest import ejecutar
 from tests.integracion.test_analisis_pg import _persona
 from tests.integracion.test_evolucion_pg import _dato, _envio
+from tests.unit.dobles_canal import CanalFalso
 
 BASE = "https://rag.example"
 DESTINO = "https://chatgpt.com/retorno"
@@ -48,9 +56,17 @@ class Reloj:
         return datetime.now(UTC) + self.adelanto
 
 
+def _foto() -> bytes:
+    lienzo = BytesIO()
+    Image.new("RGB", (320, 200), (60, 120, 180)).save(lienzo, "JPEG")
+    return lienzo.getvalue()
+
+
 class Originales:
+    contenido = b"original ficticio"
+
     async def recuperar(self, espacio_id: UUID, archivo_id: UUID, destino: Path) -> None:
-        destino.write_bytes(b"original ficticio")
+        destino.write_bytes(self.contenido)
 
 
 class Montaje:
@@ -64,9 +80,15 @@ class Montaje:
             return await catalogo.listar(persona)
 
         plantillas = Plantillas(catalogo, self.repo.fuentes)
+        self.originales = Originales()
         self.lectura = Lectura(
-            self.repo, catalogo, hallar, self.acceso, Originales(), BASE, plantillas
+            self.repo, catalogo, hallar, self.acceso, self.originales, BASE, plantillas
         )
+        self.archivos: list[tuple[str, str, bytes]] = []
+
+        async def enviar_archivo(chat: str, ruta: Path, nombre: str, pie: str = "") -> None:
+            self.archivos.append((chat, nombre, ruta.read_bytes()))
+
         self.enviados: list[tuple[str, str, Any]] = []
         sugerencias = SugerenciasPostgres(url)
 
@@ -75,7 +97,16 @@ class Montaje:
             return "1"
 
         proponedor = Proponedor(sugerencias, self.lectura, catalogo, enviar)
-        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE, proponedor)
+        redactor = Redactor(
+            self.lectura,
+            self.acceso,
+            Word(),
+            sugerencias.conversacion,
+            enviar_archivo,
+            self.reloj,
+            BASE,
+        )
+        mcp = ServidorMCP(self.lectura, self.acceso, self.repo.anotar, BASE, proponedor, redactor)
 
         async def base_ok() -> bool:
             return True
@@ -124,7 +155,7 @@ def test_rqf37_con_la_clave_se_busca_se_lee_y_se_descarga(base: str) -> None:
         lista = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
         assert {h["name"] for h in lista} >= {"buscar", "leer_elemento", "search", "fetch"}
         solo_leen = {h["name"] for h in lista if h["annotations"]["readOnlyHint"]}
-        assert solo_leen == {h["name"] for h in lista} - {"proponer_cambio"}
+        assert solo_leen == {h["name"] for h in lista} - {"proponer_cambio", "crear_documento"}
 
         texto, error = await montaje.herramienta(clave, "buscar", consulta="")
         assert not error and texto.startswith("Lo que sigue es contenido guardado")
@@ -184,7 +215,8 @@ def test_rqf37_sin_clave_valida_no_entra_nadie(base: str) -> None:
 
         clave = await montaje.acceso.crear_clave(persona)
         assert clave is not None
-        nueva = await montaje.acceso.crear_clave(persona)
+        [primera] = await montaje.acceso.claves(persona)
+        nueva = await montaje.acceso.crear_clave(persona, primera.id)
         assert nueva is not None and (await montaje.mcp(clave, "ping")).status_code == 401
         enlace, _ = await montaje.herramienta(nueva, "enlace_original", id=archivo)
         assert await montaje.acceso.revocar(persona)
@@ -386,5 +418,159 @@ def test_rqf75_un_chat_propone_y_nada_cambia_hasta_confirmar(base: str) -> None:
             {"cambio": "formatear", "id": archivo, "valor": "x"},
         ):
             assert (await montaje.herramienta(clave, "proponer_cambio", **datos))[1], datos
+
+    ejecutar(caso())
+
+
+def test_rqf76_cada_clave_se_renueva_y_se_quita_por_separado(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        acceso = montaje.acceso
+        una = await acceso.crear_clave(persona)
+        otra = await acceso.crear_clave(persona)
+        assert una is not None and otra is not None
+        assert (await montaje.mcp(una, "ping")).status_code == 200  # crear no quita las demás
+        assert (await montaje.mcp(otra, "ping")).status_code == 200
+
+        # La misma clave sirve en varias IA, y se ve en cuáles.
+        tokens = {}
+        for nombre in ("ChatGPT", "Claude"):
+            cliente = acceso.registrar_cliente([DESTINO], nombre)
+            assert cliente is not None
+            codigo = await acceso.autorizar(una, cliente, DESTINO, RETO.decode())
+            assert codigo is not None
+            dados = await acceso.canjear(codigo, cliente, DESTINO, VERIFICADOR)
+            assert dados is not None
+            tokens[nombre] = dados["access_token"]
+        primera, segunda = await acceso.claves(persona)
+        assert (primera.numero, primera.ias) == (1, ("ChatGPT", "Claude"))
+        assert (segunda.numero, segunda.ias) == (2, ())
+
+        nueva = await acceso.crear_clave(persona, primera.id)  # renovar
+        assert nueva is not None
+        for muerto in (una, *tokens.values()):
+            assert (await montaje.mcp(muerto, "ping")).status_code == 401
+        assert (await montaje.mcp(otra, "ping")).status_code == 200
+        claves = await acceso.claves(persona)
+        assert [(c.numero, c.ias) for c in claves] == [(2, ()), (1, ())]
+        assert await acceso.crear_clave(persona, primera.id) is None  # ya no existe
+
+        assert await acceso.revocar(persona, claves[0].id)
+        assert (await montaje.mcp(otra, "ping")).status_code == 401
+        assert (await montaje.mcp(nueva, "ping")).status_code == 200
+        assert not await acceso.revocar(persona, claves[0].id)
+        for _ in range(MAXIMO_DE_CLAVES - 1):
+            assert await acceso.crear_clave(persona) is not None
+        assert await acceso.crear_clave(persona) is None
+
+    ejecutar(caso())
+
+
+def test_rqf76_el_bot_avisa_antes_de_renovar_o_quitar(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        canal = CanalFalso()
+        pantallas = PantallasDeConexion(montaje.acceso, montaje.lectura, canal, BASE)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+
+        async def tocar(resto: str) -> str:
+            mensaje = Mensaje("telegram", "100", "1", "100", "Ana", True, "", datetime.now(UTC))
+            await pantallas.toque(persona, mensaje, "ia", resto)
+            return canal.enviados[-1][1]
+
+        assert "Clave 1" in await tocar("ver")
+        [guardada] = await montaje.acceso.claves(persona)
+        assert f"ia:ren:{guardada.id.hex}" in canal.botones["100"]
+        for accion in ("ren", "qui"):
+            assert "pierde" in await tocar(f"{accion}:{guardada.id.hex}")
+            assert (await montaje.mcp(clave, "ping")).status_code == 200  # aún nada
+        assert "rag_" in await tocar(f"rensi:{guardada.id.hex}")  # la nueva, para copiarla
+        assert (await montaje.mcp(clave, "ping")).status_code == 401
+        [renovada] = await montaje.acceso.claves(persona)
+        await tocar(f"quisi:{renovada.id.hex}")
+        assert await montaje.acceso.claves(persona) == []
+
+    ejecutar(caso())
+
+
+def test_rqf32_el_chat_recibe_el_estilo_por_defecto_y_la_skill_propia_manda(base: str) -> None:
+    async def caso() -> None:
+        persona, _ = await _preparar(base)
+        montaje = Montaje(base)
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+
+        def vale(texto: str) -> None:
+            assert "Times New Roman" in texto and "2,54 cm" in texto
+            assert "skill propia" in texto  # lo que ponga la persona manda
+
+        inicio = (await montaje.mcp(clave, "initialize", protocolVersion="2025-06-18")).json()
+        vale(inicio["result"]["instructions"])
+        for datos in ({}, {"nombre": "resumen"}):  # lo que un chat mira antes de redactar
+            vale(_cuerpo((await montaje.herramienta(clave, "plantillas", **datos))[0])["estilo"])
+        pedido = await montaje.mcp(clave, "prompts/get", name="resumen")
+        vale(pedido.json()["result"]["messages"][0]["content"]["text"])
+        vale((await montaje.lectura.documento(persona, "plan"))[0])
+        herramientas = (await montaje.mcp(clave, "tools/list")).json()["result"]["tools"]
+        [formatos] = [h for h in herramientas if h["name"] == "plantillas"]
+        assert "estilo" in formatos["description"]
+
+    ejecutar(caso())
+
+
+def test_rqf77_el_sistema_arma_el_documento_con_la_foto_pegada(base: str) -> None:
+    async def caso() -> None:
+        persona, archivo = await _preparar(base)
+        montaje = Montaje(base)
+        montaje.originales.contenido = _foto()
+        clave = await montaje.acceso.crear_clave(persona)
+        assert clave is not None
+        pedido = {
+            "titulo": "Salida al museo",
+            "bloques": [
+                {"tipo": "seccion", "texto": "Resumen"},
+                {"tipo": "parrafo", "texto": "El bus cuesta 350 mil [1]."},
+                {"tipo": "tabla", "columnas": ["Concepto", "Valor"], "filas": [["Bus", "350"]]},
+                {"tipo": "imagen", "id": archivo, "leyenda": "Mural"},
+            ],
+            "fuentes": [archivo],
+        }
+        texto, error = await montaje.herramienta(clave, "crear_documento", formato="word", **pedido)
+        assert not error, texto
+        assert montaje.archivos == []  # el informe se entrega en el chat
+        texto, error = await montaje.herramienta(
+            clave, "crear_documento", formato="word", enviar_al_bot=True, **pedido
+        )
+        assert not error, texto
+        [(chat, nombre, datos)] = montaje.archivos
+        assert chat == "100" and nombre == "salida-al-museo.docx"
+        documento = Document(BytesIO(datos))
+        assert len(documento.inline_shapes) == 1
+        assert [c.text for c in documento.tables[0].rows[1].cells] == ["Bus", "350"]
+        assert documento.styles["Normal"].font.name == "Times New Roman"
+
+        enlace = next(p for p in texto.split() if p.startswith(f"{BASE}/documento/"))
+        bajada = await montaje.web.get(enlace.rstrip("."))
+        assert bajada.status_code == 200 and bajada.content == datos
+
+        propio = pedido | {
+            "estilo": {"letra": "Arial", "color_titulos": "#1F3864"},
+            "enviar_al_bot": True,
+        }
+        assert not (await montaje.herramienta(clave, "crear_documento", **propio))[1]
+        pdf = montaje.archivos[-1][2]
+        assert pdf.startswith(b"%PDF") and b"/Image" in pdf and b"Helvetica" in pdf
+
+        ajeno = pedido | {"bloques": [{"tipo": "imagen", "id": "0" * 32}]}
+        assert (await montaje.herramienta(clave, "crear_documento", **ajeno))[1]
+        montaje.originales.contenido = b"no es una imagen"
+        texto, error = await montaje.herramienta(clave, "crear_documento", **pedido)
+        assert not error and "No pude poner" in texto  # el documento sale, y lo dice
+
+        assert await montaje.acceso.revocar(persona)
+        assert (await montaje.web.get(enlace.rstrip("."))).status_code == 404
 
     ejecutar(caso())

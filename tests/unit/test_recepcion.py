@@ -277,7 +277,7 @@ def test_ds02_un_miembro_no_administra_ni_con_ordenes_ni_con_botones() -> None:
     for orden in [*intentos, "⚙️ Ajustes"]:
         escena.enviar("200", orden)
         assert "administración" in escena.ultimo("200")
-    for dato in ("inv", "per", "aj", "sens:1", "copias:2", "prop", "prop_si", f"quitar_si:{ADMIN}"):
+    for dato in ("inv", "per", "sens:1", "copias:2", "prop", "prop_si", f"quitar_si:{ADMIN}"):
         escena.tocar("200", dato)
         assert "administración" in escena.ultimo("200")
     espacio = escena.espacio()
@@ -780,7 +780,7 @@ def test_rqf72_el_dueno_cambia_el_nombre_del_espacio() -> None:
     escena = Escena()
     escena.enviar(ADMIN, "/start")
     escena.tocar(ADMIN, "prop_luego")
-    escena.tocar(ADMIN, "esp:ver")
+    escena.tocar(ADMIN, "aj")
     assert "esp:renombrar" in escena.canal.botones[ADMIN]
     escena.tocar(ADMIN, "esp:renombrar")
     escena.enviar(ADMIN, "Curso de cuento")
@@ -807,3 +807,35 @@ def test_rqf66_limpiar_no_esta_entre_los_ajustes_del_espacio() -> None:
     escena.tocar(ADMIN, "prop_luego")
     escena.tocar(ADMIN, "aj")
     assert "limpiar" not in escena.canal.botones[ADMIN]
+
+
+def test_rqf73_un_archivo_se_marca_sensible_desde_su_ficha() -> None:
+    escena = Escena().con_miembro()
+    archivo = _muchos(escena, 1)[0].archivo_id
+    escena.catalogo.contenido[archivo] = Detalle("Algo", "texto", False)
+    escena.tocar("200", f"ver:{archivo.hex}")
+    assert f"sel:{archivo.hex}:1" in escena.canal.botones["200"]
+    escena.tocar("200", f"sel:{archivo.hex}:1")  # protegerlo puede cualquiera del espacio
+    assert escena.catalogo.contenido[archivo].sensible
+    assert "Sensible" in escena.ultimo("200")
+    assert f"sel:{archivo.hex}:0" not in escena.canal.botones["200"]
+    escena.tocar("200", f"sel:{archivo.hex}:0")  # quitar la marca, solo quien creó el espacio
+    assert escena.catalogo.contenido[archivo].sensible
+    escena.tocar(ADMIN, f"ver:{archivo.hex}")
+    escena.tocar(ADMIN, f"sel:{archivo.hex}:0")
+    assert not escena.catalogo.contenido[archivo].sensible
+
+
+def test_rqf72_este_espacio_reune_todo_lo_suyo() -> None:
+    escena = Escena().con_miembro()
+    escena.tocar(ADMIN, "esp:ver")
+    assert "aj" in escena.canal.botones[ADMIN] and "esp:vaciar" not in escena.canal.botones[ADMIN]
+    escena.tocar(ADMIN, "aj")
+    botones = escena.canal.botones[ADMIN]
+    for esperado in ("esp:renombrar", "prop", "copias", "esp:tam", "esp:inv", "esp:vaciar"):
+        assert esperado in botones, esperado
+    assert "pape:ver" in botones and "esp:ver" in botones
+    escena.tocar("200", "aj")
+    suyos = escena.canal.botones["200"]
+    assert "esp:salir" in suyos and "pape:ver" in suyos
+    assert not {"prop", "copias", "esp:vaciar", "esp:renombrar"} & set(suyos)

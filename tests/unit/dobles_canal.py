@@ -231,6 +231,12 @@ class CatalogoFalso:
     async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
         return self.temas_
 
+    async def marcar_sensible(self, persona: Persona, archivo_id: UUID, sensible: bool) -> bool:
+        if archivo_id not in self.contenido:
+            return False
+        self.contenido[archivo_id] = replace(self.contenido[archivo_id], sensible=sensible)
+        return True
+
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None:
         return self.contenido.get(archivo_id)
 

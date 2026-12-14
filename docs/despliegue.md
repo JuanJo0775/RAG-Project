@@ -52,7 +52,7 @@ Qué ve cada rol y cuándo se libera el espacio de las nubes:
 |---|---|---|---|
 | Suspender | Administración (Control → Usuarios) | La persona no recibe respuesta; sus datos quedan intactos. Reactivar la devuelve. | No se libera |
 | Revocar | Administración | La persona sale y no vuelve; sus espacios quedan sin acceso, también para sus invitados, hasta depurarlos. | Se libera al depurar |
-| Borrar un espacio | Su dueño (📂 Espacios → 🗑 Borrar, escribiendo el nombre) | Va a la papelera 7 días; se recupera en ♻️ Papelera. Pasado el plazo, se borra para siempre. | Se libera al depurar (7 días) |
+| Borrar un espacio | Su dueño (⚙️ Ajustes → 🗑 Borrar, escribiendo el nombre) | Va a la papelera 7 días; se recupera en ♻️ Papelera. Pasado el plazo, se borra para siempre. | Se libera al depurar (7 días) |
 | Vaciar un espacio | Su dueño (🧹 Vaciar, escribiendo el nombre) | Se borran todos sus archivos al momento, también de las nubes; el espacio y sus personas se quedan. | Se libera en minutos |
 | Cambiar copias | Su dueño (⚙️ Ajustes → 💾 Copias) | Pasar a doble repone una copia por archivo; pasar a simple borra la sobrante. | Sube o baja según el cambio |
 
@@ -64,7 +64,7 @@ después de la depuración; las filas del espacio ya no existen en la base.
 
 - Los mensajes usan negrita y barras de uso (🟩, o 🟥 desde el 90 %). Al tocar un botón, el bot cambia ese mismo mensaje.
 - **Primera vez:** quien entra con una invitación recibe una introducción y pone nombre a su primer espacio, que tiene toda su nube. Al crear otro que no cabe, el bot enseña cómo quedaría cada uno y pide confirmar; nada guardado se borra.
-- **Limpiar chat:** ⚙️ Ajustes → 🧹 Limpiar chat, o `/limpiar`. Telegram solo deja borrar mensajes de las últimas 48 horas; lo más antiguo se queda. No borra archivos.
+- **Limpiar chat:** `/limpiar`. Telegram solo deja borrar mensajes de las últimas 48 horas; lo más antiguo se queda. No borra archivos.
 - **Código de Control:** se marca en el teclado de botones (el chat solo muestra círculos). Para un código de respaldo, «Usar código de respaldo» y escribirlo; el bot borra el mensaje.
 - El nombre, la descripción y la lista de órdenes del bot se actualizan solos al arrancar.
 

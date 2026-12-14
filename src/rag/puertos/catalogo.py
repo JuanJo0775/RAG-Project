@@ -1,4 +1,4 @@
-"""Lo que hay guardado en un espacio, para mostrarlo."""
+"""Lo que hay guardado en un espacio, para mostrarlo y marcarlo."""
 
 from collections.abc import Sequence
 from typing import Protocol
@@ -18,6 +18,10 @@ class Catalogo(Protocol):
 
     async def temas(self, persona: Persona) -> dict[UUID, set[UUID]]:
         """Por cada original, las entidades con que está relacionado."""
+        ...
+
+    async def marcar_sensible(self, persona: Persona, archivo_id: UUID, sensible: bool) -> bool:
+        """Falso si todavía no está organizado."""
         ...
 
     async def detalle(self, persona: Persona, archivo_id: UUID) -> Detalle | None: ...

@@ -59,6 +59,10 @@ class AccesosExternos(Protocol):
         """Quita esa clave, o todas, con todo lo conectado con ellas."""
         ...
 
+    async def desconectar(self, persona: Persona, ia: str) -> bool:
+        """Quita lo que ese chat tenga en el espacio; las claves siguen."""
+        ...
+
     async def claves(self, persona: Persona) -> list[Clave]:
         """De la más antigua a la más nueva."""
         ...

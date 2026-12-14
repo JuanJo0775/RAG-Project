@@ -118,6 +118,21 @@ class AccesoExternoPostgres:
             )  # fmt: skip
         return True
 
+    async def desconectar(self, persona: Persona, ia: str) -> bool:
+        async with en_espacio(self._url, persona.espacio_id) as c:
+            cursor = await c.execute(
+                "DELETE FROM acceso_ia WHERE usuario_id = %s AND clase <> 'clave'"
+                " AND datos ->> 'ia' = %s",
+                (persona.usuario_id, ia),
+            )
+            if not cursor.rowcount:
+                return False
+            await anotar_evento(
+                c, persona.espacio_id, persona.usuario_id, "desconectar_ia",
+                persona.espacio_id, "espacio",
+            )  # fmt: skip
+        return True
+
     async def claves(self, persona: Persona) -> list[Clave]:
         async with en_espacio(self._url, persona.espacio_id) as c:
             cursor = await c.execute(

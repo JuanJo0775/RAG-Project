@@ -15,7 +15,8 @@ import httpx
 from rag.puertos.cuenta import ErrorDeCuenta
 
 # Siempre el mismo equipo: lo que pega la persona nunca decide a dónde se llama.
-ENLACE = re.compile(r"http://127\.0\.0\.1:\d+/auth\?state=[\w\-]+")
+# HTTP a propósito: rclone solo escucha así y la conexión no sale de este servidor.
+ENLACE = re.compile(r"http://127\.0\.0\.1:\d+/auth\?state=[\w\-]+")  # NOSONAR (S5332)
 ARRANQUE_S = 20
 RESPUESTA_S = 40
 VIGENCIA_S = 600

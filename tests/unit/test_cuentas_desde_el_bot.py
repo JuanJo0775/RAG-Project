@@ -23,6 +23,9 @@ class ConectorFalso:
         self.cuentas = cuentas
         self.pedidos: list[tuple[str, str, str]] = []
 
+    async def renovar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        return await self.conectar(proveedor, usuario, clave)
+
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         self.pedidos.append((proveedor, usuario, clave))
         if clave != "buena":
@@ -129,7 +132,7 @@ def test_rqf78_control_muestra_las_cuentas_y_ofrece_conectar() -> None:
     escena = Escena(con_conexion=True)
     escena.abrir_control()
     escena.tocar(ADMIN, "ctl:nub")
-    assert "rag-gmail" in escena.ultimo(ADMIN) and "de 15 GB" in escena.ultimo(ADMIN)
+    assert "Google Drive" in escena.ultimo(ADMIN) and "de 15 GB" in escena.ultimo(ADMIN)
     assert "ctl:cta:koofr" in " ".join(escena.canal.botones[ADMIN])
     escena.tocar(ADMIN, "ctl:cta:koofr")
     assert "/cuenta/" in escena.ultimo(ADMIN) and "No la escribas aquí" in escena.ultimo(ADMIN)

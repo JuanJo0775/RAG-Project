@@ -122,15 +122,14 @@ ORDENES_ADMIN = [
 DESCRIPCION = "Tu archivo en la nube: guardo cifradas tus fotos, documentos y audios, en espacios."
 
 
-def publicacion_de_canal(actualizacion: object) -> tuple[str, str, str] | None:
-    """(chat, mensaje, texto) de una publicación en un canal privado; para enlazarlo (ADR-050)."""
+def publicacion_de_canal(actualizacion: object) -> tuple[str, str, str, bool] | None:
+    """(chat, mensaje, texto, es público) de una publicación en un canal (ADR-050)."""
     try:
         publicada = actualizacion["channel_post"]  # type: ignore[index]
         chat = publicada["chat"]
-        if chat.get("username"):
-            return None  # un canal público no sirve de almacén
+        publico = bool(chat.get("username"))  # uno público no sirve de almacén
         texto = str(publicada.get("text", ""))
-        return str(int(chat["id"])), str(int(publicada["message_id"])), texto
+        return str(int(chat["id"])), str(int(publicada["message_id"])), texto, publico
     except KeyError, TypeError, ValueError, AttributeError:
         return None
 

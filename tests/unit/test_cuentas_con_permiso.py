@@ -77,6 +77,9 @@ class Conector:
         self.cuentas = cuentas
         self.pedidos: list[tuple[str, str, str]] = []
 
+    async def renovar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        return await self.conectar(proveedor, usuario, clave)
+
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         self.pedidos.append((proveedor, usuario, clave))
         nueva = CuentaFalsa(f"rag-{proveedor}", proveedor, capacidad=10**9)

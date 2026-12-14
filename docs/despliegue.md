@@ -11,17 +11,33 @@ Configurado el 06-dic-2026: Render + Neon (AC-22, ADR-018), ambos en plan gratui
 | Variables | `RAG_DATABASE_URL` (secreta, solo en Render), `RAG_MIGRAR_AL_ARRANCAR=1` |
 | Base | Neon, proyecto `rag-project`, rama `production`, PostgreSQL 18, conexión directa |
 
-## Activar la recepción por Telegram
+## Instalar de cero
 
-Todo esto lo hace la persona en Render; ningún valor pasa por el repositorio ni por un chat.
+Todo esto lo hace la persona en su alojamiento; ningún valor pasa por el repositorio ni por un
+chat. El orden importa:
 
-1. **Archivo secreto** `rclone.conf`: en *Environment → Secret Files*, con el contenido de
-   `secrets/rclone.conf`.
-2. **Variables:** `RAG_TELEGRAM_TOKEN` (de BotFather), `RAG_ADMIN_TELEGRAM_ID`
-   (`pwsh scripts/mi-id-telegram.ps1`, antes de activar el bot), `RAG_CLAVE_MAESTRA` (guardada
-   también en el gestor de contraseñas y en papel) y `RAG_RCLONE_CONFIG=/etc/secrets/rclone.conf`.
-3. Guardar y desplegar. Al arrancar, el servicio le indica a Telegram dónde entregar.
-4. Enviar `/start` al bot (muestra los botones) y luego una foto: debe responder "✅ Guardado".
+1. **Crear el bot:** en Telegram, abre @BotFather, envía `/newbot`, ponle nombre y guarda el token.
+2. **Tu identificador:** `pwsh scripts/mi-id-telegram.ps1`, antes de activar el bot.
+3. **Base de datos:** un PostgreSQL con pgvector (por ejemplo, Neon).
+4. **Variables** del servicio:
+   - `RAG_DATABASE_URL` y `RAG_MIGRAR_AL_ARRANCAR=1`.
+   - `RAG_TELEGRAM_TOKEN` y `RAG_ADMIN_TELEGRAM_ID`.
+   - `RAG_CLAVE_MAESTRA` (32 bytes en base64; guárdala también en el gestor de contraseñas y en
+     papel: sin ella no se abre nada de lo guardado).
+   - `RAG_URL_PUBLICA`, la dirección `https://` del servicio. Sin ella no hay botones para
+     conectar nubes. En Render se toma sola.
+   - `RAG_GEMINI_API_KEY_TRANSCRIBIR` (opcional; sin ella no se organiza ni se busca por lo que
+     dice cada archivo).
+5. **Desplegar.** Al arrancar, el servicio le indica a Telegram dónde entregar.
+6. Envía `/start` al bot.
+7. **Activa Control** (sección siguiente).
+8. En el bot: 🛠 Control → ☁️ Nubes → conecta al menos una nube.
+9. Envía una foto: debe responder "✅ Guardado". Lo que hayas enviado antes de conectar la nube
+   se guarda entonces.
+
+**Instalación que ya usaba `rclone.conf`:** no quites `RAG_RCLONE_CONFIG` ni el archivo secreto
+(*Environment → Secret Files*) sin haber vuelto a conectar esas cuentas desde el bot: los archivos
+guardados en ellas quedarían sin cuenta.
 
 ## Activar Control (la administración con código de app autenticadora)
 
@@ -70,6 +86,8 @@ después de la depuración; las filas del espacio ya no existen en la base.
 
 ## Límites de Render gratis (decisión del 11-dic-2026)
 
+- **Desconectar una nube** borra los respaldos de la base que haya en ella y no retira el permiso
+  que se le dio: eso se hace en la web del proveedor.
 - **Archivos de hasta 20 MB:** es el máximo que Telegram deja bajar a un bot; por eso ningún
   usuario puede tener un tope de archivo por encima de 20 MB, aunque Control ofrezca 50 MB.
 - Duerme tras 15 minutos sin tráfico y despierta en ~1 minuto: si hace falta, un monitor externo
@@ -81,8 +99,9 @@ después de la depuración; las filas del espacio ya no existen en la base.
 **Google Drive, Box y MEGA** también (ADR-052): en una instalación nueva se puede omitir
 `RAG_RCLONE_CONFIG` y conectar todas desde el bot.
 
-La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si se vuelve a
-conectar una cuenta, basta con reemplazar el archivo secreto. Cuando Gmail pase a 15 GB, poner
+La configuración de las cuentas se copia cifrada a la base y desde ahí se usa. Si una cuenta deja
+de dejar entrar (contraseña o permiso vencidos), se arregla en el bot con «🔑 Volver a entrar»: se
+comprueba que sea la misma cuenta y los archivos se quedan donde están. Cuando Gmail pase a 15 GB, poner
 `RAG_CUENTAS=rag-gmail:google:15,rag-mega:mega:20,rag-box:box:10:250` (hecho el 11-dic-2026).
 Cada archivo se guarda una vez. La administración puede elegir doble copia en ⚙️ Ajustes; `RAG_COPIAS` es
 solo el valor inicial (ADR-022).

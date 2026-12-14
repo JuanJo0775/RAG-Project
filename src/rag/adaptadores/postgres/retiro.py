@@ -36,6 +36,22 @@ class RetiroPostgres:
             cursor = await c.execute("SELECT cuenta, usado FROM uso_de_cuenta")
             return {str(f[0]): int(f[1]) for f in await cursor.fetchall()}
 
+    async def mayor(self, cuenta: str) -> int:
+        async with await psycopg.AsyncConnection.connect(self._url) as c:
+            cursor = await c.execute(
+                "SELECT coalesce(max(tamano), 0) FROM copia WHERE cuenta = %s", (cuenta,)
+            )
+            fila = await cursor.fetchone()
+        return int(fila[0]) if fila else 0
+
+    async def muestra(self, cuenta: str) -> str | None:
+        async with await psycopg.AsyncConnection.connect(self._url) as c:
+            cursor = await c.execute(
+                "SELECT objeto FROM copia WHERE cuenta = %s ORDER BY tamano LIMIT 1", (cuenta,)
+            )
+            fila = await cursor.fetchone()
+        return str(fila[0]) if fila else None
+
     async def quitar_copia(self, espacio_id: UUID, archivo_id: UUID, cuenta: str) -> None:
         await sistema.quitar_copia(self._url, espacio_id, archivo_id, cuenta)
 

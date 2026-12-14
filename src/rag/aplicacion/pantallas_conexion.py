@@ -143,7 +143,8 @@ class PantallasDeConexion:
             return
         texto = (
             f"Al desconectar {esc(nombre)} deja de leer este espacio. Las claves siguen: si ahí "
-            "conservan una, pueden volver a conectarlo; para impedirlo, renuévala. ¿Seguro?"
+            "conservan una, pueden volver a conectarlo; para impedirlo, renuévala. Los enlaces "
+            "de descarga que ya pidió siguen sirviendo hasta 30 minutos. ¿Seguro?"
         )
         botones = ((Boton("Sí, desconectar", f"ia:dessi:{marca}"), Boton("✖ No", "ia:ver")),)
         await responder(self._canal, mensaje, texto, botones)
@@ -183,7 +184,8 @@ class PantallasDeConexion:
                 )
             texto = (
                 f"{titulo}\n" + "\n".join(lineas) + "\nUna misma clave sirve en varias IA. Si "
-                "la renuevas o la quitas, las que la usen pierden el acceso."
+                "la renuevas o la quitas, las que la usen pierden el acceso. Las que entran "
+                "con la clave directa no salen en la lista: se cortan renovándola."
                 f"\nDirección: {codigo(f'{self._url}/mcp')}"
             )
             if len(claves) < MAXIMO_DE_CLAVES:

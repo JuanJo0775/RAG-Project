@@ -138,10 +138,10 @@ def test_rqf80_retirar_borra_y_si_no_puede_vacia_el_mensaje() -> None:
 def test_rqf80_solo_cuentan_las_publicaciones_de_canales_privados() -> None:
     chat = {"id": -100, "type": "channel"}
     nota = {"channel_post": {"message_id": 3, "chat": chat, "text": "RAG-AB"}}
-    assert publicacion_de_canal(nota) == ("-100", "3", "RAG-AB")
+    assert publicacion_de_canal(nota) == ("-100", "3", "RAG-AB", False)
     publico = json.loads(json.dumps(nota))
     publico["channel_post"]["chat"]["username"] = "abierto"
-    assert publicacion_de_canal(publico) is None
+    assert publicacion_de_canal(publico) == ("-100", "3", "RAG-AB", True)
     assert publicacion_de_canal({"message": {}}) is None
     assert publicacion_de_canal("basura") is None
 
@@ -150,6 +150,9 @@ class ConectorFalso:
     def __init__(self, cuentas: list[CuentaDeAlmacen]) -> None:
         self.cuentas, self.falla = cuentas, False
         self.pedidos: list[tuple[str, str]] = []
+
+    async def renovar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
+        return await self.conectar(proveedor, usuario, clave)
 
     async def conectar(self, proveedor: str, usuario: str, clave: str) -> CuentaDeAlmacen:
         self.pedidos.append((proveedor, usuario))

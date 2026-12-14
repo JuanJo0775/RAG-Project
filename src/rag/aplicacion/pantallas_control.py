@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from rag.aplicacion.conexion_de_cuentas import ConexionDeCuentas
+from rag.aplicacion.conexion_de_cuentas import PROVEEDORES, ConexionDeCuentas
 from rag.aplicacion.respuesta import responder
 from rag.aplicacion.retiro_de_cuentas import RetiroDeCuentas
 from rag.dominio.cuota import LIMITE_DEL_CANAL, gb
@@ -49,6 +49,11 @@ ESTADOS: dict[str, tuple[Literal["activo", "suspendido", "revocado"], str]] = {
         " tampoco para sus invitados, hasta que se borren.",
     ),
 }
+
+
+def nombre_de_nube(cuenta: CuentaDeAlmacen) -> str:
+    """«Google Drive», no «rag-gmail»."""
+    return PROVEEDORES.get(cuenta.proveedor, cuenta.nombre)
 
 
 def _uno(texto: str) -> int | None:
@@ -99,7 +104,7 @@ class PantallasDeControl:
             await self._quitar_pin(persona, mensaje, dato)
         elif accion == "nub":
             await self._nubes(mensaje)
-        elif accion in ("cta", "des", "desok"):
+        elif accion in ("cta", "des", "desok", "can", "ren"):
             await self._nube(mensaje, accion, dato)
         elif accion == "inv":
             botones = (Boton("Sí, invitar", "ctl:si:inv"), Boton("No", "ctl:inicio"))
@@ -341,7 +346,7 @@ class PantallasDeControl:
         lineas = [
             "☁️ Nubes",
             *(
-                f"• {esc(c.nombre)}: {gb(usado.get(c.nombre, 0))} "
+                f"• {nombre_de_nube(c)}: {gb(usado.get(c.nombre, 0))} "
                 + ("en segundas copias" if c.solo_respaldo else f"de {gb(c.capacidad)}")
                 + (" · saliendo" if c.saliendo else "")
                 for c in self._cuentas
@@ -350,9 +355,15 @@ class PantallasDeControl:
             f"Capacidad real: {gb(nube.capacidad)}",
             f"Guardado: {gb(nube.ocupado)}",
         ]
-        if all(c.solo_respaldo for c in self._cuentas):
+        sin_nube = all(c.solo_respaldo for c in self._cuentas)
+        if sin_nube:
             lineas.append("Aún no hay ninguna nube: conecta una para empezar a guardar.")
-        if nube.asignado > nube.capacidad:
+            if self._conexion is None:
+                lineas.append(
+                    "Para conectarla desde aquí falta la dirección pública del servicio "
+                    "(variable RAG_URL_PUBLICA)."
+                )
+        if nube.asignado > nube.capacidad and not sin_nube:
             lineas.append(
                 "⚠️ Asignaste más nube de la que hay. Amplía las cuentas o baja asignaciones."
             )
@@ -361,20 +372,38 @@ class PantallasDeControl:
             for clave, nombre in (self._conexion.disponibles() if self._conexion else ())
         ]
         filas += [
-            (Boton(f"⛔ Desconectar {c.nombre}", f"ctl:des:{c.nombre}"),)
+            (Boton(f"🔑 Volver a entrar en {nombre}", f"ctl:ren:{clave}"),)
+            for clave, nombre in (self._conexion.renovables() if self._conexion else ())
+        ]
+        filas += [
+            (Boton(f"↩️ Cancelar salida de {nombre_de_nube(c)}", f"ctl:can:{c.nombre}"),)
+            if c.saliendo
+            else (Boton(f"⛔ Desconectar {nombre_de_nube(c)}", f"ctl:des:{c.nombre}"),)
             for c in self._cuentas
-            if self._retiro and not c.saliendo
+            if self._retiro
         ]
         filas.append((Boton("⬅️ Control", "ctl:inicio"),))
         await self._decir(mensaje, "\n".join(lineas), tuple(filas))
 
     async def _nube(self, mensaje: Mensaje, accion: str, dato: str) -> None:
-        if accion == "cta":
-            await self._conectar_cuenta(mensaje, dato)
+        if accion in ("cta", "ren"):
+            await self._conectar_cuenta(mensaje, dato, accion == "ren")
             return
         if self._retiro is None:
             return
         volver = (Boton("⬅️ Nubes", "ctl:nub"),)
+        cuenta = next((c for c in self._cuentas if c.nombre == dato), None)
+        nombre = nombre_de_nube(cuenta) if cuenta else esc(dato)
+        if accion == "can":
+            hecho = await self._retiro.cancelar(dato)
+            texto = (
+                f"{nombre} se queda conectada y vuelve a recibir archivos. Lo que ya se mudó "
+                "sigue donde quedó."
+                if hecho
+                else "Esa nube no estaba saliendo."
+            )
+            await self._decir(mensaje, texto, (volver,))
+            return
         si = accion == "desok"
         motivo = await (self._retiro.pedir(dato) if si else self._retiro.motivo(dato))
         if motivo:
@@ -382,18 +411,21 @@ class PantallasDeControl:
         elif si:
             await self._decir(
                 mensaje,
-                f"{esc(dato)} está saliendo: ya no recibe archivos y voy mudando los suyos. "
+                f"{nombre} está saliendo: ya no recibe archivos y voy mudando los suyos. "
                 "Te aviso cuando quede desconectada.",
                 (volver,),
             )
         else:
             boton = Boton("Sí, desconectar", f"ctl:desok:{dato}")
-            await self._decir(
-                mensaje,
-                f"¿Desconectar {esc(dato)}? Primero paso sus archivos a otra nube y compruebo "
-                "cada uno; solo entonces la quito.",
-                ((boton,), volver),
+            texto = (
+                f"¿Desconectar {nombre}? Solo tiene segundas copias: las paso a otra nube si "
+                "caben y, si no, las borro; cada archivo conserva su copia principal."
+                if cuenta and cuenta.solo_respaldo
+                else f"¿Desconectar {nombre}? Primero paso sus archivos a otra nube y compruebo "
+                "cada uno; solo entonces la quito. Los respaldos de la base que haya ahí se "
+                "borran. El permiso que diste se retira en la web del proveedor."
             )
+            await self._decir(mensaje, texto, ((boton,), volver))
 
     async def _conectar_canal(self, mensaje: Mensaje) -> None:
         codigo = self._conexion.codigo() if self._conexion else None
@@ -406,15 +438,18 @@ class PantallasDeControl:
             "2. Añade este bot como administrador.\n"
             f"3. Publica en el canal este código: {codigo}\n\n"
             "Sirve 10 minutos y una vez. Ahí quedarán segundas copias cifradas: no borres sus "
-            "mensajes."
+            "mensajes. Si en un minuto no te confirmo, revisa que sea un canal privado (no un "
+            "grupo) y que el bot sea administrador."
         )
         await self._decir(mensaje, texto, volver)
 
-    async def _conectar_cuenta(self, mensaje: Mensaje, proveedor: str) -> None:
+    async def _conectar_cuenta(
+        self, mensaje: Mensaje, proveedor: str, renueva: bool = False
+    ) -> None:
         if proveedor == "telegram":
             await self._conectar_canal(mensaje)
             return
-        enlace = self._conexion.enlace(proveedor) if self._conexion else None
+        enlace = self._conexion.enlace(proveedor, renueva) if self._conexion else None
         volver = ((Boton("⬅️ Nubes", "ctl:nub"),),)
         if enlace is None:
             await self._decir(mensaje, "Esa nube ya está conectada o no está disponible.", volver)

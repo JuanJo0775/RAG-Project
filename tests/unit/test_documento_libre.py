@@ -61,3 +61,40 @@ def test_rqf77_una_imagen_enorme_se_rechaza_antes_de_abrirla(tmp_path: Path) -> 
     Image.new("1", (PIXELES_MAXIMOS // 1000 + 1, 1000)).save(enorme)  # pesa muy poco en disco
     assert preparar_imagen(pequena, "", tmp_path / "a.jpg")
     assert not preparar_imagen(enorme, "", tmp_path / "b.jpg")
+
+
+def test_rqf77_lo_que_el_chat_numera_no_sale_dos_veces() -> None:
+    documento = leer_documento(
+        {
+            "titulo": "t",
+            "bloques": [
+                {"tipo": "seccion", "texto": "1. Resumen"},
+                {"tipo": "seccion", "texto": "2026 en cifras"},
+                {"tipo": "tabla", "columnas": ["a"], "leyenda": "Tabla 1. Gastos"},
+                {"tipo": "imagen", "id": "ab", "leyenda": "Figura 2: Mural"},
+                {"tipo": "seccion", "texto": "5. Fuentes"},
+                {"tipo": "lista", "elementos": ["[1] acta"]},
+                {"tipo": "seccion", "texto": "Anexos"},
+                {"tipo": "parrafo", "texto": "queda"},
+            ],
+            "fuentes": ["ab"],
+        }
+    )
+    textos = [b.texto for b in documento.bloques]
+    assert textos == ["Resumen", "2026 en cifras", "", "", "Anexos", "queda"]
+    assert [b.leyenda for b in documento.bloques[2:4]] == ["Gastos", "Mural"]
+
+
+def test_rqf77_sin_numeracion_ni_fuentes_del_sistema_se_respeta_lo_escrito() -> None:
+    documento = leer_documento(
+        {
+            "titulo": "t",
+            "bloques": [
+                {"tipo": "seccion", "texto": "1. Resumen"},
+                {"tipo": "seccion", "texto": "Fuentes"},
+                {"tipo": "parrafo", "texto": "mías"},
+            ],
+            "estilo": {"numerar_secciones": False},
+        }
+    )
+    assert [b.texto for b in documento.bloques] == ["1. Resumen", "Fuentes", "mías"]
